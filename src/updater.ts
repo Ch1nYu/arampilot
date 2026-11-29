@@ -9,6 +9,17 @@ const BUSY_PHASES = ["ChampSelect", "GameStart", "InProgress", "Reconnect"];
 /** Release notes shown in the update dialog; long notes are cut so the dialog stays readable. */
 const NOTES_MAX = 600;
 
+const NETWORK_ERROR_NEEDLES = ["error sending request", "dns", "timed out", "connect"] as const;
+
+/** True when an updater error looks like transient network unavailability (e.g. right after boot). */
+export function isNetworkUpdateError(raw: string): boolean {
+  const text = raw ?? "";
+  if (text.includes("Could not fetch a valid release JSON")) return false;
+  const lower = text.toLowerCase();
+  if (lower.includes("signature")) return false;
+  return NETWORK_ERROR_NEEDLES.some((needle) => lower.includes(needle));
+}
+
 /**
  * Turn a raw updater error into one short Traditional Chinese line.
  * Order matters: the release-JSON and signature texts are the most specific ones.
@@ -17,9 +28,7 @@ export function friendlyUpdateError(raw: string): string {
   const text = raw ?? "";
   if (text.includes("Could not fetch a valid release JSON")) return "目前沒有可用的發布版本";
   if (text.toLowerCase().includes("signature")) return "更新檔簽章驗證失敗，已取消安裝";
-  const lower = text.toLowerCase();
-  const networkish = ["error sending request", "dns", "timed out", "connect"];
-  if (networkish.some((needle) => lower.includes(needle))) return "無法連線到更新伺服器";
+  if (isNetworkUpdateError(text)) return "無法連線到更新伺服器";
   return "檢查更新失敗";
 }
 

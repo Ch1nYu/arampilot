@@ -68,6 +68,50 @@ fn old_exe_path(root: &Path) -> PathBuf {
     run_dir(root).join("tauri-app.old.exe")
 }
 
+fn old_debug_exe_path(root: &Path) -> PathBuf {
+    root.join("src-tauri")
+        .join("target")
+        .join("debug")
+        .join("tauri-app.old.exe")
+}
+
+/// Compare two executable paths, resolving symlinks/UNC prefixes when possible
+/// and matching ASCII case-insensitively on Windows.
+fn same_exe_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let resolved = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = resolved.to_string_lossy().replace('\\', "/");
+        if cfg!(windows) {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    };
+    norm(a) == norm(b)
+}
+
+/// Windows forbids overwriting or removing a running executable, but allows
+/// renaming it. If the user launched `target/debug/tauri-app.exe` directly,
+/// move it aside before running `cargo` so rebuild does not fail with os error 5.
+fn move_running_debug_exe_aside(root: &Path, current_exe: &Path) -> io::Result<bool> {
+    let debug_exe = debug_exe_path(root);
+    if !debug_exe.exists() || !same_exe_path(current_exe, &debug_exe) {
+        return Ok(false);
+    }
+    let old_debug = old_debug_exe_path(root);
+    let _ = fs::remove_file(&old_debug);
+    fs::rename(&debug_exe, &old_debug)?;
+    Ok(true)
+}
+
+fn restore_debug_exe(root: &Path) {
+    let debug_exe = debug_exe_path(root);
+    let old_debug = old_debug_exe_path(root);
+    if !debug_exe.exists() && old_debug.exists() {
+        let _ = fs::rename(&old_debug, &debug_exe);
+    }
+}
+
 fn fingerprint_path(root: &Path) -> PathBuf {
     run_dir(root).join("fingerprint.txt")
 }
@@ -215,7 +259,9 @@ pub fn cleanup_old_exe_on_startup() {
     if !cfg!(debug_assertions) {
         return;
     }
-    let _ = fs::remove_file(old_exe_path(&repo_root()));
+    let root = repo_root();
+    let _ = fs::remove_file(old_exe_path(&root));
+    let _ = fs::remove_file(old_debug_exe_path(&root));
 }
 
 fn emit_log(app: &tauri::AppHandle, kind: &str, title: &str, reason: String) {
@@ -364,9 +410,28 @@ fn dev_restart_flow(app: tauri::AppHandle, root: PathBuf) {
         "背景編譯最新原始碼，完成後自動重新啟動".to_string(),
     );
 
+    let moved_running_debug = match std::env::current_exe()
+        .and_then(|exe| move_running_debug_exe_aside(&root, &exe))
+    {
+        Ok(moved) => moved,
+        Err(e) => {
+            BUILDING.store(false, Ordering::SeqCst);
+            emit_log(
+                &app,
+                "err",
+                "開發版重新編譯失敗",
+                format!("無法移開執行中的 debug 執行檔：{e}"),
+            );
+            return;
+        }
+    };
+
     let status = match run_build(&root) {
         Ok(s) => s,
         Err(e) => {
+            if moved_running_debug {
+                restore_debug_exe(&root);
+            }
             BUILDING.store(false, Ordering::SeqCst);
             emit_log(
                 &app,
@@ -379,6 +444,9 @@ fn dev_restart_flow(app: tauri::AppHandle, root: PathBuf) {
     };
 
     if !status.success() {
+        if moved_running_debug {
+            restore_debug_exe(&root);
+        }
         BUILDING.store(false, Ordering::SeqCst);
         let reason = read_build_error_summary(&build_log_path(&root));
         let _ = app.emit(
@@ -579,6 +647,30 @@ mod tests {
 
         assert_eq!(fs::read(run_exe_path(&root)).unwrap(), b"new-binary");
         assert_eq!(fs::read(old_exe_path(&root)).unwrap(), b"old-binary");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_running_debug_exe_aside_only_renames_when_running_debug_binary() {
+        let root = temp_repo("move_debug");
+        write_file(&debug_exe_path(&root), b"debug-bin");
+        write_file(&run_exe_path(&root), b"run-bin");
+
+        // Running from target/run must leave target/debug untouched.
+        assert!(!move_running_debug_exe_aside(&root, &run_exe_path(&root)).unwrap());
+        assert!(debug_exe_path(&root).exists());
+        assert!(!old_debug_exe_path(&root).exists());
+
+        // Running directly from target/debug moves it aside so cargo can overwrite it.
+        assert!(move_running_debug_exe_aside(&root, &debug_exe_path(&root)).unwrap());
+        assert!(!debug_exe_path(&root).exists());
+        assert_eq!(fs::read(old_debug_exe_path(&root)).unwrap(), b"debug-bin");
+
+        // Failed build restores the debug binary cleanly.
+        restore_debug_exe(&root);
+        assert_eq!(fs::read(debug_exe_path(&root)).unwrap(), b"debug-bin");
+        assert!(!old_debug_exe_path(&root).exists());
 
         let _ = fs::remove_dir_all(&root);
     }

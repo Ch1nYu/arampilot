@@ -37,6 +37,7 @@ impl LiveGamePoller {
     pub fn new() -> Self {
         let http_client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
+            .no_proxy()
             .timeout(Duration::from_secs(2))
             .build()
             .expect("Failed to build LiveGamePoller HTTP client");

@@ -555,10 +555,22 @@ async fn save_app_config(
     // Saves fire every few hundred ms while dragging; only touch the Run key
     // when the switch itself flips. Requested under the lock so requests keep
     // the order of the config changes (the request never blocks on reg.exe).
-    if auto_start_changed {
-        config::sync_windows_auto_start(sanitized.auto_start);
-    }
+    let auto_start_plan = if auto_start_changed {
+        Some(config::sync_windows_auto_start(sanitized.auto_start, true))
+    } else {
+        None
+    };
     drop(live);
+    if auto_start_plan == Some(config::AutoStartSyncPlan::SkipDevBuild) {
+        let _ = app.emit(
+            "lcu-log",
+            serde_json::json!({
+                "kind": "skip",
+                "title": "開發伺服器模式不寫入開機自啟",
+                "reason": "pnpm tauri dev 依賴本機開發伺服器，重開機後無法連線；設定已儲存，請由安裝版或獨立建置版同步開機自啟",
+            }),
+        );
+    }
     sync_tray_checks(&app, &sanitized);
     saved.map_err(|err| match err {
         SaveError::LoadRefused => SaveConfigError::LoadRefused {
@@ -1238,7 +1250,7 @@ pub fn run() {
     // in case the install moved, or clear one left behind by another account.
     // Defaults from an unreadable file must not delete the user's key.
     if !initial_load_failed {
-        config::sync_windows_auto_start(initial_config.auto_start);
+        config::sync_windows_auto_start(initial_config.auto_start, false);
     }
     let initial_config_for_tray = initial_config.clone();
     let shared_config: SharedConfig = Arc::new(RwLock::new(initial_config));

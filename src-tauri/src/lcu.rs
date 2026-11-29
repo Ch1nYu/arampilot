@@ -531,6 +531,7 @@ impl LcuManager {
     pub fn new() -> Self {
         let http_client = reqwest::Client::builder()
             .danger_accept_invalid_certs(true)
+            .no_proxy()
             .timeout(Duration::from_secs(5))
             .build()
             .expect("Failed to build HTTP client");
@@ -708,29 +709,12 @@ impl LcuManager {
             }
         }
 
+        let league_u32_pids: Vec<u32> = league_pids.iter().map(|pid| pid.as_u32()).collect();
         for path in &candidates {
-            if let Ok(content) = fs::read_to_string(path) {
-                let parts: Vec<&str> = content.split(':').collect();
-                if parts.len() >= 5 {
-                    let pid_alive = parts[1]
-                        .trim()
-                        .parse::<u32>()
-                        .map(|pid| sys.processes().contains_key(&sysinfo::Pid::from_u32(pid)))
-                        .unwrap_or(false);
-                    if !pid_alive {
-                        continue;
-                    }
-                    if let Ok(port) = parts[2].parse::<u16>() {
-                        let token = parts[3].to_string();
-                        let raw = format!("riot:{}", token);
-                        let auth_header = format!("Basic {}", BASE64.encode(raw.as_bytes()));
-                        return Some(LcuAuth {
-                            port,
-                            token,
-                            auth_header,
-                        });
-                    }
-                }
+            if let Ok(content) = fs::read_to_string(path)
+                && let Some(auth) = parse_lockfile_for_pids(&content, &league_u32_pids)
+            {
+                return Some(auth);
             }
         }
 
@@ -1282,13 +1266,29 @@ impl LcuManager {
 
     /// Run the persistent WebSocket listener to receive LCU events
     async fn run_websocket(&self, auth: LcuAuth) {
-        self.run_websocket_inner(auth).await;
-        // Whatever ended the stream (connect/subscribe error, close, stream error),
+        self.run_websocket_with_timeouts(auth, WS_CONNECT_TIMEOUT, WS_SUBSCRIBE_TIMEOUT)
+            .await;
+    }
+
+    async fn run_websocket_with_timeouts(
+        &self,
+        auth: LcuAuth,
+        connect_timeout: Duration,
+        subscribe_timeout: Duration,
+    ) {
+        self.run_websocket_inner(auth, connect_timeout, subscribe_timeout)
+            .await;
+        // Whatever ended the stream (connect/subscribe error, timeout, close, stream error),
         // flag it so the watcher spawns a fresh connection on its next tick.
         self.ws_connected.store(false, Ordering::SeqCst);
     }
 
-    async fn run_websocket_inner(&self, auth: LcuAuth) {
+    async fn run_websocket_inner(
+        &self,
+        auth: LcuAuth,
+        connect_timeout: Duration,
+        subscribe_timeout: Duration,
+    ) {
         let ws_url = format!("wss://127.0.0.1:{}/", auth.port);
 
         let mut request = match ws_url.as_str().into_client_request() {
@@ -1313,20 +1313,36 @@ impl LcuManager {
             }
         };
 
-        match tokio_tungstenite::connect_async_tls_with_config(
-            request,
-            None,
-            false,
-            Some(connector),
+        let connect_result = tokio::time::timeout(
+            connect_timeout,
+            tokio_tungstenite::connect_async_tls_with_config(
+                request,
+                None,
+                false,
+                Some(connector),
+            ),
         )
-        .await
-        {
-            Ok((mut ws_stream, _)) => {
+        .await;
+
+        match connect_result {
+            Ok(Ok((mut ws_stream, _))) => {
                 // Subscribe to all JSON API events: [5, "OnJsonApiEvent"]
                 let sub_msg = serde_json::json!([5, "OnJsonApiEvent"]).to_string();
-                if let Err(e) = ws_stream.send(Message::Text(sub_msg.into())).await {
-                    eprintln!("Failed to subscribe to LCU events: {}", e);
-                    return;
+                match tokio::time::timeout(
+                    subscribe_timeout,
+                    ws_stream.send(Message::Text(sub_msg.into())),
+                )
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => {
+                        eprintln!("Failed to subscribe to LCU events: {}", e);
+                        return;
+                    }
+                    Err(_) => {
+                        eprintln!("Timed out subscribing to LCU events");
+                        return;
+                    }
                 }
 
                 while let Some(msg_result) = ws_stream.next().await {
@@ -1350,11 +1366,44 @@ impl LcuManager {
                     }
                 }
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 eprintln!("Failed to connect to LCU websocket: {}", e);
+            }
+            Err(_) => {
+                eprintln!("Timed out connecting to LCU websocket on port {}", auth.port);
             }
         }
     }
+}
+
+const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const WS_SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Parse a League lockfile (`name:pid:port:token:protocol`) only when its PID
+/// belongs to a currently running League Client process. Checking `league_pids`
+/// stops a stale lockfile left behind after a crash or forced reboot from
+/// matching an unrelated process that reused the same PID.
+pub fn parse_lockfile_for_pids(content: &str, league_pids: &[u32]) -> Option<LcuAuth> {
+    let parts: Vec<&str> = content.trim().split(':').collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    let pid = parts[1].trim().parse::<u32>().ok()?;
+    if !league_pids.contains(&pid) {
+        return None;
+    }
+    let port = parts[2].trim().parse::<u16>().ok()?;
+    let token = parts[3].trim();
+    if token.is_empty() {
+        return None;
+    }
+    let raw = format!("riot:{token}");
+    let auth_header = format!("Basic {}", BASE64.encode(raw.as_bytes()));
+    Some(LcuAuth {
+        port,
+        token: token.to_string(),
+        auth_header,
+    })
 }
 
 /// `HTTP 204, 回應：(空)`; long bodies are cut so one reply stays one log line.
@@ -1661,5 +1710,51 @@ mod tests {
             resolve_queue_id_from_session_or_lobby(None, Some(&custom_aram_lobby)),
             Some(3200)
         );
+    }
+
+    #[test]
+    fn test_parse_lockfile_requires_alive_league_pid() {
+        let content = "LeagueClient:17224:59104:secret-token-123:https";
+        // Stale lockfile after reboot when League is not running (even if another app reused PID 17224).
+        assert!(parse_lockfile_for_pids(content, &[]).is_none());
+        assert!(parse_lockfile_for_pids(content, &[9999]).is_none());
+
+        // Matching League PID succeeds.
+        let auth = parse_lockfile_for_pids(content, &[17224, 12292]).expect("valid lockfile");
+        assert_eq!(auth.port, 59104);
+        assert_eq!(auth.token, "secret-token-123");
+        assert!(auth.auth_header.starts_with("Basic "));
+
+        // Malformed / empty-token lockfiles are ignored.
+        assert!(parse_lockfile_for_pids("LeagueClient:17224:59104::https", &[17224]).is_none());
+        assert!(parse_lockfile_for_pids("incomplete:17224", &[17224]).is_none());
+    }
+
+    #[tokio::test]
+    async fn test_websocket_connect_timeout_resets_flag_for_retry() {
+        // Accept TCP without completing TLS (simulating a stalled client startup socket).
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accept_task = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+
+        let manager = LcuManager::new();
+        manager.ws_connected.store(true, Ordering::SeqCst);
+        let auth = LcuAuth {
+            port,
+            token: "tok".to_string(),
+            auth_header: "Basic cmlvdDp0b2s=".to_string(),
+        };
+        manager
+            .run_websocket_with_timeouts(auth, Duration::from_millis(80), Duration::from_millis(80))
+            .await;
+
+        assert!(
+            !manager.ws_connected.load(Ordering::SeqCst),
+            "ws_connected must clear after a connect timeout so the watcher retries"
+        );
+        accept_task.abort();
     }
 }

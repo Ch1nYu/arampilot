@@ -4,7 +4,13 @@ import { check, type Update } from "@tauri-apps/plugin-updater";
 import { choiceDialog } from "./dialogs";
 import { addLog } from "./logs";
 import { state } from "./state";
-import { friendlyUpdateError, isBusyPhase, progressLabel, releaseNotes } from "./updater";
+import {
+  friendlyUpdateError,
+  isBusyPhase,
+  isNetworkUpdateError,
+  progressLabel,
+  releaseNotes,
+} from "./updater";
 
 /* ---------- App Update (版本與更新) ---------- */
 export const UPDATE_DIALOG_CHOICES = [
@@ -16,6 +22,10 @@ let appVersion = "";
 let appVersionText: HTMLElement | null;
 let updateStatusText: HTMLElement | null;
 let btnCheckUpdate: HTMLButtonElement | null;
+let startupRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let startupRetried = false;
+
+const STARTUP_NETWORK_RETRY_MS = 30_000;
 
 function setUpdateStatus(text: string) {
   if (updateStatusText) updateStatusText.textContent = text;
@@ -33,6 +43,13 @@ function updateDialogBody(body: string | undefined): string {
  * status line and the log page, and still opens the dialog when a release exists.
  */
 async function checkForUpdate(silent: boolean) {
+  if (!silent) {
+    startupRetried = true;
+    if (startupRetryTimer !== null) {
+      clearTimeout(startupRetryTimer);
+      startupRetryTimer = null;
+    }
+  }
   const restoreFocusToButton = !silent && document.activeElement === btnCheckUpdate;
   if (btnCheckUpdate) btnCheckUpdate.disabled = true;
   if (!silent) setUpdateStatus("檢查中…");
@@ -51,9 +68,20 @@ async function checkForUpdate(silent: boolean) {
     // User deferred: release the backend resource so the downloaded bytes are not held.
     else update.close().catch(() => {});
   } catch (err) {
-    const message = friendlyUpdateError(String(err));
+    const raw = String(err);
+    const message = friendlyUpdateError(raw);
     setUpdateStatus(message);
-    if (silent) addLog("sys", message, String(err));
+    if (silent) {
+      addLog("sys", message, raw);
+      // Right after boot, Wi-Fi/DHCP/DNS may still be coming up: retry once silently.
+      if (!startupRetried && isNetworkUpdateError(raw)) {
+        startupRetried = true;
+        startupRetryTimer = setTimeout(() => {
+          startupRetryTimer = null;
+          checkForUpdate(true).catch(console.error);
+        }, STARTUP_NETWORK_RETRY_MS);
+      }
+    }
   } finally {
     if (btnCheckUpdate) {
       btnCheckUpdate.disabled = false;

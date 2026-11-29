@@ -1174,14 +1174,65 @@ impl Default for LatestRequest {
     }
 }
 
+/// What `sync_windows_auto_start` should do with the Windows Run key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoStartSyncPlan {
+    /// Write `"<exe>" --minimized` to the Run key.
+    Register,
+    /// Remove the Run key entry.
+    Unregister,
+    /// Leave the existing Run key untouched (`tauri dev` loads its UI from
+    /// `devUrl` at `http://localhost:1421`, which is not running after reboot).
+    SkipDevBuild,
+}
+
+/// Decide whether this build may update the Windows Run key.
+///
+/// A `tauri dev` binary (`is_dev == true`) depends on the Vite dev server and
+/// cannot open its UI after reboot, so it must never register itself in the
+/// Run key and must not disturb the user's real Run key on startup. Explicitly
+/// toggling auto-start off in settings still removes the Run key.
+pub fn plan_windows_auto_start(
+    enabled: bool,
+    is_dev: bool,
+    explicit_toggle: bool,
+) -> AutoStartSyncPlan {
+    if is_dev {
+        return if !enabled && explicit_toggle {
+            AutoStartSyncPlan::Unregister
+        } else {
+            AutoStartSyncPlan::SkipDevBuild
+        };
+    }
+    if enabled {
+        AutoStartSyncPlan::Register
+    } else {
+        AutoStartSyncPlan::Unregister
+    }
+}
+
 /// Mirror the `auto_start` setting into the current user's Windows Run key
 /// (non-blocking). Only app code calls this, so unit tests never touch the
 /// registry; call it while holding the config lock that decided `enabled`, so
 /// requests are recorded in the same order as the settings changed.
 #[cfg(target_os = "windows")]
-pub fn sync_windows_auto_start(enabled: bool) {
+pub fn sync_windows_auto_start(enabled: bool, explicit_toggle: bool) -> AutoStartSyncPlan {
     static AUTO_START: LatestRequest = LatestRequest::new();
-    AUTO_START.request(enabled, apply_windows_auto_start);
+    let plan = plan_windows_auto_start(enabled, tauri::is_dev(), explicit_toggle);
+    match plan {
+        AutoStartSyncPlan::Register => {
+            AUTO_START.request(true, apply_windows_auto_start);
+        }
+        AutoStartSyncPlan::Unregister => {
+            AUTO_START.request(false, apply_windows_auto_start);
+        }
+        AutoStartSyncPlan::SkipDevBuild => {
+            eprintln!(
+                "auto-start: skipping Run key update in tauri dev mode (devUrl is unavailable after reboot)"
+            );
+        }
+    }
+    plan
 }
 
 #[cfg(target_os = "windows")]
@@ -1251,7 +1302,9 @@ fn apply_windows_auto_start(enabled: bool) -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn sync_windows_auto_start(_enabled: bool) {}
+pub fn sync_windows_auto_start(enabled: bool, explicit_toggle: bool) -> AutoStartSyncPlan {
+    plan_windows_auto_start(enabled, tauri::is_dev(), explicit_toggle)
+}
 
 fn dirs_fallback() -> PathBuf {
     if let Some(app_data) = std::env::var_os("APPDATA") {
@@ -2472,5 +2525,21 @@ mod tests {
         assert_eq!(safe_file_stem("abc-123_DEF"), "abc-123_DEF");
         assert_eq!(safe_file_stem("../evil path;x"), "---evil-path-x");
         assert_eq!(safe_file_stem(&"a".repeat(100)).len(), 64);
+    }
+
+    #[test]
+    fn test_plan_windows_auto_start_blocks_tauri_dev_registration() {
+        // Standalone builds (release or `tauri build --debug`) always sync the Run key.
+        assert_eq!(plan_windows_auto_start(true, false, false), AutoStartSyncPlan::Register);
+        assert_eq!(plan_windows_auto_start(true, false, true), AutoStartSyncPlan::Register);
+        assert_eq!(plan_windows_auto_start(false, false, false), AutoStartSyncPlan::Unregister);
+        assert_eq!(plan_windows_auto_start(false, false, true), AutoStartSyncPlan::Unregister);
+
+        // `tauri dev` (`devUrl = localhost:1421`) must never register itself or touch the Run key on boot.
+        assert_eq!(plan_windows_auto_start(true, true, false), AutoStartSyncPlan::SkipDevBuild);
+        assert_eq!(plan_windows_auto_start(true, true, true), AutoStartSyncPlan::SkipDevBuild);
+        assert_eq!(plan_windows_auto_start(false, true, false), AutoStartSyncPlan::SkipDevBuild);
+        // Explicitly turning auto-start off in settings may still remove the Run key.
+        assert_eq!(plan_windows_auto_start(false, true, true), AutoStartSyncPlan::Unregister);
     }
 }

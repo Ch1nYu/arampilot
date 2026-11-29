@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { friendlyUpdateError, isBusyPhase, progressLabel, releaseNotes } from "./updater";
+import {
+  friendlyUpdateError,
+  isBusyPhase,
+  isNetworkUpdateError,
+  progressLabel,
+  releaseNotes,
+} from "./updater";
 
 describe("friendlyUpdateError", () => {
   it("reports a missing release manifest", () => {
@@ -36,6 +42,24 @@ describe("friendlyUpdateError", () => {
   it("falls back to the generic message", () => {
     expect(friendlyUpdateError("some unexpected backend failure")).toBe("檢查更新失敗");
     expect(friendlyUpdateError("")).toBe("檢查更新失敗");
+  });
+});
+
+describe("isNetworkUpdateError", () => {
+  it("matches transient boot/network failures", () => {
+    expect(isNetworkUpdateError("dns error: failed to lookup address information")).toBe(true);
+    expect(isNetworkUpdateError("error sending request for url (https://github.com/...)")).toBe(true);
+    expect(isNetworkUpdateError("operation timed out")).toBe(true);
+    expect(isNetworkUpdateError("error trying to connect: connection refused")).toBe(true);
+  });
+
+  it("ignores non-network errors even if they mention connect", () => {
+    expect(
+      isNetworkUpdateError("Could not fetch a valid release JSON: connection refused")
+    ).toBe(false);
+    expect(isNetworkUpdateError("signature verification failed on connect")).toBe(false);
+    expect(isNetworkUpdateError("unexpected backend error")).toBe(false);
+    expect(isNetworkUpdateError("")).toBe(false);
   });
 });
 
