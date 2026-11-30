@@ -363,7 +363,7 @@ const statColumns: { key: StatSortKey; label: string; cls: string }[] = [
   { key: "winRate", label: "勝率", cls: "num" },
   { key: "kda", label: "KDA", cls: "num" },
   { key: "damageShare", label: "傷害佔比", cls: "num" },
-  { key: "topDamage", label: "隊內輸出第一", cls: "num" },
+  { key: "topDamage", label: "輸出第一", cls: "num" },
   { key: "last", label: "最近一場", cls: "t" },
 ];
 

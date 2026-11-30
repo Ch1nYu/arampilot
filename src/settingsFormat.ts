@@ -30,6 +30,7 @@ const REASON_LABELS: Record<string, string> = {
   "reset-tiers": "重置排序前",
   "pk-apply": "套用二選一前",
   "before-restore": "還原備份前",
+  "pre-merge": "合併帳號設定前",
 };
 
 /** Human label for a backup reason from its file name. */

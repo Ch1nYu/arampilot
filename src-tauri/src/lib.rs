@@ -1220,19 +1220,28 @@ fn is_redactable(value: &str) -> bool {
     v.chars().count() >= 2
 }
 
-/// Account names, tags, puuids and friend names to redact from a diagnostics export.
+/// `gameName#tagLine` and its name part. The tag alone is not masked: tags
+/// are short and shared (`TW2`, `ARAM`), so masking them would wipe log text.
+fn name_secrets(full: &str) -> Vec<String> {
+    let mut out = vec![full.to_string()];
+    if let Some((name, _tag)) = full.split_once('#') {
+        out.push(name.to_string());
+    }
+    out
+}
+
+/// Account names, puuids and friend names to redact from a diagnostics export.
 async fn diagnostics_secrets(lcu: &SharedLcu, cfg: &AppConfig, account: Option<&ActiveAccount>) -> Vec<String> {
     let mut secrets: Vec<String> = cfg.invite_friend_puuids.clone();
     if let Some(account) = account {
         secrets.push(account.puuid.clone());
-        secrets.push(account.display_name.clone());
-        secrets.extend(account.display_name.split('#').map(str::to_owned));
+        secrets.extend(name_secrets(&account.display_name));
     }
     if let Some(friends) = lcu.fetch_friends().await
         && let Some(list) = friends.as_array()
     {
         for friend in list {
-            for key in ["gameName", "gameTag", "name", "puuid", "pid", "summonerId"] {
+            for key in ["gameName", "name", "puuid", "pid", "summonerId"] {
                 match friend.get(key) {
                     Some(serde_json::Value::String(v)) => secrets.push(v.clone()),
                     Some(serde_json::Value::Number(n)) => secrets.push(n.to_string()),
@@ -1246,8 +1255,7 @@ async fn diagnostics_secrets(lcu: &SharedLcu, cfg: &AppConfig, account: Option<&
             secrets.push(puuid);
         }
         for player in record.detail.iter().flat_map(|d| &d.players) {
-            secrets.push(player.name.clone());
-            secrets.extend(player.name.split('#').map(str::to_owned));
+            secrets.extend(name_secrets(&player.name));
         }
     }
     secrets.retain(|s| is_redactable(s));
@@ -1325,10 +1333,12 @@ async fn export_diagnostics(
     log.push_str(&std::fs::read_to_string(&log_path).unwrap_or_default());
     write("exec-log.jsonl", &health::tail_lines(&log, DIAG_LOG_LINES))?;
     write("config.json", &serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?)?;
-    write(
-        "README.txt",
+    // Our own text: written as is, so no name match can touch it.
+    std::fs::write(
+        dir.join("README.txt"),
         "ARAMPilot 診斷資料\r\n\r\n回報問題時可以把這個資料夾壓縮後附上。\r\n帳號名稱、好友名稱、puuid 已遮罩成 [已遮罩]；送出前仍可自己打開檢查。\r\n",
-    )?;
+    )
+    .map_err(|e| e.to_string())?;
 
     let _ = open_in_explorer(&dir);
     Ok(DiagnosticsResult {
@@ -3651,10 +3661,28 @@ mod tests {
     use super::{
         SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
         now_epoch_ms, parse_ff_time, phase_elapsed_ms, remaining_phase_secs,
-        validate_trade_chat_text,
+        validate_trade_chat_text, name_secrets, is_redactable, data_folder,
     };
     use crate::config;
     use serde_json::json;
+
+    #[test]
+    fn test_diagnostics_masks_names_but_not_bare_tags() {
+        let secrets: Vec<String> = name_secrets("小明#ARAM").into_iter().filter(|s| is_redactable(s)).collect();
+        assert_eq!(secrets, vec!["小明#ARAM".to_string(), "小明".to_string()]);
+        let (out, _) = crate::health::redact("ARAMPilot 已按讚 小明#ARAM 與 小明", &secrets);
+        assert_eq!(out, "ARAMPilot 已按讚 [已遮罩] 與 [已遮罩]");
+        assert!(!is_redactable("1543"), "short numeric tags stay");
+        assert!(is_redactable("12345678"), "summoner ids are masked");
+    }
+
+    #[test]
+    fn test_open_folder_accepts_only_known_kinds() {
+        assert!(data_folder("backups").is_some_and(|p| p.ends_with("backups")));
+        assert!(data_folder("data").is_some());
+        assert!(data_folder("..").is_none());
+        assert!(data_folder("C:\\Windows").is_none());
+    }
 
     #[test]
     fn test_save_config_error_serializes_kind_and_message() {
