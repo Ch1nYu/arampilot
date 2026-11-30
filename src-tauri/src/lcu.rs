@@ -612,6 +612,12 @@ impl LcuManager {
         self.event_tx.subscribe()
     }
 
+    /// Queues `event` for the event handlers as if the client had sent it,
+    /// behind any events already waiting.
+    pub fn inject_event(&self, event: LcuEvent) {
+        let _ = self.event_tx.send(event);
+    }
+
     pub fn subscribe_status(&self) -> broadcast::Receiver<ConnectionStatus> {
         self.status_tx.subscribe()
     }

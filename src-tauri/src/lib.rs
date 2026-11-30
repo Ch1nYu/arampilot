@@ -890,12 +890,92 @@ fn match_step(phase: &str) -> MatchStep {
     }
 }
 
+/// The last gameflow phase the phase handler ran for; `None` before the first
+/// one and after the client goes away.
+static LAST_PHASE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_last_phase(phase: Option<&str>) {
+    if let Ok(mut last) = LAST_PHASE.lock() {
+        *last = phase.map(str::to_owned);
+    }
+}
+
+fn last_phase() -> Option<String> {
+    LAST_PHASE.lock().ok().and_then(|last| last.clone())
+}
+
+/// What to do when the event stream comes back (`resync`) and the client is in
+/// phase `now`, given the `last` phase the handler ran for.
+#[derive(Debug, PartialEq)]
+struct ResyncPlan {
+    /// The game started and ended during the drop: mark the open record played
+    /// (with its game id) before the post-game phase closes it.
+    mark_started: bool,
+    /// Run the normal phase handler for `now`; false when it already ran for
+    /// it, so nothing (honor, play-again, the record) happens twice.
+    replay_phase: bool,
+}
+
+fn resync_plan(last: Option<&str>, now: &str) -> ResyncPlan {
+    let replay_phase = last != Some(now);
+    let missed_game = last.is_some_and(|l| match_step(l) == MatchStep::Open)
+        && matches!(now, "WaitingForStats" | "PreEndOfGame" | "EndOfGame");
+    ResyncPlan {
+        mark_started: replay_phase && missed_game,
+        replay_phase,
+    }
+}
+
 /// `gameData.gameId` of a gameflow session; `None` when missing or 0.
 fn session_game_id(session: &serde_json::Value) -> Option<i64> {
     session
         .pointer("/gameData/gameId")
         .and_then(|v| v.as_i64())
         .filter(|id| *id > 0)
+}
+
+/// After the event stream comes back, queues the phase the client is in `now`
+/// (and its champ select session) for the normal handlers when `last`, the phase
+/// handled before the drop, differs. True when something was queued.
+async fn resync_replay(
+    app: &tauri::AppHandle,
+    lcu: &SharedLcu,
+    tracker: &SharedTracker,
+    last: Option<&str>,
+    now: &str,
+) -> bool {
+    let plan = resync_plan(last, now);
+    if !plan.replay_phase {
+        return false;
+    }
+    if plan.mark_started {
+        // The record is still open from champ select; the session still names
+        // the game, so it gets its id before the post-game phase closes it.
+        track_match_phase(app, lcu, tracker, "InProgress").await;
+    }
+    lcu.inject_event(lcu::LcuEvent {
+        uri: "/lol-gameflow/v1/gameflow-phase".to_string(),
+        event_type: "Update".to_string(),
+        data: serde_json::Value::String(now.to_string()),
+    });
+    if now == "ChampSelect"
+        && let Ok(session) = lcu.fetch_champ_select_session().await
+    {
+        lcu.inject_event(lcu::LcuEvent {
+            uri: "/lol-champ-select/v1/session".to_string(),
+            event_type: "Update".to_string(),
+            data: session,
+        });
+    }
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({
+            "kind": "sys",
+            "title": "補處理斷線期間的階段",
+            "reason": format!("上次處理到 {}，現在 {now}", last.unwrap_or("（無）")),
+        }),
+    );
+    true
 }
 
 /// Opens, advances and closes the match-history record on each gameflow phase.
@@ -1724,10 +1804,30 @@ pub fn run() {
                         }
                     }
 
-                    // A new client, or the same client's event stream coming back
-                    // after a drop (`resync`): act on the phase it is in now.
+                    // The same client's event stream coming back after a drop:
+                    // a phase missed meanwhile goes through the normal phase
+                    // handler (match record, ff reminder, post-game automations),
+                    // queued behind any events already waiting.
+                    if status.connected && status.resync {
+                        let now = lcu_for_status.fetch_gameflow_phase().await;
+                        let last = last_phase();
+                        if let Some(now) = now.as_deref()
+                            && resync_replay(&app_h1, &lcu_for_status, &tracker_for_status, last.as_deref(), now).await
+                        {
+                            let queue_id = lcu_for_status.fetch_current_queue_id().await;
+                            update_tray_status(&app_h1, true, status.port, Some(now), queue_id);
+                            continue;
+                        }
+                    }
+
+                    // A new client, or a resync into the phase already handled:
+                    // act on the phase it is in now.
                     if status.connected {
                         let phase = lcu_for_status.fetch_gameflow_phase().await;
+                        if !status.resync {
+                            // A new client: its phase is the one handled from here on.
+                            set_last_phase(phase.as_deref());
+                        }
                         let queue_id = lcu_for_status.fetch_current_queue_id().await;
                         update_tray_status(&app_h1, true, status.port, phase.as_deref(), queue_id);
 
@@ -1775,6 +1875,7 @@ pub fn run() {
                             _ => {}
                         }
                     } else {
+                        set_last_phase(None);
                         update_tray_status(&app_h1, false, None, None, None);
                         reset_champ_select_tracker(&app_h1, &tracker_for_status).await;
                         rc_tracker_for_status.lock().await.reset();
@@ -1883,6 +1984,7 @@ pub fn run() {
                         .await;
                     } else if event.uri == "/lol-gameflow/v1/gameflow-phase" {
                         let phase = event.data.as_str().unwrap_or("");
+                        set_last_phase(Some(phase));
                         track_match_phase(&app_h2, &lcu_for_worker, &tracker, phase).await;
                         if phase == "None" || phase == "Lobby" {
                             reset_champ_select_tracker(&app_h2, &tracker).await;
@@ -3674,7 +3776,7 @@ mod tests {
     use super::{
         SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
         now_epoch_ms, parse_ff_time, phase_elapsed_ms, remaining_phase_secs,
-        validate_trade_chat_text, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
+        validate_trade_chat_text, resync_plan, ResyncPlan, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
     };
     use crate::config;
     use serde_json::json;
@@ -3767,6 +3869,42 @@ mod tests {
         let time = line["time"].as_str().unwrap();
         assert!(regex::Regex::new(r"^\d{2}:\d{2}:\d{2}$").unwrap().is_match(time), "{time}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_resync_replays_a_phase_missed_while_the_event_stream_was_down() {
+        // Dropped in champ select, back once the game runs: the phase handler
+        // must run (game id, ff reminder) like a normal phase event.
+        assert_eq!(
+            resync_plan(Some("ChampSelect"), "InProgress"),
+            ResyncPlan { mark_started: false, replay_phase: true }
+        );
+        // The game also ended during the drop: mark the record as played first,
+        // then run the post-game automations (honor, play-again, queue).
+        for now in ["WaitingForStats", "PreEndOfGame", "EndOfGame"] {
+            assert_eq!(
+                resync_plan(Some("ChampSelect"), now),
+                ResyncPlan { mark_started: true, replay_phase: true },
+                "{now}"
+            );
+        }
+        assert_eq!(
+            resync_plan(Some("InProgress"), "EndOfGame"),
+            ResyncPlan { mark_started: false, replay_phase: true }
+        );
+        // Same phase as the one already handled: nothing is replayed, so honor,
+        // play-again and the record are not touched twice.
+        for phase in ["ChampSelect", "InProgress", "EndOfGame", "Lobby"] {
+            assert_eq!(
+                resync_plan(Some(phase), phase),
+                ResyncPlan { mark_started: false, replay_phase: false },
+                "{phase}"
+            );
+        }
+        assert_eq!(
+            resync_plan(None, "Lobby"),
+            ResyncPlan { mark_started: false, replay_phase: true }
+        );
     }
 
     #[test]
