@@ -48,6 +48,16 @@ export function recordChampion(r: MatchRecord): number | null {
   return r.championId ?? me(r)?.championId ?? null;
 }
 
+/**
+ * The games one champion's stats row counts: this account's (see `recordsForAccount`) won or lost
+ * games with that champion. The 對戰 list uses it when narrowed from 英雄戰績, so both show one number.
+ */
+export function championGames(records: MatchRecord[], puuid: string | null | undefined, championId: number): MatchRecord[] {
+  return recordsForAccount(records, puuid).filter(
+    (r) => (r.result === "win" || r.result === "loss") && recordChampion(r) === championId
+  );
+}
+
 export function aggregateByChampion(records: MatchRecord[]): ChampionStat[] {
   const byId = new Map<number, ChampionStat>();
   for (const r of records) {

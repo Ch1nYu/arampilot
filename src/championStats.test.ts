@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   aggregateByChampion,
   avgDamageShare,
+  championGames,
   kdaRatio,
   recordsForAccount,
   sortStats,
@@ -132,5 +133,23 @@ describe("sortStats and statBadge", () => {
   it("greys out small samples", () => {
     expect(statBadge(a)).toEqual({ text: "2 場 50%", low: true });
     expect(statBadge(undefined)).toBeNull();
+  });
+});
+
+describe("championGames", () => {
+  it("lists exactly the games the champion's stats row counts", () => {
+    const records = [
+      rec({ puuid: "me", gameId: 1 }),
+      rec({ puuid: "me", gameId: 2, result: "loss" }),
+      rec({ puuid: "me", gameId: 3, result: "notPlayed" }), // dodge
+      rec({ puuid: "me", gameId: 4, result: "unknown" }),
+      rec({ puuid: "alt", gameId: 5 }), // another account
+      rec({ gameId: 6 }), // unclaimed legacy record
+      rec({ puuid: "me", gameId: 7, championId: 22 }),
+    ];
+    const row = aggregateByChampion(recordsForAccount(records, "me")).find((s) => s.championId === 81);
+    const games = championGames(records, "me", 81);
+    expect(games.map((r) => r.gameId)).toEqual([1, 2]);
+    expect(games).toHaveLength(row?.games ?? -1);
   });
 });

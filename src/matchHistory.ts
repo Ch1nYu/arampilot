@@ -5,9 +5,9 @@ import { ICON, augmentIconUrl, escapeHtml, itemIconUrl, loadScreenUrl } from "./
 import {
   aggregateByChampion,
   avgDamageShare,
+  championGames,
   kdaRatio,
   MIN_SAMPLE,
-  recordChampion,
   recordsForAccount,
   sortStats,
   unownedGames,
@@ -435,8 +435,10 @@ function renderMatchList() {
     return;
   }
   const id = champFilter;
-  const shown = lastRecords.filter((r) => recordChampion(r) === id);
-  box.innerHTML = `<div class="match-filter"><span>只看 ${escapeHtml(championName(id))} 的 ${
+  // The same games the stats row counts, so the two numbers always match.
+  const shown = championGames(lastRecords, state.activePuuid, id);
+  const scope = state.activePuuid ? "目前帳號" : "全部帳號";
+  box.innerHTML = `<div class="match-filter"><span>只看 ${escapeHtml(championName(id))} 在${scope}分出勝負的 ${
     shown.length
   } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>${matchListHtml(shown, championName)}`;
 }
