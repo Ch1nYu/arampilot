@@ -128,6 +128,15 @@ pub struct GameDetail {
     pub players: Vec<PlayerStats>,
 }
 
+/// The puuid of the account that played `game_id`, when its record has one.
+pub fn record_puuid(records: &[MatchRecord], game_id: i64) -> Option<&str> {
+    records
+        .iter()
+        .find(|r| r.game_id == Some(game_id))
+        .and_then(|r| r.puuid.as_deref())
+        .filter(|p| !p.is_empty())
+}
+
 /// Collects the open record of one game at a time.
 #[derive(Default)]
 pub struct MatchCollector {
@@ -590,6 +599,34 @@ mod tests {
             title: title.to_string(),
             reason: String::new(),
         }
+    }
+
+    #[test]
+    fn test_record_puuid_names_the_account_that_played() {
+        let mut mine = sample_record(Some(1), MatchResult::Win);
+        mine.puuid = Some("alt-account".to_string());
+        let legacy = sample_record(Some(2), MatchResult::Win);
+        let mut blank = sample_record(Some(3), MatchResult::Win);
+        blank.puuid = Some(String::new());
+        let records = vec![mine, legacy, blank];
+        assert_eq!(record_puuid(&records, 1), Some("alt-account"));
+        assert_eq!(record_puuid(&records, 2), None, "pre-0.5 record falls back to the current account");
+        assert_eq!(record_puuid(&records, 3), None);
+        assert_eq!(record_puuid(&records, 9), None);
+    }
+
+    #[test]
+    fn test_puuid_round_trips_and_old_lines_still_parse() {
+        let mut record = sample_record(Some(1), MatchResult::Loss);
+        record.puuid = Some("p-1".to_string());
+        let line = serde_json::to_string(&record).unwrap();
+        assert!(line.contains("\"puuid\":\"p-1\""));
+        let back: MatchRecord = serde_json::from_str(&line).unwrap();
+        assert_eq!(back.puuid.as_deref(), Some("p-1"));
+        let old = serde_json::to_string(&sample_record(Some(2), MatchResult::Win)).unwrap();
+        assert!(!old.contains("puuid"), "no puuid key is written when unknown");
+        let parsed: MatchRecord = serde_json::from_str(&old).unwrap();
+        assert_eq!(parsed.puuid, None);
     }
 
     fn sample_record(game_id: Option<i64>, result: MatchResult) -> MatchRecord {

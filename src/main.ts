@@ -33,7 +33,7 @@ import {
 import { escapeHtml, img, reloadIcons } from "./html";
 import { filterInviteFriends, mergeSelection, renderInvitePicker, type FriendDirectory } from "./invitePicker";
 import { addLog, initLogFilter } from "./logs";
-import { initMatchHistory } from "./matchHistory";
+import { initMatchHistory, refreshChampionStats } from "./matchHistory";
 import {
   activeChkValues,
   activeSegValue,
@@ -474,7 +474,7 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------- Log Engine ---------- */
 initLogFilter();
-initMatchHistory();
+initMatchHistory(renderTiers);
 
 /* ---------- Overview Tiles ---------- */
 // Tiles were removed from the overview per user feedback (duplicated by the
@@ -972,6 +972,12 @@ function updateConnectionUI(connected: boolean, port?: number) {
 
 /** Title-bar account badge: `gameName#tagLine`, hidden until LCU reports the account. */
 function updateAccountPill(account: ActiveAccount | null) {
+  const puuid = account?.puuid ?? "";
+  if (puuid && puuid !== state.activePuuid) {
+    // Champion stats are per account: recount them for the new one.
+    state.activePuuid = puuid;
+    refreshChampionStats();
+  }
   const pill = document.getElementById("accountPill");
   if (!pill) return;
   if (!account) {

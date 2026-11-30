@@ -1013,7 +1013,7 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
         }
         let data = game_data::ensure(lcu, &augment_ids, &item_ids).await;
         let augments = game_data::augment_table(&data);
-        let my_puuid = lcu
+        let current_puuid = lcu
             .fetch_current_summoner()
             .await
             .and_then(|summoner| {
@@ -1024,7 +1024,10 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
         games
             .iter()
             .filter_map(|(game_id, game)| {
-                match_history::parse_game_detail(game, &my_puuid, &augments)
+                // "Me" is the account that played the game, not whoever is
+                // logged in now; records from before 0.5 have no puuid.
+                let owner = match_history::record_puuid(&records, *game_id).unwrap_or(&current_puuid);
+                match_history::parse_game_detail(game, owner, &augments)
                     .map(|detail| (*game_id, detail))
             })
             .collect::<Vec<_>>()
@@ -1040,12 +1043,37 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     match_history::write_records(&path, &records, match_history::KEEP_RECORDS).is_ok()
 }
 
-/// Recorded games, oldest first, with any results and per-game details the
-/// client now knows filled in.
+/// Set while a page-open backfill runs, so reopening the page does not stack them.
+static BACKFILL_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Recorded games, oldest first, straight from the file. Results and per-game
+/// details the client now knows are filled in the background (each LCU request
+/// can take up to 5 s), followed by `match-history-updated` when anything changed.
 #[tauri::command]
-async fn get_match_history(lcu: State<'_, SharedLcu>) -> Result<Vec<match_history::MatchRecord>, String> {
-    backfill_match_results(&lcu).await;
-    Ok(match_history::read_records(&match_history_path()))
+async fn get_match_history(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+) -> Result<Vec<match_history::MatchRecord>, String> {
+    let records = match_history::read_records(&match_history_path());
+    let wants_backfill = records.iter().any(|r| {
+        match_history::needs_detail(r)
+            || (r.result == match_history::MatchResult::Unknown && r.game_id.is_some())
+    });
+    if wants_backfill
+        && BACKFILL_RUNNING
+            .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
+            .is_ok()
+    {
+        let lcu = Arc::clone(&lcu);
+        spawn(async move {
+            let changed = backfill_match_results(&lcu).await;
+            BACKFILL_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+            if changed {
+                let _ = app.emit("match-history-updated", ());
+            }
+        });
+    }
+    Ok(records)
 }
 
 /// Connection state for the settings page's 連線狀態 card.

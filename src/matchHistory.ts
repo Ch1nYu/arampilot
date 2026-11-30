@@ -2,6 +2,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CHAMPIONS } from "./champions";
 import { ICON, augmentIconUrl, escapeHtml, itemIconUrl, loadScreenUrl } from "./html";
+import {
+  aggregateByChampion,
+  avgDamageShare,
+  kdaRatio,
+  MIN_SAMPLE,
+  recordChampion,
+  recordsForAccount,
+  sortStats,
+  winRate,
+  type ChampionStat,
+  type StatSortKey,
+} from "./championStats";
 import { queueModeLabel } from "./queues";
 import { state } from "./state";
 
@@ -60,6 +72,8 @@ export interface MatchRecord {
   time: string; // HH:MM:SS, champ select start
   queueId: number | null;
   championId: number | null;
+  /** The account that played it; absent in records written before 0.5. */
+  puuid?: string;
   result: "win" | "loss" | "notPlayed" | "unknown";
   actions: string[];
   log: MatchLogLine[];
@@ -342,51 +356,184 @@ function championName(id: number): string {
   return `ID:${id}`;
 }
 
-async function loadMatches() {
+/* ---------- 英雄戰績 view ---------- */
+
+const statColumns: { key: StatSortKey; label: string; cls: string }[] = [
+  { key: "games", label: "場數", cls: "num" },
+  { key: "winRate", label: "勝率", cls: "num" },
+  { key: "kda", label: "KDA", cls: "num" },
+  { key: "damageShare", label: "傷害佔比", cls: "num" },
+  { key: "topDamage", label: "隊內輸出第一", cls: "num" },
+  { key: "last", label: "最近一場", cls: "t" },
+];
+
+/** `2026-11-30 20:31:07` -> `11/30`. */
+function shortDate(when: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})/.exec(when);
+  return m ? `${m[1]}/${m[2]}` : "—";
+}
+
+/** The sortable per-champion table; a row's `data-champ` filters the 對戰 list to that champion. */
+export function championStatsHtml(
+  stats: ChampionStat[],
+  sort: { key: StatSortKey; desc: boolean },
+  nameOf: (id: number) => string,
+  scopeText: string
+): string {
+  if (!stats.length) {
+    return `<div class="card-desc">還沒有分出勝負的對戰紀錄。打完幾場 ARAM 或 Mayhem 後，這裡會列出每隻英雄的勝率、KDA 與傷害佔比。</div>`;
+  }
+  const total = stats.reduce((n, s) => n + s.games, 0);
+  const wins = stats.reduce((n, s) => n + s.wins, 0);
+  const head = statColumns
+    .map((c) => {
+      const on = c.key === sort.key;
+      const arrow = on ? (sort.desc ? " ▾" : " ▴") : "";
+      return `<button class="${c.cls}${on ? " on" : ""}" data-sort="${c.key}">${c.label}${arrow}</button>`;
+    })
+    .join("");
+  const rows = sortStats(stats, sort.key, sort.desc)
+    .map((s) => {
+      const kda = kdaRatio(s);
+      const share = avgDamageShare(s);
+      const low = s.games < MIN_SAMPLE ? " low" : "";
+      const wr = Math.round(winRate(s) * 100);
+      return `<div class="cs-row${low}" data-champ="${s.championId}" role="button" tabindex="0" title="只看這隻的對戰"><span class="champ">${escapeHtml(
+        nameOf(s.championId)
+      )}</span><span class="num">${s.games}</span><span class="num wr${wr >= 50 ? " up" : " down"}">${wr}%</span><span class="num">${
+        kda == null ? "—" : kda.toFixed(2)
+      }</span><span class="num">${share == null ? "—" : `${Math.round(share)}%`}</span><span class="num">${
+        s.detailGames ? s.topDamage : "—"
+      }</span><span class="t">${shortDate(s.last)}</span></div>`;
+    })
+    .join("");
+  return `<div class="card-desc cs-scope">${escapeHtml(scopeText)} · ${total} 場 ${wins} 勝（${Math.round(
+    (100 * wins) / total
+  )}%）· 少於 ${MIN_SAMPLE} 場的灰色顯示 · 點一列只看那隻的對戰</div><div class="cs-table"><div class="cs-hd"><span class="champ">英雄</span>${head}</div>${rows}</div>`;
+}
+
+/* ---------- 紀錄 page wiring (state) ---------- */
+
+let lastRecords: MatchRecord[] = [];
+/** Champion the 對戰 list is narrowed to from 英雄戰績; null shows every game. */
+let champFilter: number | null = null;
+let statSort: { key: StatSortKey; desc: boolean } = { key: "games", desc: true };
+let onStatsChanged: () => void = () => {};
+
+function renderMatchList() {
   const box = document.getElementById("matchList");
   if (!box) return;
+  if (champFilter == null) {
+    box.innerHTML = matchListHtml(lastRecords, championName);
+    return;
+  }
+  const id = champFilter;
+  const shown = lastRecords.filter((r) => recordChampion(r) === id);
+  box.innerHTML = `<div class="match-filter"><span>只看 ${escapeHtml(championName(id))} 的 ${
+    shown.length
+  } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>${matchListHtml(shown, championName)}`;
+}
+
+function renderChampionStats() {
+  const box = document.getElementById("champStatsList");
+  if (!box) return;
+  const scope = state.activePuuid ? "目前登入的帳號" : "全部帳號（用戶端未連線）";
+  box.innerHTML = championStatsHtml([...state.championStats.values()], statSort, championName, scope);
+}
+
+/** Recompute this account's per-champion stats from the loaded records and redraw what shows them. */
+export function refreshChampionStats() {
+  const mine = recordsForAccount(lastRecords, state.activePuuid);
+  state.championStats = new Map(aggregateByChampion(mine).map((s) => [s.championId, s]));
+  renderChampionStats();
+  onStatsChanged();
+}
+
+async function loadMatches() {
   try {
-    const records = await invoke<MatchRecord[]>("get_match_history");
-    box.innerHTML = matchListHtml(records, championName);
+    lastRecords = await invoke<MatchRecord[]>("get_match_history");
+    renderMatchList();
+    refreshChampionStats();
   } catch (err) {
-    box.innerHTML = `<div class="card-desc">讀不到對戰紀錄：${escapeHtml(String(err))}</div>`;
+    const box = document.getElementById("matchList");
+    if (box) box.innerHTML = `<div class="card-desc">讀不到對戰紀錄：${escapeHtml(String(err))}</div>`;
   }
 }
 
-export type LogView = "matches" | "exec";
+export type LogView = "matches" | "champs" | "exec";
 
-/** The log filter only applies to the 執行紀錄 view, so it is hidden with 對戰. */
+function viewOf(v: string | undefined): LogView {
+  return v === "exec" ? "exec" : v === "champs" ? "champs" : "matches";
+}
+
+/** The log filter only applies to the 執行紀錄 view, so it is hidden with the other two. */
 function showView(view: LogView) {
-  const matches = view === "matches";
   const show = (id: string, visible: boolean) => {
     const el = document.getElementById(id);
     if (el) el.style.display = visible ? "" : "none";
   };
-  show("matchView", matches);
-  show("execView", !matches);
-  show("logFilter", !matches);
+  show("matchView", view === "matches");
+  show("champStatsView", view === "champs");
+  show("execView", view === "exec");
+  show("logFilter", view === "exec");
 }
 
-/** Switches the 紀錄 page between 對戰 and 執行紀錄, keeping the segmented toggle in sync. */
+/** Switches the 紀錄 page between 對戰, 英雄戰績 and 執行紀錄, keeping the segmented toggle in sync. */
 export function setLogView(view: LogView): void {
   const seg = document.getElementById("logView");
   seg?.querySelectorAll("button").forEach((b) => {
-    b.classList.toggle("on", (b.dataset.v === "exec" ? "exec" : "matches") === view);
+    b.classList.toggle("on", viewOf(b.dataset.v) === view);
   });
   showView(view);
 }
 
-/** Registers the 對戰 / 執行紀錄 switch and the first load; called from main.ts. */
-export function initMatchHistory() {
+/**
+ * Registers the 對戰 / 英雄戰績 / 執行紀錄 switch and the first load; called from main.ts.
+ * `statsChanged` runs whenever the per-champion stats change (the hero page shows them).
+ */
+export function initMatchHistory(statsChanged: () => void = () => {}) {
+  onStatsChanged = statsChanged;
   setLogView("matches"); // the page opens on 對戰, so the log filter starts hidden
   const seg = document.getElementById("logView");
   seg?.addEventListener("click", (e) => {
     const target = e.target as HTMLElement | null;
     const btn = target?.closest("button");
     if (!btn || !seg.contains(btn)) return;
-    const view: LogView = btn.dataset.v === "exec" ? "exec" : "matches";
+    const view = viewOf(btn.dataset.v);
     setLogView(view);
-    if (view === "matches") void loadMatches();
+    if (view !== "exec") void loadMatches();
+  });
+
+  const statsList = document.getElementById("champStatsList");
+  statsList?.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    const sortBtn = target.closest<HTMLElement>("[data-sort]");
+    if (sortBtn) {
+      const key = sortBtn.dataset.sort as StatSortKey;
+      // Same column flips the direction; a new column starts high to low.
+      statSort = statSort.key === key ? { key, desc: !statSort.desc } : { key, desc: true };
+      renderChampionStats();
+      return;
+    }
+    const row = target.closest<HTMLElement>("[data-champ]");
+    if (row) {
+      champFilter = Number(row.dataset.champ);
+      renderMatchList();
+      setLogView("matches");
+    }
+  });
+  statsList?.addEventListener("keydown", (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>("[data-champ]");
+    if (row && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      row.click();
+    }
+  });
+  document.getElementById("matchList")?.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).closest("[data-clear-filter]")) {
+      champFilter = null;
+      renderMatchList();
+    }
   });
 
   // The nav item and the overview's 查看完整紀錄 link both open this page.
@@ -395,7 +542,7 @@ export function initMatchHistory() {
     const trigger = target?.closest<HTMLElement>('[data-go="log"]');
     if (!trigger) return;
     const requested = trigger.dataset.logView;
-    if (requested === "exec" || requested === "matches") {
+    if (requested === "exec" || requested === "matches" || requested === "champs") {
       setLogView(requested);
     }
     if (requested !== "exec") {

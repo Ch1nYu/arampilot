@@ -14,6 +14,7 @@ import { activeSegValue, numberValue } from "./formControls";
 import { escapeHtml, img } from "./html";
 import { addLog } from "./logs";
 import { state } from "./state";
+import { statBadge } from "./championStats";
 import { calculateScores, FLAG_ICON, FLAG_NAME, FLAGS, TIERS, UNRANKED_BASELINE_SCORE } from "./tiers";
 import type { ChampionMasteryItem, TierChampion } from "./types";
 
@@ -38,15 +39,19 @@ export function renderTiers() {
       <div class="tier-drop" data-t="${t}">
         ${list
           .filter((c) => c.t === t)
-          .map(
-            (c) => `
+          .map((c) => {
+            const badge = statBadge(state.championStats.get(c.id));
+            const rec = badge
+              ? `<span class="rec${badge.low ? " low" : ""}" title="你在對戰紀錄裡玩這隻的場數與勝率${badge.low ? "（樣本少，僅供參考）" : ""}">${escapeHtml(badge.text)}</span>`
+              : "";
+            return `
           <div class="chip" draggable="true" data-id="${c.id}" title="${c.f ? FLAG_NAME[c.f] : "點圖示切換標記"}">
             ${img(c.id, c.n)}
             <span>${escapeHtml(c.n)}</span>
-            <span class="sc">${sc[c.id] ?? "—"}</span>
+            <span class="sc">${sc[c.id] ?? "—"}</span>${rec}
             <span class="fl ${c.f ? "set" : ""}" data-flag>${FLAG_ICON[c.f] || "🔒"}</span>
-          </div>`
-          )
+          </div>`;
+          })
           .join("")}
       </div>
     </div>`

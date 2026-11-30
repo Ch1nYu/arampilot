@@ -2,6 +2,7 @@ import type { ModeSettings, TierChampion } from "./types";
 import type { RankingSave } from "./rankingSaves";
 import { defaultModeSettings } from "./modeSettings";
 import { createDefaultRoster } from "./tiers";
+import type { ChampionStat } from "./championStats";
 
 /** State shared by several feature areas. Feature-private state stays in its own module. */
 export const state: {
@@ -17,6 +18,10 @@ export const state: {
   isLcuConnected: boolean;
   /** Last gameflow phase seen, compared against the new one to detect a change. */
   lastKnownPhase: string;
+  /** Puuid of the logged-in account; empty while unknown (client closed). */
+  activePuuid: string;
+  /** This account's results per champion id, from the local match history. */
+  championStats: Map<number, ChampionStat>;
 } = {
   currentSettings: defaultModeSettings(),
   profileList: createDefaultRoster(),
@@ -24,4 +29,6 @@ export const state: {
   activeRankingSave: "",
   isLcuConnected: false,
   lastKnownPhase: "",
+  activePuuid: "",
+  championStats: new Map(),
 };

@@ -558,7 +558,7 @@ describe("initMatchHistory log view routing (#14)", () => {
       matchView: { style: { display: "" } },
       execView: { style: { display: "none" } },
       logFilter: { style: { display: "none" } },
-      matchList: { innerHTML: "" },
+      matchList: { innerHTML: "", addEventListener: vi.fn() },
     };
     let docClick: ((e: unknown) => void) | undefined;
     (globalThis as { document?: unknown }).document = {
