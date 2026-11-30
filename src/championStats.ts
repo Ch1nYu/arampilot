@@ -28,13 +28,19 @@ function me(r: MatchRecord): PlayerStats | undefined {
 }
 
 /**
- * Games of one account. Records from 0.5 on carry the account's puuid; older ones count when their
- * detail found "me" (it was matched against the account logged in when the detail was fetched).
+ * Games of one account: records tagged with its puuid. Records from before 0.5 have no puuid until
+ * the backend tags them (`claim_records`, while that account is logged in); "me" in their detail is
+ * whoever was logged in when it was fetched, so it cannot tell accounts apart and they are left out.
  * With no account known (client closed) every record counts.
  */
 export function recordsForAccount(records: MatchRecord[], puuid: string | null | undefined): MatchRecord[] {
   if (!puuid) return records;
-  return records.filter((r) => (r.puuid ? r.puuid === puuid : Boolean(me(r))));
+  return records.filter((r) => r.puuid === puuid);
+}
+
+/** Won or lost games no account has claimed yet; shown so they do not vanish silently. */
+export function unownedGames(records: MatchRecord[]): number {
+  return records.filter((r) => !r.puuid && (r.result === "win" || r.result === "loss")).length;
 }
 
 /** The champion I played: the record's own pick, else the detail's. */

@@ -6,6 +6,7 @@ import {
   recordsForAccount,
   sortStats,
   statBadge,
+  unownedGames,
   winRate,
 } from "./championStats";
 import type { MatchRecord, PlayerStats } from "./matchHistory";
@@ -101,9 +102,16 @@ describe("recordsForAccount", () => {
   const legacyMine = detailed(1, 1, 1, [0, 0, 0], { gameId: 3 });
   const legacyOther = rec({ gameId: 4, detail: { durationSec: 1, players: [player({})] } });
 
-  it("keeps the account's own records and legacy ones that found me", () => {
+  it("keeps only records tagged with the account; legacy ones may be another account's", () => {
+    // `isMe` of a legacy record marks whoever was logged in when its detail was fetched,
+    // so an alt account's old game must not count for the main account.
     const ids = recordsForAccount([mine, other, legacyMine, legacyOther], "me").map((r) => r.gameId);
-    expect(ids).toEqual([1, 3]);
+    expect(ids).toEqual([1]);
+  });
+
+  it("counts the won or lost games no account has claimed yet", () => {
+    const dodge = rec({ result: "notPlayed" });
+    expect(unownedGames([mine, other, legacyMine, legacyOther, dodge])).toBe(2);
   });
 
   it("keeps everything when no account is known", () => {

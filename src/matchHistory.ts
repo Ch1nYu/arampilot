@@ -10,6 +10,7 @@ import {
   recordChampion,
   recordsForAccount,
   sortStats,
+  unownedGames,
   winRate,
   type ChampionStat,
   type StatSortKey,
@@ -378,10 +379,16 @@ export function championStatsHtml(
   stats: ChampionStat[],
   sort: { key: StatSortKey; desc: boolean },
   nameOf: (id: number) => string,
-  scopeText: string
+  scopeText: string,
+  /** Shown above the table (or alone when there is none), e.g. games no account has claimed yet. */
+  note = ""
 ): string {
+  const noteHtml = note ? `<div class="card-desc cs-note">${escapeHtml(note)}</div>` : "";
   if (!stats.length) {
-    return `<div class="card-desc">還沒有分出勝負的對戰紀錄。打完幾場 ARAM 或 Mayhem 後，這裡會列出每隻英雄的勝率、KDA 與傷害佔比。</div>`;
+    return (
+      noteHtml ||
+      `<div class="card-desc">還沒有分出勝負的對戰紀錄。打完幾場 ARAM 或 Mayhem 後，這裡會列出每隻英雄的勝率、KDA 與傷害佔比。</div>`
+    );
   }
   const total = stats.reduce((n, s) => n + s.games, 0);
   const wins = stats.reduce((n, s) => n + s.wins, 0);
@@ -409,7 +416,7 @@ export function championStatsHtml(
     .join("");
   return `<div class="card-desc cs-scope">${escapeHtml(scopeText)} · ${total} 場 ${wins} 勝（${Math.round(
     (100 * wins) / total
-  )}%）· 少於 ${MIN_SAMPLE} 場的灰色顯示 · 點一列只看那隻的對戰</div><div class="cs-table"><div class="cs-hd"><span class="champ">英雄</span>${head}</div>${rows}</div>`;
+  )}%）· 少於 ${MIN_SAMPLE} 場的灰色顯示 · 點一列只看那隻的對戰</div>${noteHtml}<div class="cs-table"><div class="cs-hd"><span class="champ">英雄</span>${head}</div>${rows}</div>`;
 }
 
 /* ---------- 紀錄 page wiring (state) ---------- */
@@ -438,7 +445,11 @@ function renderChampionStats() {
   const box = document.getElementById("champStatsList");
   if (!box) return;
   const scope = state.activePuuid ? "目前登入的帳號" : "全部帳號（用戶端未連線）";
-  box.innerHTML = championStatsHtml([...state.championStats.values()], statSort, championName, scope);
+  const unowned = state.activePuuid ? unownedGames(lastRecords) : 0;
+  const note = unowned
+    ? `另有 ${unowned} 場 0.5 版以前的對戰還分不出是哪個帳號打的，沒算進來；登入打那場的帳號、用戶端開著時打開這頁會自動歸類。`
+    : "";
+  box.innerHTML = championStatsHtml([...state.championStats.values()], statSort, championName, scope, note);
 }
 
 /** Recompute this account's per-champion stats from the loaded records and redraw what shows them. */

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   actionsText,
+  championStatsHtml,
   formatDuration,
   formatK,
   formatMatchTime,
@@ -590,5 +591,13 @@ describe("initMatchHistory log view routing (#14)", () => {
     expect((els.matchView as { style: { display: string } }).style.display).toBe("");
     expect((els.execView as { style: { display: string } }).style.display).toBe("none");
     expect(btnMatches.classList.has("on")).toBe(true);
+  });
+});
+
+describe("championStatsHtml note", () => {
+  it("explains unclaimed legacy games even when no game counts for this account", () => {
+    const html = championStatsHtml([], { key: "games", desc: true }, String, "目前登入的帳號", "另有 3 場沒算進來");
+    expect(html).toContain("另有 3 場沒算進來");
+    expect(html).not.toContain("還沒有分出勝負");
   });
 });

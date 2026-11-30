@@ -972,7 +972,8 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
 }
 
 /// Fills unknown results and missing per-game details from the client's recent
-/// match history; true when the file changed.
+/// match history, and tags pre-0.5 records with the logged-in account when it
+/// played them; true when the file changed.
 ///
 /// Only games the client still lists are fetched: older ids would answer 404 on
 /// every page open.
@@ -987,13 +988,20 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     let unknown = records
         .iter()
         .any(|r| r.result == match_history::MatchResult::Unknown && r.game_id.is_some());
-    if wanted.is_empty() && !unknown {
+    let unowned = records.iter().any(match_history::needs_owner);
+    if wanted.is_empty() && !unknown && !unowned {
         return false;
     }
     let Some(list) = lcu.fetch_match_history().await else {
         return false;
     };
     let listed = match_history::listed_game_ids(&list);
+    let summoner = lcu.fetch_current_summoner().await;
+    let current_puuid = summoner
+        .as_ref()
+        .and_then(|s| Some(s.get("puuid")?.as_str()?.to_string()))
+        .unwrap_or_default();
+    let current_name = summoner.as_ref().map(match_history::identity_name).unwrap_or_default();
     wanted.retain(|game_id| listed.contains(game_id));
     wanted.sort_unstable();
     let mut games = Vec::with_capacity(wanted.len());
@@ -1013,14 +1021,6 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
         }
         let data = game_data::ensure(lcu, &augment_ids, &item_ids).await;
         let augments = game_data::augment_table(&data);
-        let current_puuid = lcu
-            .fetch_current_summoner()
-            .await
-            .and_then(|summoner| {
-                let puuid = summoner.get("puuid")?.as_str()?;
-                Some(puuid.to_string())
-            })
-            .unwrap_or_default();
         games
             .iter()
             .filter_map(|(game_id, game)| {
@@ -1037,7 +1037,9 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     let mut records = match_history::read_records(&path);
     let resolved = match_history::apply_match_history(&mut records, &list);
     let detailed = match_history::apply_details(&mut records, details);
-    if !(resolved || detailed) {
+    // Records from before 0.5 get the account that played them, once known.
+    let claimed = match_history::claim_records(&mut records, &listed, &current_puuid, &current_name);
+    if !(resolved || detailed || claimed) {
         return false;
     }
     match_history::write_records(&path, &records, match_history::KEEP_RECORDS).is_ok()
@@ -1057,6 +1059,7 @@ async fn get_match_history(
     let records = match_history::read_records(&match_history_path());
     let wants_backfill = records.iter().any(|r| {
         match_history::needs_detail(r)
+            || match_history::needs_owner(r)
             || (r.result == match_history::MatchResult::Unknown && r.game_id.is_some())
     });
     if wants_backfill

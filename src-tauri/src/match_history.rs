@@ -137,6 +137,51 @@ pub fn record_puuid(records: &[MatchRecord], game_id: i64) -> Option<&str> {
         .filter(|p| !p.is_empty())
 }
 
+/// A record from before 0.5 that has no account yet and could still get one:
+/// it reached the game (dodges never count) and has a game id to look up.
+pub fn needs_owner(record: &MatchRecord) -> bool {
+    record.puuid.as_deref().is_none_or(str::is_empty)
+        && record.game_id.is_some()
+        && record.result != MatchResult::NotPlayed
+}
+
+/// Tags records that [`needs_owner`] with `puuid`, the logged-in account, when
+/// that account played them: their game is in its match list `listed`, or their
+/// detail's "me" is named `name`. "Me" in a legacy detail is whoever was logged
+/// in when it was fetched, so another name means another account and the record
+/// stays untagged. True when any record changed.
+pub fn claim_records(
+    records: &mut [MatchRecord],
+    listed: &std::collections::HashSet<i64>,
+    puuid: &str,
+    name: &str,
+) -> bool {
+    if puuid.trim().is_empty() {
+        return false;
+    }
+    let mut changed = false;
+    for record in records.iter_mut().filter(|r| needs_owner(r)) {
+        let in_list = record.game_id.is_some_and(|id| listed.contains(&id));
+        let named_me = !name.is_empty()
+            && record
+                .detail
+                .iter()
+                .flat_map(|d| &d.players)
+                .any(|p| p.is_me && p.name == name);
+        if in_list || named_me {
+            record.puuid = Some(puuid.to_string());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// `gameName#tagLine` of an identity such as `/lol-summoner/v1/current-summoner`,
+/// written the way [`PlayerStats::name`] is.
+pub fn identity_name(identity: &serde_json::Value) -> String {
+    player_name(Some(identity))
+}
+
 /// Collects the open record of one game at a time.
 #[derive(Default)]
 pub struct MatchCollector {
@@ -613,6 +658,31 @@ mod tests {
         assert_eq!(record_puuid(&records, 2), None, "pre-0.5 record falls back to the current account");
         assert_eq!(record_puuid(&records, 3), None);
         assert_eq!(record_puuid(&records, 9), None);
+    }
+
+    #[test]
+    fn test_claim_records_tags_legacy_games_of_the_logged_in_account_only() {
+        let me = |name: &str| GameDetail {
+            version: DETAIL_VERSION,
+            duration_sec: 1,
+            players: vec![PlayerStats { is_me: true, name: name.to_string(), ..fixture_detail("puuid-6").players[0].clone() }],
+        };
+        let listed = sample_record(Some(1), MatchResult::Win); // in the account's match list
+        let mut by_name = sample_record(Some(2), MatchResult::Loss);
+        by_name.detail = Some(me("主帳號#TW2"));
+        let mut alt = sample_record(Some(3), MatchResult::Win);
+        alt.detail = Some(me("分身#TW2"));
+        let mut tagged = sample_record(Some(4), MatchResult::Win);
+        tagged.puuid = Some("alt-puuid".to_string());
+        let dodge = sample_record(None, MatchResult::NotPlayed);
+        let mut records = vec![listed, by_name, alt, tagged, dodge];
+        assert!(records.iter().filter(|r| needs_owner(r)).count() == 3);
+        let listed_ids: std::collections::HashSet<i64> = [1, 4].into_iter().collect();
+        assert!(claim_records(&mut records, &listed_ids, "main-puuid", "主帳號#TW2"));
+        let owners: Vec<Option<&str>> = records.iter().map(|r| r.puuid.as_deref()).collect();
+        assert_eq!(owners, vec![Some("main-puuid"), Some("main-puuid"), None, Some("alt-puuid"), None]);
+        assert!(!claim_records(&mut records, &listed_ids, "main-puuid", "主帳號#TW2"), "nothing left to claim");
+        assert!(!claim_records(&mut records, &listed_ids, "", ""), "no account, no claim");
     }
 
     #[test]
