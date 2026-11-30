@@ -1231,32 +1231,40 @@ fn name_secrets(full: &str) -> Vec<String> {
 }
 
 /// Account names, puuids and friend names to redact from a diagnostics export.
-async fn diagnostics_secrets(lcu: &SharedLcu, cfg: &AppConfig, account: Option<&ActiveAccount>) -> Vec<String> {
+/// Nothing here needs the client: names logged by earlier sessions come from
+/// the log itself, so an export with the client closed is masked the same way.
+/// `friends` is the client's friend list when it is open.
+fn collect_diagnostics_secrets(
+    cfg: &AppConfig,
+    account: Option<&ActiveAccount>,
+    friends: Option<&serde_json::Value>,
+    records: &[match_history::MatchRecord],
+    log: &str,
+) -> Vec<String> {
     let mut secrets: Vec<String> = cfg.invite_friend_puuids.clone();
     if let Some(account) = account {
         secrets.push(account.puuid.clone());
         secrets.extend(name_secrets(&account.display_name));
     }
-    if let Some(friends) = lcu.fetch_friends().await
-        && let Some(list) = friends.as_array()
-    {
-        for friend in list {
-            for key in ["gameName", "name", "puuid", "pid", "summonerId"] {
-                match friend.get(key) {
-                    Some(serde_json::Value::String(v)) => secrets.push(v.clone()),
-                    Some(serde_json::Value::Number(n)) => secrets.push(n.to_string()),
-                    _ => {}
-                }
+    for friend in friends.and_then(|f| f.as_array()).into_iter().flatten() {
+        for key in ["gameName", "name", "puuid", "pid", "summonerId"] {
+            match friend.get(key) {
+                Some(serde_json::Value::String(v)) => secrets.push(v.clone()),
+                Some(serde_json::Value::Number(n)) => secrets.push(n.to_string()),
+                _ => {}
             }
         }
     }
-    for record in match_history::read_records(&match_history_path()) {
-        if let Some(puuid) = record.puuid {
-            secrets.push(puuid);
+    for record in records {
+        if let Some(puuid) = &record.puuid {
+            secrets.push(puuid.clone());
         }
         for player in record.detail.iter().flat_map(|d| &d.players) {
             secrets.extend(name_secrets(&player.name));
         }
+    }
+    for name in health::log_names(log) {
+        secrets.extend(name_secrets(&name));
     }
     secrets.retain(|s| is_redactable(s));
     secrets
@@ -1308,7 +1316,12 @@ async fn export_diagnostics(
 
     let cfg = config_state.read().await.clone();
     let account = account_state.read().await.clone();
-    let secrets = diagnostics_secrets(&lcu, &cfg, account.as_ref()).await;
+    let log_path = exec_log_path();
+    let mut log = std::fs::read_to_string(log_path.with_extension("1.jsonl")).unwrap_or_default();
+    log.push_str(&std::fs::read_to_string(&log_path).unwrap_or_default());
+    let friends = lcu.fetch_friends().await;
+    let records = match_history::read_records(&match_history_path());
+    let secrets = collect_diagnostics_secrets(&cfg, account.as_ref(), friends.as_ref(), &records, &log);
     let view = connection_health_view(&app, &lcu, &poller).await;
     let mut redactions = 0;
     let mut write = |file: &str, text: &str| -> Result<(), String> {
@@ -1328,15 +1341,12 @@ async fn export_diagnostics(
     });
     write("info.json", &serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?)?;
 
-    let log_path = exec_log_path();
-    let mut log = std::fs::read_to_string(log_path.with_extension("1.jsonl")).unwrap_or_default();
-    log.push_str(&std::fs::read_to_string(&log_path).unwrap_or_default());
     write("exec-log.jsonl", &health::tail_lines(&log, DIAG_LOG_LINES))?;
     write("config.json", &serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?)?;
     // Our own text: written as is, so no name match can touch it.
     std::fs::write(
         dir.join("README.txt"),
-        "ARAMPilot 診斷資料\r\n\r\n回報問題時可以把這個資料夾壓縮後附上。\r\n帳號名稱、好友名稱、puuid 已遮罩成 [已遮罩]；送出前仍可自己打開檢查。\r\n",
+        "ARAMPilot 診斷資料\r\n\r\n回報問題時可以把這個資料夾壓縮後附上。\r\n以下已遮罩成 [已遮罩]：執行紀錄裡記過的帳號名稱（含其他帳號與舊紀錄）、自動接受過邀請的好友、對戰紀錄裡的玩家名稱、所有「名稱#標籤」格式的文字、puuid 與 UUID；LoL 用戶端開著時另外遮好友清單上的名稱。\r\n不帶 #標籤 的名稱只有出現在上面這些來源時才會被遮；送出前仍可自己打開檢查。\r\n",
     )
     .map_err(|e| e.to_string())?;
 
@@ -3661,7 +3671,7 @@ mod tests {
     use super::{
         SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
         now_epoch_ms, parse_ff_time, phase_elapsed_ms, remaining_phase_secs,
-        validate_trade_chat_text, name_secrets, is_redactable, data_folder,
+        validate_trade_chat_text, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
     };
     use crate::config;
     use serde_json::json;
@@ -3674,6 +3684,42 @@ mod tests {
         assert_eq!(out, "ARAMPilot 已按讚 [已遮罩] 與 [已遮罩]");
         assert!(!is_redactable("1543"), "short numeric tags stay");
         assert!(is_redactable("12345678"), "summoner ids are masked");
+    }
+
+    #[test]
+    fn test_diagnostics_masks_old_log_names_with_client_offline() {
+        use crate::match_history::{GameDetail, MatchRecord, MatchResult, PlayerStats};
+        let player = |name: &str, is_me: bool| PlayerStats {
+            team_id: 100, win: true, is_me, name: name.to_string(), champion_id: 1, level: 18,
+            kills: 0, deaths: 0, assists: 0, damage_to_champions: 0, damage_taken: 0, healing: 0,
+            cc_sec: 0, gold: 0, items: vec![], augments: vec![], spells: vec![],
+        };
+        // Only the main account has a detailed game; the alt account never got one.
+        let records = vec![MatchRecord {
+            game_id: Some(1), date: "2026-11-30".into(), time: "20:00:00".into(), queue_id: Some(450),
+            champion_id: Some(1), puuid: None, result: MatchResult::Win, actions: vec![], log: vec![],
+            detail: Some(GameDetail { version: 2, duration_sec: 1, players: vec![player("主帳號#TW2", true), player("路人甲#TW2", false)] }),
+        }];
+        let log = [
+            json!({"kind": "sys", "title": "目前帳號", "reason": "分身 帳號#jp1"}),
+            json!({"kind": "act", "title": "已自動接受組隊邀請", "reason": "好友 小美#4321 的邀請：POST /lol-lobby/v2/received-invitations/{id}/accept"}),
+            json!({"kind": "sys", "title": "帳號設定已切換", "reason": "目前帳號：舊分身#tw2"}),
+            json!({"kind": "act", "title": "已自動按讚組排隊友", "reason": "按讚 好友 小美 與 分身 帳號"}),
+            json!({"kind": "sys", "title": "遊戲流程階段變更：Lobby", "reason": "ARAMPilot ARAM #3 場"}),
+        ]
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>()
+        .join("
+");
+        // Client closed: no current account and no friend list.
+        let secrets = collect_diagnostics_secrets(&AppConfig::default(), None, None, &records, &log);
+        let (out, _) = crate::health::redact(&log, &secrets);
+        for name in ["分身 帳號", "小美", "4321", "舊分身", "#jp1", "主帳號", "路人甲"] {
+            assert!(!out.contains(name), "{name} left in {out}");
+        }
+        assert!(out.contains("ARAMPilot ARAM #3 場"), "ordinary text stays: {out}");
+        assert!(out.contains("/lol-lobby/v2/received-invitations/{id}/accept"));
     }
 
     #[test]

@@ -131,8 +131,8 @@ impl ConnectionHealth {
 /// Replacement text for redacted personal data.
 pub const MASK: &str = "[已遮罩]";
 
-/// Replace every `secrets` entry (account names, tags, puuids, friend names)
-/// and anything shaped like a puuid or UUID with [`MASK`]. Longer secrets go
+/// Replace every `secrets` entry (account names, puuids, friend names) and
+/// anything shaped like `name#tag`, a puuid or a UUID with [`MASK`]. Longer secrets go
 /// first so a name never leaves part of a longer one behind. Returns the text
 /// and how many replacements were made.
 pub fn redact(text: &str, secrets: &[String]) -> (String, usize) {
@@ -152,7 +152,7 @@ pub fn redact(text: &str, secrets: &[String]) -> (String, usize) {
             out = out.replace(secret, MASK);
         }
     }
-    for re in [&*PUUID_RE, &*UUID_RE] {
+    for re in [&*TAGGED_NAME_RE, &*PUUID_RE, &*UUID_RE] {
         let hits = re.find_iter(&out).count();
         if hits > 0 {
             count += hits;
@@ -161,6 +161,45 @@ pub fn redact(text: &str, secrets: &[String]) -> (String, usize) {
     }
     (out, count)
 }
+
+/// Player names the execution log holds in known places: `目前帳號` (the
+/// account that logged in), the old `帳號設定已切換` line, and the friend that
+/// sent an auto-accepted invite (`<name> 的邀請：...`), plus anything shaped like
+/// `name#tag` in any line. Read from the log itself so names written by earlier
+/// sessions are found while the client is closed.
+pub fn log_names(log: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in log.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let field = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").trim();
+        let reason = field("reason");
+        let named = match field("title") {
+            "目前帳號" => Some(reason),
+            "帳號設定已切換" => Some(reason.strip_prefix("目前帳號：").unwrap_or(reason)),
+            "已自動接受組隊邀請" => reason.split_once(" 的邀請").map(|(name, _)| name),
+            _ => None,
+        };
+        if let Some(name) = named.map(str::trim).filter(|n| !n.is_empty()) {
+            out.push(name.to_string());
+        }
+        for text in [field("title"), reason] {
+            out.extend(TAGGED_NAME_RE.find_iter(text).map(|m| m.as_str().to_string()));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `gameName#tagLine` without spaces: Riot tags are 3-5 letters or digits (older
+/// regional ones like `tw2`). Names with spaces are caught by [`log_names`]'
+/// known lines; this is the net for every other line. `[`/`]` stay out so a
+/// name already masked is not counted twice.
+static TAGGED_NAME_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"[^\s"\#，,：:；;（）()「」【】\[\]/{}<>|]{1,16}#[0-9A-Za-z]{2,5}"#).unwrap()
+});
 
 /// Riot puuids are 78 url-safe base64 characters.
 static PUUID_RE: std::sync::LazyLock<regex::Regex> =
@@ -261,6 +300,22 @@ mod tests {
         assert!(!out.contains("0f8fad5b"));
         assert!(out.contains("阿璃"), "champion names stay");
         assert_eq!(count, 4);
+    }
+
+    #[test]
+    fn test_log_names_reads_accounts_and_invites_from_old_lines() {
+        let log = [
+            r#"{"kind":"sys","title":"目前帳號","reason":"分身 帳號#jp1"}"#,
+            r#"{"kind":"act","title":"已自動接受組隊邀請","reason":"小美#4321 的邀請：POST /x/{id}/accept"}"#,
+            r#"{"kind":"sys","title":"帳號設定已切換","reason":"目前帳號：舊分身#tw2"}"#,
+            r#"{"kind":"sys","title":"遊戲流程階段變更：Lobby","reason":"Gameflow Phase"}"#,
+            "not json 路人#KR1",
+        ]
+        .join("
+");
+        assert_eq!(log_names(&log), vec!["分身 帳號#jp1", "小美#4321", "帳號#jp1", "舊分身#tw2"]);
+        let (out, _) = redact("隊友 路人#KR1 加入；ARAM #3", &[]);
+        assert_eq!(out, "隊友 [已遮罩] 加入；ARAM #3", "tagged names are masked without a list");
     }
 
     #[test]
