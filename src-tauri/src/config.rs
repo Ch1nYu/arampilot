@@ -1058,6 +1058,75 @@ fn prune_backups(dir: &Path, prefix: &str, keep: usize) {
     }
 }
 
+/// One snapshot in `backups/`, for the settings page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInfo {
+    /// File name; also the id passed back to restore it.
+    pub name: String,
+    /// `YYYYMMDD-HHMMSS` from the file name (local time when the UI made it).
+    pub stamp: String,
+    /// Why it was made (`import`, `mastery-seed`, `before-restore`, ...).
+    pub reason: String,
+    pub modified_ms: u64,
+    /// Champions in the ranking; `None` when the file does not parse.
+    pub champions: Option<usize>,
+}
+
+static BACKUP_NAME_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"^config-([A-Za-z0-9_-]+?)-(\d{8}-\d{6})-([A-Za-z0-9_-]*)\.json$").unwrap()
+});
+
+/// `(stamp, reason)` of a backup file name made by [`backup_file_name`];
+/// `None` for anything else, including names with a path in them.
+pub fn parse_backup_name(name: &str) -> Option<(String, String)> {
+    let caps = BACKUP_NAME_RE.captures(name)?;
+    Some((caps[2].to_string(), caps[3].to_string()))
+}
+
+/// Snapshots in `<dir>/backups/`, newest first.
+pub fn list_config_backups(dir: &Path) -> Vec<BackupInfo> {
+    let Ok(entries) = fs::read_dir(dir.join("backups")) else {
+        return Vec::new();
+    };
+    let mut list: Vec<BackupInfo> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let (stamp, reason) = parse_backup_name(&name)?;
+            let modified_ms = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            let champions = fs::read_to_string(e.path())
+                .ok()
+                .and_then(|c| parse_config(&c).ok())
+                .map(|cfg| cfg.aram_profile.len().max(cfg.mayhem_profile.len()));
+            Some(BackupInfo { name, stamp, reason, modified_ms, champions })
+        })
+        .collect();
+    list.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then_with(|| b.name.cmp(&a.name)));
+    list
+}
+
+/// Load one snapshot from `<dir>/backups/` for a restore. Only names from
+/// [`list_config_backups`] are accepted, so the path cannot leave the folder.
+pub fn read_config_backup(dir: &Path, name: &str) -> Result<AppConfig, String> {
+    if parse_backup_name(name).is_none() {
+        return Err(format!("不是設定備份檔：{name}"));
+    }
+    let content = fs::read_to_string(dir.join("backups").join(name))
+        .map_err(|e| format!("讀不到備份 {name}：{e}"))?;
+    let mut config = parse_config(&content).map_err(|e| format!("備份 {name} 格式錯誤：{e}"))?;
+    // Same as a normal load: a file that loads belongs to the user.
+    config.master_enabled = true;
+    config.sanitize();
+    Ok(config)
+}
+
 /// `YYYYMMDD-HHMMSS` (UTC) for backup file names, without pulling in a date crate.
 pub fn backup_timestamp_now() -> String {
     let secs = std::time::SystemTime::now()
@@ -1953,6 +2022,65 @@ mod tests {
         assert!(last.exists(), "the newest snapshot is the one kept");
 
         let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_parse_backup_name_accepts_only_backup_files() {
+        assert_eq!(
+            parse_backup_name("config-default-20261201-093000-import.json"),
+            Some(("20261201-093000".to_string(), "import".to_string()))
+        );
+        assert_eq!(
+            parse_backup_name("config-ab-cd123-20261201-093000-before-restore.json"),
+            Some(("20261201-093000".to_string(), "before-restore".to_string()))
+        );
+        for bad in [
+            "config.json",
+            "../config-default-20261201-093000-import.json",
+            "config-default-20261201-093000-..\\x.json",
+            "config-default-2026-import.json",
+            "config-default-20261201-093000-import.txt",
+        ] {
+            assert_eq!(parse_backup_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_list_and_read_config_backups() {
+        let dir = temp_case("backup_list");
+        let cfg = AppConfig {
+            aram_profile: vec![ChampionProfileItem {
+                id: 81,
+                name: "伊澤瑞爾".into(),
+                tier: "本命".into(),
+                flag: String::new(),
+                elo: Some(1672.0),
+                matches: Some(5),
+                secondary_spell: Some(6),
+            }],
+            master_enabled: false,
+            ..AppConfig::default()
+        };
+        let json = serde_json::to_string(&cfg).unwrap();
+        write_config_backup(&dir, "default", "20261201-090000", "import", &json).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        write_config_backup(&dir, "default", "20261201-100000", "mastery-seed", "not json").unwrap();
+        fs::write(dir.join("backups").join("notes.txt"), "x").unwrap();
+
+        let list = list_config_backups(&dir);
+        assert_eq!(list.len(), 2, "non-backup files are ignored");
+        assert_eq!(list[0].reason, "mastery-seed", "newest first");
+        assert_eq!(list[0].champions, None);
+        assert_eq!(list[1].champions, Some(1));
+
+        let restored = read_config_backup(&dir, &list[1].name).unwrap();
+        let ez = restored.aram_profile.iter().find(|c| c.id == 81).unwrap();
+        assert_eq!(ez.elo, Some(1672.0), "elo survives a restore");
+        assert_eq!(ez.matches, Some(5), "matches survive a restore");
+        assert!(restored.master_enabled);
+        assert!(read_config_backup(&dir, &list[0].name).is_err());
+        assert!(read_config_backup(&dir, "../config.json").is_err());
+        let _ = fs::remove_dir_all(dir);
     }
 
     fn temp_case(tag: &str) -> PathBuf {

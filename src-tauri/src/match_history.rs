@@ -48,6 +48,9 @@ pub struct MatchRecord {
     pub time: String,
     pub queue_id: Option<i32>,
     pub champion_id: Option<i64>,
+    /// The account that played it (`None` in records written before 0.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puuid: Option<String>,
     pub result: MatchResult,
     pub actions: Vec<String>,
     pub log: Vec<LogLine>,
@@ -147,6 +150,7 @@ impl MatchCollector {
             time: time.to_string(),
             queue_id,
             champion_id: None,
+            puuid: None,
             result: MatchResult::Unknown, // decided in `finish`
             actions: Vec::new(),
             log: Vec::new(),
@@ -154,6 +158,13 @@ impl MatchCollector {
         });
         self.played = false;
         previous
+    }
+
+    /// The account playing the open record.
+    pub fn set_puuid(&mut self, puuid: Option<String>) {
+        if let Some(record) = self.current.as_mut() {
+            record.puuid = puuid.filter(|p| !p.trim().is_empty());
+        }
     }
 
     pub fn is_open(&self) -> bool {
@@ -588,6 +599,7 @@ mod tests {
             time: "20:31:05".to_string(),
             queue_id: Some(2400),
             champion_id: None,
+            puuid: None,
             result,
             actions: Vec::new(),
             log: Vec::new(),
@@ -765,6 +777,7 @@ mod tests {
     fn test_apply_match_history_keeps_known_champion_and_queue() {
         let mut records = vec![MatchRecord {
             champion_id: Some(7),
+            puuid: None,
             queue_id: Some(450),
             ..sample_record(Some(464551151), MatchResult::Unknown)
         }];
@@ -877,6 +890,7 @@ mod tests {
             game_id: Some(464551151),
             queue_id: Some(2400),
             champion_id: Some(143),
+            puuid: None,
             result: MatchResult::Win,
             actions: vec!["搶到板凳".to_string()],
             log: vec![line("act", "已自動換成板凳英雄")],
@@ -1067,6 +1081,7 @@ mod tests {
         // Unknown -> Win, champion overwritten from the player that is me.
         let mut record = MatchRecord {
             champion_id: Some(99),
+            puuid: None,
             ..sample_record(Some(466486599), MatchResult::Unknown)
         };
         apply_game_detail(&mut record, fixture_detail("puuid-6"));

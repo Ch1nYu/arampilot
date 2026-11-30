@@ -7,6 +7,7 @@ import type { AssistPayload } from "./assist";
 import { captureLive, normalizeSaves } from "./rankingSaves";
 import { initRankingSaveBar, renderRankingSaveBar, toProfileItemConfig } from "./rankingSaveBar";
 import { initUpdaterUi } from "./updaterUi";
+import { initSettingsData, onSettingsShown } from "./settingsData";
 import {
   applyAssistPayload, effectiveSecondarySpell, handleChampSelectLiveUI, initOverview, lastChampSelectData,
   overviewMyChampId, renderOverviewColumns, resetOverviewMiniCards, setChampUiState,
@@ -140,6 +141,7 @@ document.getElementById("btnDevQuitTest")?.addEventListener("click", () => {
 function go(p: string) {
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("on", s.id === "p-" + p));
   document.querySelectorAll(".nav").forEach((n) => n.classList.toggle("on", (n as HTMLElement).dataset.go === p));
+  if (p === "settings") onSettingsShown();
   const c = document.querySelector(".content");
   if (c) c.scrollTop = 0;
 }
@@ -724,19 +726,21 @@ function debouncedSaveConfig() {
 
 async function initLcuBackend() {
   // 1. Register real-time listeners FIRST so we never miss an event during startup
+  // The backend logs connects, drops and reconnects itself (`lcu-log`).
   await listen<ConnectionStatus>("lcu-status", (event) => {
     state.isLcuConnected = event.payload.connected;
     updateConnectionUI(event.payload.connected, event.payload.port);
-    if (event.payload.connected) {
+    if (event.payload.connected && event.payload.resync) {
+      // Same client, its event stream came back: only the phase may be stale.
+      void syncLivePhaseAndSession(true);
+    } else if (event.payload.connected) {
       void loadChampionsFromLcu();
       void loadInviteDirectory();
       void syncLivePhaseAndSession(true);
-      addLog("sys", "LCU 已成功連線", `Port: ${event.payload.port || "未知"}`);
     } else {
       state.lastKnownPhase = "";
       clearOverviewSteps();
       resetOverviewMiniCards();
-      addLog("sys", "與 LCU 斷開連線", "等待客戶端重新啟動...");
     }
   });
 
@@ -1152,3 +1156,4 @@ resetOverviewMiniCards();
 addLog("sys", "ARAM 助手啟動完成", "讀取本地設定與 LCU 連線核心中...");
 initLcuBackend().catch(console.error);
 initUpdaterUi();
+initSettingsData();

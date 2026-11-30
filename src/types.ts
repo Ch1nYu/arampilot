@@ -15,6 +15,8 @@ export interface ChampionMasteryItem {
 export interface ConnectionStatus {
   connected: boolean;
   port?: number;
+  /** The same client's event stream reconnected; re-read the current phase. */
+  resync?: boolean;
 }
 
 export interface ActiveAccount {

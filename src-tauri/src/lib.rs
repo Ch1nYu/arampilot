@@ -10,6 +10,7 @@ pub mod single_instance;
 mod bench;
 mod game_data;
 mod invites;
+mod health;
 mod match_history;
 
 use config::{AppConfig, ConfigManager, SaveError};
@@ -488,6 +489,7 @@ async fn get_connection_status(state: State<'_, SharedLcu>) -> Result<Connection
     Ok(ConnectionStatus {
         connected: auth.is_some(),
         port: auth.map(|a| a.port),
+        resync: false,
     })
 }
 
@@ -914,7 +916,14 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 MATCHES.lock().ok().and_then(|mut m| m.finish())
             } else {
                 let (date, time) = local_date_time();
-                MATCHES.lock().ok().and_then(|mut m| m.start(&date, &time, queue_id))
+                let puuid = lcu.fetch_current_summoner().await.and_then(|summoner| {
+                    Some(summoner.get("puuid")?.as_str()?.to_string())
+                });
+                MATCHES.lock().ok().and_then(|mut m| {
+                    let previous = m.start(&date, &time, queue_id);
+                    m.set_puuid(puuid);
+                    previous
+                })
             }
         }
         MatchStep::Started if open => {
@@ -1037,6 +1046,267 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
 async fn get_match_history(lcu: State<'_, SharedLcu>) -> Result<Vec<match_history::MatchRecord>, String> {
     backfill_match_results(&lcu).await;
     Ok(match_history::read_records(&match_history_path()))
+}
+
+/// Connection state for the settings page's 連線狀態 card.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ConnectionHealthView {
+    #[serde(flatten)]
+    health: health::HealthSnapshot,
+    /// `127.0.0.1:2999` answered (only while a game runs).
+    live_game_reachable: bool,
+    phase: Option<String>,
+    app_version: String,
+}
+
+async fn connection_health_view(
+    app: &tauri::AppHandle,
+    lcu: &SharedLcu,
+    poller: &LiveGamePoller,
+) -> ConnectionHealthView {
+    let health = lcu.health_snapshot();
+    let phase = if health.connected { lcu.fetch_gameflow_phase().await } else { None };
+    let live_game_reachable = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        poller.fetch_gamestats(),
+    )
+    .await
+    .is_ok_and(|r| r.is_ok());
+    ConnectionHealthView {
+        health,
+        live_game_reachable,
+        phase,
+        app_version: app.package_info().version.to_string(),
+    }
+}
+
+#[tauri::command]
+async fn get_connection_health(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+    poller: State<'_, Arc<LiveGamePoller>>,
+) -> Result<ConnectionHealthView, String> {
+    Ok(connection_health_view(&app, &lcu, &poller).await)
+}
+
+/// Folders the settings page may open; nothing else can be passed in.
+fn data_folder(kind: &str) -> Option<std::path::PathBuf> {
+    let root = config::app_data_dir();
+    match kind {
+        "data" => Some(root),
+        "backups" => Some(root.join("backups")),
+        "diagnostics" => Some(root.join("diagnostics")),
+        _ => None,
+    }
+}
+
+fn open_in_explorer(path: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("無法開啟資料夾：{e}"))
+}
+
+#[tauri::command]
+fn open_data_folder(kind: String) -> Result<String, String> {
+    let path = data_folder(&kind).ok_or_else(|| format!("不支援的資料夾：{kind}"))?;
+    std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+    open_in_explorer(&path)?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn get_data_folder() -> String {
+    config::app_data_dir().display().to_string()
+}
+
+#[tauri::command]
+fn list_config_backups() -> Vec<config::BackupInfo> {
+    config::list_config_backups(&config::app_data_dir())
+}
+
+/// Replace the live config with a snapshot from `backups/`. The current config
+/// is backed up first (`before-restore`), so a restore can itself be undone.
+/// Returns the name of that safety backup.
+#[tauri::command]
+async fn restore_config_backup(
+    app: tauri::AppHandle,
+    state: State<'_, SharedConfig>,
+    name: String,
+    stamp: Option<String>,
+) -> Result<String, String> {
+    let dir = config::app_data_dir();
+    let restored = config::read_config_backup(&dir, &name)?;
+    let manager = ConfigManager::new();
+    let mut live = state.write().await;
+    if manager.load_failed() {
+        return Err(config::LOAD_FAILED_SAVE_REFUSED.to_string());
+    }
+    let current = serde_json::to_string_pretty(&*live).map_err(|e| e.to_string())?;
+    let stamp = stamp
+        .filter(|s| config::is_backup_stamp(s))
+        .unwrap_or_else(config::backup_timestamp_now);
+    let safety = config::write_config_backup(
+        &dir,
+        &config::backup_account_prefix(None),
+        &stamp,
+        "before-restore",
+        &current,
+    )?;
+    let auto_start_changed = live.auto_start != restored.auto_start;
+    manager.save(&restored).map_err(|e| e.to_string())?;
+    *live = restored.clone();
+    if auto_start_changed {
+        config::sync_windows_auto_start(restored.auto_start, true);
+    }
+    drop(live);
+    sync_tray_checks(&app, &restored);
+    let _ = app.emit("config-updated", &restored);
+    let safety_name = safety
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({
+            "kind": "act",
+            "title": "已還原設定備份",
+            "reason": format!("{name}（還原前的設定已另存 {safety_name}）"),
+        }),
+    );
+    Ok(safety_name)
+}
+
+/// Lines of `exec-log.jsonl` put into a diagnostics folder.
+const DIAG_LOG_LINES: usize = 2000;
+
+/// Whether a collected value is specific enough to redact: short words and
+/// bare small numbers would also wipe times, champion ids and log text.
+fn is_redactable(value: &str) -> bool {
+    let v = value.trim();
+    if v.chars().all(|c| c.is_ascii_digit()) {
+        return v.len() >= 8;
+    }
+    v.chars().count() >= 2
+}
+
+/// Account names, tags, puuids and friend names to redact from a diagnostics export.
+async fn diagnostics_secrets(lcu: &SharedLcu, cfg: &AppConfig, account: Option<&ActiveAccount>) -> Vec<String> {
+    let mut secrets: Vec<String> = cfg.invite_friend_puuids.clone();
+    if let Some(account) = account {
+        secrets.push(account.puuid.clone());
+        secrets.push(account.display_name.clone());
+        secrets.extend(account.display_name.split('#').map(str::to_owned));
+    }
+    if let Some(friends) = lcu.fetch_friends().await
+        && let Some(list) = friends.as_array()
+    {
+        for friend in list {
+            for key in ["gameName", "gameTag", "name", "puuid", "pid", "summonerId"] {
+                match friend.get(key) {
+                    Some(serde_json::Value::String(v)) => secrets.push(v.clone()),
+                    Some(serde_json::Value::Number(n)) => secrets.push(n.to_string()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    for record in match_history::read_records(&match_history_path()) {
+        if let Some(puuid) = record.puuid {
+            secrets.push(puuid);
+        }
+        for player in record.detail.iter().flat_map(|d| &d.players) {
+            secrets.push(player.name.clone());
+            secrets.extend(player.name.split('#').map(str::to_owned));
+        }
+    }
+    secrets.retain(|s| is_redactable(s));
+    secrets
+}
+
+/// Windows version line from `cmd /c ver`.
+fn windows_version() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        std::process::Command::new("cmd")
+            .args(["/c", "ver"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::consts::OS.to_string()
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiagnosticsResult {
+    path: String,
+    redactions: usize,
+}
+
+/// Write a diagnostics folder (version, connection state, the last log lines
+/// and the config, with account and friend names masked) and open it. Nothing
+/// is uploaded; the user decides whether to share it.
+#[tauri::command]
+async fn export_diagnostics(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+    config_state: State<'_, SharedConfig>,
+    account_state: State<'_, SharedAccount>,
+    poller: State<'_, Arc<LiveGamePoller>>,
+    stamp: Option<String>,
+) -> Result<DiagnosticsResult, String> {
+    let stamp = stamp
+        .filter(|s| config::is_backup_stamp(s))
+        .unwrap_or_else(config::backup_timestamp_now);
+    let dir = config::app_data_dir().join("diagnostics").join(format!("diag-{stamp}"));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let cfg = config_state.read().await.clone();
+    let account = account_state.read().await.clone();
+    let secrets = diagnostics_secrets(&lcu, &cfg, account.as_ref()).await;
+    let view = connection_health_view(&app, &lcu, &poller).await;
+    let mut redactions = 0;
+    let mut write = |file: &str, text: &str| -> Result<(), String> {
+        let (masked, n) = health::redact(text, &secrets);
+        redactions += n;
+        std::fs::write(dir.join(file), masked).map_err(|e| e.to_string())
+    };
+
+    let info = serde_json::json!({
+        "appVersion": view.app_version,
+        "windows": windows_version(),
+        "createdAt": stamp,
+        "phase": view.phase,
+        "liveGameReachable": view.live_game_reachable,
+        "connection": view.health,
+        "configLoadFailed": ConfigManager::new().load_failed(),
+    });
+    write("info.json", &serde_json::to_string_pretty(&info).map_err(|e| e.to_string())?)?;
+
+    let log_path = exec_log_path();
+    let mut log = std::fs::read_to_string(log_path.with_extension("1.jsonl")).unwrap_or_default();
+    log.push_str(&std::fs::read_to_string(&log_path).unwrap_or_default());
+    write("exec-log.jsonl", &health::tail_lines(&log, DIAG_LOG_LINES))?;
+    write("config.json", &serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?)?;
+    write(
+        "README.txt",
+        "ARAMPilot 診斷資料\r\n\r\n回報問題時可以把這個資料夾壓縮後附上。\r\n帳號名稱、好友名稱、puuid 已遮罩成 [已遮罩]；送出前仍可自己打開檢查。\r\n",
+    )?;
+
+    let _ = open_in_explorer(&dir);
+    Ok(DiagnosticsResult {
+        path: dir.display().to_string(),
+        redactions,
+    })
 }
 
 /// `(kind, title, reason)` of an `lcu-log` event payload; `None` when it is not one.
@@ -1334,6 +1604,23 @@ pub fn run() {
             let mut alert_rx = live_poller_for_events.subscribe_alerts();
             // Start the watcher only now: a client already running at launch is
             // reported once, and a broadcast with no receiver yet would be lost.
+            // Connection notices from the watcher go to the log (and its file).
+            let mut notice_rx = lcu_for_events.subscribe_notices();
+            let app_h_notice = app_handle.clone();
+            spawn(async move {
+                loop {
+                    match notice_rx.recv().await {
+                        Ok(n) => {
+                            let _ = app_h_notice.emit(
+                                "lcu-log",
+                                serde_json::json!({ "kind": n.kind, "title": n.title, "reason": n.reason }),
+                            );
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
             lcu_for_watcher.start_watcher();
             let tracker = Arc::new(tokio::sync::Mutex::new(ChampSelectSessionTracker::default()));
             // Shared with the `swap_bench_champion` / `get_champ_select_ui_state` commands.
@@ -1358,7 +1645,7 @@ pub fn run() {
                     };
                     let _ = app_h1.emit("lcu-status", &status);
 
-                    if status.connected {
+                    if status.connected && !status.resync {
                         // Refresh the icon cache when the client's build version
                         // changed. Runs detached so it never delays the account
                         // sync and tray updates that follow.
@@ -1384,7 +1671,11 @@ pub fn run() {
                                 Arc::clone(&account_for_status),
                             );
                         }
+                    }
 
+                    // A new client, or the same client's event stream coming back
+                    // after a drop (`resync`): act on the phase it is in now.
+                    if status.connected {
                         let phase = lcu_for_status.fetch_gameflow_phase().await;
                         let queue_id = lcu_for_status.fetch_current_queue_id().await;
                         update_tray_status(&app_h1, true, status.port, phase.as_deref(), queue_id);
@@ -1728,7 +2019,13 @@ pub fn run() {
             set_ui_scale,
             toggle_maximize_window,
             append_exec_log,
-            get_match_history
+            get_match_history,
+            get_connection_health,
+            export_diagnostics,
+            open_data_folder,
+            get_data_folder,
+            list_config_backups,
+            restore_config_backup
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|error| {

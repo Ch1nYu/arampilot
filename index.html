@@ -481,6 +481,28 @@
         </div>
 
         <div class="card">
+          <div class="card-head"><h3>連線狀態</h3><button class="btn" id="btnHealthRefresh">重新整理</button></div>
+          <div id="healthBody"><div class="card-desc">讀取中...</div></div>
+          <div class="set-row">
+            <span class="set-lab">回報問題用的診斷資料</span>
+            <button class="btn" id="btnExportDiag" title="版本、連線紀錄、最近 2000 行執行紀錄與設定；帳號與好友名稱會遮罩，不會上傳">匯出診斷資料</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>資料與備份</h3></div>
+          <div class="set-row">
+            <span class="set-lab">資料夾</span>
+            <div class="data-dir"><code id="dataDirPath">—</code><button class="btn" id="btnOpenDataDir">開啟</button></div>
+          </div>
+          <div class="set-row set-row-top">
+            <span class="set-lab">設定備份</span>
+            <button class="btn" id="btnOpenBackupDir">開啟備份資料夾</button>
+          </div>
+          <div class="backup-list" id="backupList"><div class="card-desc">讀取中...</div></div>
+        </div>
+
+        <div class="card">
           <div class="card-head"><h3>版本與更新</h3></div>
           <div class="set-row">
             <span class="set-lab">目前版本</span>

@@ -154,6 +154,18 @@ pub struct LcuEvent {
 pub struct ConnectionStatus {
     pub connected: bool,
     pub port: Option<u16>,
+    /// The same client's WebSocket reconnected: events may have been missed,
+    /// so the current phase is read again (the client itself did not change).
+    #[serde(default)]
+    pub resync: bool,
+}
+
+/// A connection log line for the backend to emit as `lcu-log`.
+#[derive(Debug, Clone)]
+pub struct LcuNotice {
+    pub kind: &'static str,
+    pub title: String,
+    pub reason: String,
 }
 
 /// Whether a `champion-summary.json` entry is a playable standard champion.
@@ -519,6 +531,8 @@ pub struct LcuManager {
     http_client: reqwest::Client,
     event_tx: broadcast::Sender<LcuEvent>,
     status_tx: broadcast::Sender<ConnectionStatus>,
+    notice_tx: broadcast::Sender<LcuNotice>,
+    health: Arc<std::sync::Mutex<crate::health::ConnectionHealth>>,
 }
 
 impl Default for LcuManager {
@@ -538,6 +552,7 @@ impl LcuManager {
 
         let (event_tx, _) = broadcast::channel(512);
         let (status_tx, _) = broadcast::channel(64);
+        let (notice_tx, _) = broadcast::channel(64);
 
         Self {
             auth: Arc::new(RwLock::new(None)),
@@ -545,6 +560,51 @@ impl LcuManager {
             http_client,
             event_tx,
             status_tx,
+            notice_tx,
+            health: Arc::new(std::sync::Mutex::new(crate::health::ConnectionHealth::default())),
+        }
+    }
+
+    pub fn subscribe_notices(&self) -> broadcast::Receiver<LcuNotice> {
+        self.notice_tx.subscribe()
+    }
+
+    /// Connection state for the settings page.
+    pub fn health_snapshot(&self) -> crate::health::HealthSnapshot {
+        self.health.lock().unwrap_or_else(|e| e.into_inner()).snapshot()
+    }
+
+    fn with_health<T>(&self, f: impl FnOnce(&mut crate::health::ConnectionHealth) -> T) -> T {
+        f(&mut self.health.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn notice(&self, kind: &'static str, title: &str, reason: String) {
+        let _ = self.notice_tx.send(LcuNotice { kind, title: title.to_string(), reason });
+    }
+
+    /// The WebSocket subscribed. A resubscribe on the same client login means
+    /// events were missed while it was down: ask for a full resync.
+    fn ws_subscribed(&self, port: u16) {
+        let reconnect = self.with_health(|h| h.on_ws_subscribed(crate::health::now_ms()));
+        if !reconnect {
+            return;
+        }
+        let count = self.health_snapshot().reconnects;
+        let _ = self.status_tx.send(ConnectionStatus {
+            connected: true,
+            port: Some(port),
+            resync: true,
+        });
+        self.notice(
+            "sys",
+            "LCU 事件連線已恢復",
+            format!("同一個用戶端重新連上，已重新讀取目前階段（本次啟動第 {count} 次）"),
+        );
+    }
+
+    fn ws_ended(&self, reason: &str) {
+        if self.with_health(|h| h.on_ws_ended(crate::health::now_ms(), reason)) {
+            self.notice("sys", "LCU 事件連線中斷", reason.to_string());
         }
     }
 
@@ -1232,10 +1292,13 @@ impl LcuManager {
 
                         if changed {
                             *self.auth.write().await = Some(new_auth.clone());
+                            self.with_health(|h| h.on_auth(new_auth.port, crate::health::now_ms()));
                             let _ = self.status_tx.send(ConnectionStatus {
                                 connected: true,
                                 port: Some(new_auth.port),
+                                resync: false,
                             });
+                            self.notice("sys", "LCU 已成功連線", format!("Port: {}", new_auth.port));
                         }
 
                         // Reconnect the websocket whenever the previous one died.
@@ -1251,10 +1314,13 @@ impl LcuManager {
                     None => {
                         if self.auth.read().await.is_some() {
                             *self.auth.write().await = None;
+                            self.with_health(|h| h.on_client_gone(crate::health::now_ms()));
                             let _ = self.status_tx.send(ConnectionStatus {
                                 connected: false,
                                 port: None,
+                                resync: false,
                             });
+                            self.notice("sys", "與 LCU 斷開連線", "等待客戶端重新啟動...".to_string());
                         }
                     }
                 }
@@ -1276,8 +1342,10 @@ impl LcuManager {
         connect_timeout: Duration,
         subscribe_timeout: Duration,
     ) {
-        self.run_websocket_inner(auth, connect_timeout, subscribe_timeout)
+        let reason = self
+            .run_websocket_inner(auth, connect_timeout, subscribe_timeout)
             .await;
+        self.ws_ended(&reason);
         // Whatever ended the stream (connect/subscribe error, timeout, close, stream error),
         // flag it so the watcher spawns a fresh connection on its next tick.
         self.ws_connected.store(false, Ordering::SeqCst);
@@ -1288,15 +1356,12 @@ impl LcuManager {
         auth: LcuAuth,
         connect_timeout: Duration,
         subscribe_timeout: Duration,
-    ) {
+    ) -> String {
         let ws_url = format!("wss://127.0.0.1:{}/", auth.port);
 
         let mut request = match ws_url.as_str().into_client_request() {
             Ok(r) => r,
-            Err(e) => {
-                eprintln!("Invalid WS URL: {}", e);
-                return;
-            }
+            Err(e) => return format!("WebSocket 網址無效：{e}"),
         };
 
         if let Ok(val) = HeaderValue::from_str(&auth.auth_header) {
@@ -1307,10 +1372,7 @@ impl LcuManager {
         tls_builder.danger_accept_invalid_certs(true);
         let connector = match tls_builder.build() {
             Ok(c) => tokio_tungstenite::Connector::NativeTls(c),
-            Err(e) => {
-                eprintln!("Failed to build TLS connector: {}", e);
-                return;
-            }
+            Err(e) => return format!("建立 TLS 連線失敗：{e}"),
         };
 
         let connect_result = tokio::time::timeout(
@@ -1334,15 +1396,9 @@ impl LcuManager {
                 )
                 .await
                 {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => {
-                        eprintln!("Failed to subscribe to LCU events: {}", e);
-                        return;
-                    }
-                    Err(_) => {
-                        eprintln!("Timed out subscribing to LCU events");
-                        return;
-                    }
+                    Ok(Ok(())) => self.ws_subscribed(auth.port),
+                    Ok(Err(e)) => return format!("訂閱 LCU 事件失敗：{e}"),
+                    Err(_) => return "訂閱 LCU 事件逾時".to_string(),
                 }
 
                 while let Some(msg_result) = ws_stream.next().await {
@@ -1360,18 +1416,15 @@ impl LcuManager {
                                 let _ = self.event_tx.send(event);
                             }
                         }
-                        Ok(Message::Close(_)) => break,
-                        Err(_) => break,
+                        Ok(Message::Close(_)) => return "用戶端關閉了事件連線".to_string(),
+                        Err(e) => return format!("事件連線錯誤：{e}"),
                         _ => {}
                     }
                 }
+                "事件連線結束".to_string()
             }
-            Ok(Err(e)) => {
-                eprintln!("Failed to connect to LCU websocket: {}", e);
-            }
-            Err(_) => {
-                eprintln!("Timed out connecting to LCU websocket on port {}", auth.port);
-            }
+            Ok(Err(e)) => format!("連不上 LCU 事件連線：{e}"),
+            Err(_) => format!("連線 LCU 事件逾時（port {}）", auth.port),
         }
     }
 }
