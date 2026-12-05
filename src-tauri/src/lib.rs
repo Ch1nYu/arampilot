@@ -2866,12 +2866,9 @@ fn now_epoch_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Remaining seconds in the current champ-select phase.
-///
-/// `adjustedTimeLeftInPhase` is a snapshot taken at `internalNowInEpochMs`, so the
-/// elapsed time between the event and our processing must be subtracted. The `35`
-/// fallback only applies when the timer payload is unusable.
-fn remaining_phase_secs(data: &serde_json::Value) -> Option<i32> {
+/// Total and remaining phase milliseconds, adjusted from the LCU snapshot
+/// to the supplied time.
+fn phase_times_ms(data: &serde_json::Value, now_ms: i64) -> Option<(i64, i64)> {
     let timer = data.get("timer")?;
     let total_ms = timer
         .get("totalTimeInPhase")
@@ -2886,12 +2883,18 @@ fn remaining_phase_secs(data: &serde_json::Value) -> Option<i32> {
 
     let mut left_ms = adjusted_ms;
     if let Some(snapshot_ms) = timer.get("internalNowInEpochMs").and_then(|v| v.as_i64()) {
-        let elapsed_ms = now_epoch_ms() - snapshot_ms;
+        let elapsed_ms = now_ms - snapshot_ms;
         if elapsed_ms > 0 {
             left_ms = (adjusted_ms - elapsed_ms).max(0);
         }
     }
 
+    Some((total_ms, left_ms))
+}
+
+/// Remaining whole seconds. The fallback only applies to an unusable payload.
+fn remaining_phase_secs(data: &serde_json::Value, now_ms: i64) -> Option<i32> {
+    let (_, left_ms) = phase_times_ms(data, now_ms)?;
     Some((left_ms / 1000) as i32)
 }
 
@@ -2902,27 +2905,8 @@ fn remaining_phase_secs(data: &serde_json::Value) -> Option<i32> {
 /// finishes their loadout. The bench becomes swappable for teammates 3 seconds
 /// into the finalization phase, and a player's own unselected cards become
 /// swappable 3 seconds after their own initial selection.
-fn phase_elapsed_ms(data: &serde_json::Value) -> Option<i64> {
-    let timer = data.get("timer")?;
-    let total_ms = timer
-        .get("totalTimeInPhase")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
-    if total_ms <= 0 {
-        return None;
-    }
-    let adjusted_ms = timer
-        .get("adjustedTimeLeftInPhase")
-        .and_then(|v| v.as_i64())?;
-
-    let mut left_ms = adjusted_ms;
-    if let Some(snapshot_ms) = timer.get("internalNowInEpochMs").and_then(|v| v.as_i64()) {
-        let elapsed_ms = now_epoch_ms() - snapshot_ms;
-        if elapsed_ms > 0 {
-            left_ms = (adjusted_ms - elapsed_ms).max(0);
-        }
-    }
-
+fn phase_elapsed_ms(data: &serde_json::Value, now_ms: i64) -> Option<i64> {
+    let (total_ms, left_ms) = phase_times_ms(data, now_ms)?;
     Some(total_ms - left_ms)
 }
 
@@ -3396,7 +3380,7 @@ async fn handle_champ_select_event(
             bench_champs.iter().map(|&id| name_of(id)).collect::<Vec<_>>().join("、")
         };
 
-        let remaining_sec = remaining_phase_secs(data).filter(|&s| s >= 0).unwrap_or(35);
+        let remaining_sec = remaining_phase_secs(data, now_epoch_ms()).filter(|&s| s >= 0).unwrap_or(35);
         let decision = ChampSelectRuleEngine::evaluate_bench(
             my_champ_id,
             &tr.bench_candidates(&bench_champs),
@@ -3786,7 +3770,7 @@ async fn handle_champ_select_event(
 mod tests {
     use super::{
         SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
-        now_epoch_ms, parse_ff_time, phase_elapsed_ms, remaining_phase_secs,
+        parse_ff_time, phase_elapsed_ms, remaining_phase_secs,
         validate_trade_chat_text, resync_plan, ResyncPlan, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
     };
     use crate::config;
@@ -3965,18 +3949,20 @@ mod tests {
 
     #[test]
     fn test_phase_elapsed_ms_counts_from_phase_start() {
-        let now_ms = now_epoch_ms();
+        let snapshot_ms = 1_000_000;
         // 45s phase, 40s remaining => 5s elapsed
         let data = json!({
             "timer": {
                 "phase": "FINALIZATION",
                 "totalTimeInPhase": 45000,
                 "adjustedTimeLeftInPhase": 40000,
-                "internalNowInEpochMs": now_ms
+                "internalNowInEpochMs": snapshot_ms
             }
         });
-        let elapsed = phase_elapsed_ms(&data).expect("timer payload is usable");
-        assert!((4900..=5000).contains(&elapsed), "got {} ms", elapsed);
+        assert_eq!(phase_elapsed_ms(&data, snapshot_ms - 1), Some(5_000));
+        assert_eq!(phase_elapsed_ms(&data, snapshot_ms), Some(5_000));
+        assert_eq!(phase_elapsed_ms(&data, snapshot_ms + 1), Some(5_001));
+        assert_eq!(phase_elapsed_ms(&data, snapshot_ms + 40_001), Some(45_000));
     }
 
     #[test]
@@ -4003,7 +3989,7 @@ mod tests {
 
     #[test]
     fn test_remaining_phase_secs_subtracts_elapsed_time() {
-        let now_ms = now_epoch_ms();
+        let now_ms = 1_000_000;
         let data = json!({
             "timer": {
                 "adjustedTimeLeftInPhase": 35000,
@@ -4012,17 +3998,17 @@ mod tests {
             }
         });
 
-        let secs = remaining_phase_secs(&data).expect("timer payload is usable");
-        assert!((32..=33).contains(&secs), "got {} seconds", secs);
+        assert_eq!(remaining_phase_secs(&data, now_ms), Some(33));
+        assert_eq!(remaining_phase_secs(&data, now_ms + 1), Some(32));
     }
 
     #[test]
     fn test_remaining_phase_secs_falls_back_only_when_unusable() {
-        assert_eq!(remaining_phase_secs(&json!({})), None);
+        assert_eq!(remaining_phase_secs(&json!({}), 0), None);
         assert_eq!(
             remaining_phase_secs(&json!({
                 "timer": { "adjustedTimeLeftInPhase": 5000, "totalTimeInPhase": 0 }
-            })),
+            }), 0),
             None
         );
 
@@ -4031,7 +4017,7 @@ mod tests {
             "timer": { "adjustedTimeLeftInPhase": 0, "totalTimeInPhase": 30000 }
         });
         assert_eq!(
-            remaining_phase_secs(&zero_left).filter(|&s| s >= 0),
+            remaining_phase_secs(&zero_left, 0).filter(|&s| s >= 0),
             Some(0)
         );
     }

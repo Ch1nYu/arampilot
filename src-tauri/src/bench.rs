@@ -133,13 +133,9 @@ pub(crate) fn can_finish_bench_lock_without_poll(
 }
 
 /// Seconds left in the current champ-select phase, from the session timer.
-pub(crate) fn phase_left_secs(data: &serde_json::Value) -> Option<f64> {
-    let total_ms = data
-        .get("timer")?
-        .get("totalTimeInPhase")
-        .and_then(|v| v.as_i64())?;
-    let elapsed_ms = phase_elapsed_ms(data)?;
-    Some((total_ms - elapsed_ms) as f64 / 1000.0)
+pub(crate) fn phase_left_secs(data: &serde_json::Value, now_ms: i64) -> Option<f64> {
+    let (_, left_ms) = phase_times_ms(data, now_ms)?;
+    Some(left_ms as f64 / 1000.0)
 }
 
 /// Champion IDs currently sitting on the bench in a champ select session.
@@ -188,7 +184,7 @@ pub(crate) async fn wait_for_bench_lock(
             .map_err(|_| BenchWaitError::LeftChampSelect)?;
         let on_bench = session_bench_champion_ids(&session).contains(&champion_id);
 
-        let phase_left = phase_left_secs(&session);
+        let phase_left = phase_left_secs(&session, now_epoch_ms());
         let (seen_elapsed, phase, phase_elapsed_secs) = {
             let mut tr = tracker.lock().await;
             if !tr.bench_job.owned_by(token) {
@@ -208,7 +204,7 @@ pub(crate) async fn wait_for_bench_lock(
             (
                 seen,
                 champ_select_phase(&session).to_string(),
-                phase_elapsed_ms(&session).map(|ms| ms as f64 / 1000.0),
+                phase_elapsed_ms(&session, now_epoch_ms()).map(|ms| ms as f64 / 1000.0),
             )
         };
 
@@ -948,17 +944,18 @@ mod tests {
 
     #[test]
     fn test_phase_left_secs_reads_the_session_timer() {
+        let snapshot_ms = 1_000_000;
         let session = json!({
             "timer": {
                 "phase": "BAN_PICK",
                 "totalTimeInPhase": 15000,
                 "adjustedTimeLeftInPhase": 6000,
-                "internalNowInEpochMs": now_epoch_ms()
+                "internalNowInEpochMs": snapshot_ms
             }
         });
-        let left = phase_left_secs(&session).unwrap();
-        assert!((5.9..=6.0).contains(&left), "got {}", left);
-        assert_eq!(phase_left_secs(&json!({})), None);
+        assert_eq!(phase_left_secs(&session, snapshot_ms), Some(6.0));
+        assert_eq!(phase_left_secs(&session, snapshot_ms + 1), Some(5.999));
+        assert_eq!(phase_left_secs(&json!({}), snapshot_ms), None);
     }
 
     #[test]
