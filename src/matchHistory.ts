@@ -228,7 +228,7 @@ function playerRowHtml(p: PlayerStats, maxDamage: number, nameOf: (id: number) =
     .map((id) => `<img src="${escapeHtml(itemIconUrl(id))}" data-n="裝" alt="" loading="lazy">`)
     .join("");
   const cls = p.isMe ? "pl me" : "pl";
-  return `<div class="${cls}"><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy"><span class="nm">${escapeHtml(name)}</span><span class="lv">Lv${p.level}</span><span class="kda">${p.kills}/${p.deaths}/${p.assists}</span><span class="dmg"><span class="n">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span><span class="taken">${formatK(p.damageTaken)}</span><span class="gold">${formatK(p.gold)}</span><span class="augs">${augmentIconsHtml(p.augments)}</span><span class="items">${items}</span></div>`;
+  return `<div class="${cls}"><span><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy"></span><span class="nm">${escapeHtml(name)}</span><span class="lv">Lv${p.level}</span><span class="kda">${p.kills}/${p.deaths}/${p.assists}</span><span class="dmg"><span class="n">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span><span class="taken">${formatK(p.damageTaken)}</span><span class="gold">${formatK(p.gold)}</span><span class="augs">${augmentIconsHtml(p.augments)}</span><span class="items">${items}</span></div>`;
 }
 
 /** One team table; the title carries the result and the team totals. */

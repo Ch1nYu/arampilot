@@ -564,18 +564,26 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 /* 紀錄 page, 對戰 view: one card per game with clear divider, hover, chevron and header row. */
 #matchList {
   --match-cols: 14px 82px 52px minmax(60px, 1fr) 60px 44px 46px 106px 40px minmax(64px, 1.35fr);
+  --match-inset: 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  font-variant-numeric: tabular-nums;
 }
-.match-list-hd {
+.match-list-hd,
+.match > summary {
   display: grid;
   grid-template-columns: var(--match-cols);
   gap: 6px;
   align-items: center;
-  padding: 0 11px 6px;
+  padding-inline: var(--match-inset);
+}
+.match-list-hd {
+  padding-bottom: 6px;
   font-size: 12px;
   color: var(--dim);
+  /* Match the card border even when the webview rounds it at fractional zoom. */
+  border-inline: 1px solid transparent;
   border-bottom: 1px solid var(--line);
 }
 .match-list-hd span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -596,11 +604,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   box-shadow: 0 4px 14px rgba(0, 0, 0, .26);
 }
 .match > summary {
-  display: grid;
-  grid-template-columns: var(--match-cols);
-  gap: 6px;
-  align-items: center;
-  padding: 10px;
+  padding-block: var(--match-inset);
   font-size: 12px;
   cursor: pointer;
   list-style: none;
@@ -665,16 +669,23 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match .match-dur { font-size: 12px; color: var(--muted); padding: 0 12px 6px; }
 .match .match-dur b { font-family: var(--mono); font-weight: 600; color: var(--text); }
 .match .team {
-  --cols: 32px minmax(80px, 1fr) 40px 62px 52px 48px 48px 118px 138px;
+  display: grid;
+  grid-template-columns: 32px minmax(80px, 1fr) 40px 62px 52px 48px 48px 118px 138px;
+  column-gap: 6px;
   padding: 0 10px 6px;
   overflow-x: auto;
 }
 .match .team::-webkit-scrollbar { height: 6px; }
 .match .team::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 3px; }
 .match .team + .team { margin-top: 4px; }
-.match .team-hd { position: sticky; left: 0; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.match .team-hd { grid-column: 1 / -1; justify-self: start; position: sticky; left: 0; font-size: 12px; color: var(--muted); padding: 4px 0; }
 .match .team-hd b { color: var(--text); font-weight: 600; }
-.match .team > .hd, .match .team > .pl { display: grid; grid-template-columns: var(--cols); gap: 6px; align-items: center; min-width: max-content; }
+.match .team > .hd, .match .team > .pl {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
 .match .team > .hd { font-size: 12px; color: var(--dim); padding: 4px 0; border-bottom: 1px solid var(--line); }
 .match .team > .hd span { white-space: nowrap; }
 .match .team > .hd .num { text-align: right; }
@@ -815,15 +826,13 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   #matchList {
     --match-cols: 14px 82px 52px minmax(64px, 1fr) 60px 44px 46px 106px 40px;
   }
-  .match-list-hd { padding: 0 11px 6px; gap: 6px; }
   .match-list-hd .acts { display: none; }
-  .match > summary { gap: 4px 6px; }
+  .match > summary { row-gap: 4px; }
   .match > summary .acts { grid-column: 2 / -1; }
   .match .team {
-    --cols: 32px minmax(84px, 1fr) 40px 62px 52px 48px 48px 106px 124px;
-    padding: 0 10px 6px;
+    grid-template-columns: 32px minmax(84px, 1fr) 40px 62px 52px 48px 48px 106px 124px;
+    column-gap: 5px;
   }
-  .match .team > .hd, .match .team > .pl { gap: 5px; }
   .match .pl .augs img, .match .pl .items img, .match .pl .augs .ph, .match .pl .items .ph { width: 16px; height: 16px; }
   .match .match-dur { padding: 0 10px 6px; }
   .match .match-log { margin: 6px 10px 10px; }
@@ -854,10 +863,9 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   .sim.sim3 { grid-template-columns: minmax(0, 1fr); }
   #matchList {
     --match-cols: 14px 82px 50px minmax(64px, 1fr) 60px 44px 40px;
+    --match-inset: 8px;
   }
-  .match-list-hd { padding: 0 9px 6px; }
   .match-list-hd .gold, .match-list-hd .augs { display: none; }
-  .match > summary { padding: 8px; }
   .match > summary .gold, .match > summary .augs { display: none; }
   .match .team { padding: 0 8px 6px; }
   .match .match-dur { padding: 0 8px 6px; }
@@ -892,7 +900,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .chip .rec { font-family: var(--mono); font-size: 11px; color: var(--accent-text); white-space: nowrap; }
 .chip .rec.low { color: var(--dim); }
 .cs-scope { margin: 0 0 10px; }
-.cs-table { display: flex; flex-direction: column; font-size: 13px; }
+.cs-table { display: flex; flex-direction: column; font-size: 13px; font-variant-numeric: tabular-nums; }
 .cs-hd, .cs-row { display: grid; grid-template-columns: minmax(96px, 1.4fr) repeat(5, minmax(56px, 1fr)) minmax(64px, .9fr); align-items: center; gap: 8px; padding: 7px 10px; }
 .cs-hd { color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line2); }
 .cs-hd button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 2px 0; text-align: right; }
@@ -905,7 +913,9 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .cs-row .wr.down { color: var(--muted); }
 .cs-row.low { opacity: .55; }
 .cs-row .champ { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.match-filter { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 4px 10px; font-size: 13px; color: var(--muted); }
+.match-filter { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px var(--match-inset) 10px; border-inline: 1px solid transparent; font-size: 13px; color: var(--muted); }
+.match-filter > span { overflow-wrap: anywhere; }
+.match-filter > button { flex: none; }
 @media (max-width: 760px) {
   .cs-hd, .cs-row { grid-template-columns: minmax(80px, 1.3fr) repeat(3, minmax(44px, 1fr)); }
   .cs-hd > :nth-child(n+5), .cs-row > :nth-child(n+5) { display: none; }
