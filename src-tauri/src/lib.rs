@@ -1804,27 +1804,28 @@ pub fn run() {
                         }
                     }
 
-                    // The same client's event stream coming back after a drop:
-                    // a phase missed meanwhile goes through the normal phase
-                    // handler (match record, ff reminder, post-game automations),
-                    // queued behind any events already waiting.
-                    if status.connected && status.resync {
-                        let now = lcu_for_status.fetch_gameflow_phase().await;
-                        let last = last_phase();
-                        if let Some(now) = now.as_deref()
-                            && resync_replay(&app_h1, &lcu_for_status, &tracker_for_status, last.as_deref(), now).await
-                        {
-                            let queue_id = lcu_for_status.fetch_current_queue_id().await;
-                            update_tray_status(&app_h1, true, status.port, Some(now), queue_id);
-                            continue;
-                        }
-                    }
-
-                    // A new client, or a resync into the phase already handled:
-                    // act on the phase it is in now.
                     if status.connected {
-                        let phase = lcu_for_status.fetch_gameflow_phase().await;
-                        if !status.resync {
+                        let mut phase = lcu_for_status.fetch_gameflow_phase().await;
+                        if status.resync {
+                            // HTTP can still be warming up after the event socket opens.
+                            if phase.is_none() {
+                                phase = lcu_for_status.fetch_gameflow_phase().await;
+                            }
+                            let last = last_phase();
+                            if let Some(now) = phase.as_deref() {
+                                if resync_replay(&app_h1, &lcu_for_status, &tracker_for_status, last.as_deref(), now).await {
+                                    let queue_id = lcu_for_status.fetch_current_queue_id().await;
+                                    update_tray_status(&app_h1, true, status.port, Some(now), queue_id);
+                                    continue;
+                                }
+                            } else {
+                                let _ = app_h1.emit("lcu-log", serde_json::json!({
+                                    "kind": "skip",
+                                    "title": "暫時無法補同步 LCU 階段",
+                                    "reason": "事件已訂閱，但讀不到目前階段，等下一筆階段事件",
+                                }));
+                            }
+                        } else {
                             // A new client: its phase is the one handled from here on.
                             set_last_phase(phase.as_deref());
                         }

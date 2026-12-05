@@ -4,14 +4,16 @@ use futures_util::{SinkExt, StreamExt};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio::sync::{RwLock, broadcast};
+use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+use crate::health::WsSubscription;
 
 /// `accept_trade` error when the LCU took the request but the session never
 /// showed the swap resolved: it may still land, so it is not a plain failure.
@@ -154,8 +156,8 @@ pub struct LcuEvent {
 pub struct ConnectionStatus {
     pub connected: bool,
     pub port: Option<u16>,
-    /// The same client's WebSocket reconnected: events may have been missed,
-    /// so the current phase is read again (the client itself did not change).
+    /// Subscribing after a gap may have missed events, so read the phase again
+    /// without repeating setup for a new client.
     #[serde(default)]
     pub resync: bool,
 }
@@ -527,7 +529,6 @@ fn classify_queue_info(
 
 pub struct LcuManager {
     auth: Arc<RwLock<Option<LcuAuth>>>,
-    ws_connected: Arc<AtomicBool>,
     http_client: reqwest::Client,
     event_tx: broadcast::Sender<LcuEvent>,
     status_tx: broadcast::Sender<ConnectionStatus>,
@@ -556,7 +557,6 @@ impl LcuManager {
 
         Self {
             auth: Arc::new(RwLock::new(None)),
-            ws_connected: Arc::new(AtomicBool::new(false)),
             http_client,
             event_tx,
             status_tx,
@@ -582,29 +582,41 @@ impl LcuManager {
         let _ = self.notice_tx.send(LcuNotice { kind, title: title.to_string(), reason });
     }
 
-    /// The WebSocket subscribed. A resubscribe on the same client login means
-    /// events were missed while it was down: ask for a full resync.
+    /// A gap before or after the first subscription can hide gameflow events.
     fn ws_subscribed(&self, port: u16) {
-        let reconnect = self.with_health(|h| h.on_ws_subscribed(crate::health::now_ms()));
-        if !reconnect {
-            return;
-        }
-        let count = self.health_snapshot().reconnects;
+        let (title, reason) = match self.with_health(|h| h.on_ws_subscribed(crate::health::now_ms())) {
+            WsSubscription::First => {
+                self.notice("sys", "LCU 事件已訂閱", format!("首次訂閱此用戶端（port {port}）"));
+                return;
+            }
+            WsSubscription::AfterFailedAttempt => (
+                "LCU 事件首次訂閱成功",
+                "先前訂閱尚未建立，重新讀取目前階段".to_string(),
+            ),
+            WsSubscription::Reconnected => {
+                let count = self.health_snapshot().reconnects;
+                (
+                    "LCU 事件連線已恢復",
+                    format!("同一用戶端重新訂閱，重新讀取目前階段（本次啟動第 {count} 次）"),
+                )
+            }
+        };
         let _ = self.status_tx.send(ConnectionStatus {
             connected: true,
             port: Some(port),
             resync: true,
         });
-        self.notice(
-            "sys",
-            "LCU 事件連線已恢復",
-            format!("同一個用戶端重新連上，已重新讀取目前階段（本次啟動第 {count} 次）"),
-        );
+        self.notice("sys", title, reason);
     }
 
     fn ws_ended(&self, reason: &str) {
-        if self.with_health(|h| h.on_ws_ended(crate::health::now_ms(), reason)) {
-            self.notice("sys", "LCU 事件連線中斷", reason.to_string());
+        let (was_subscribed, log) = self.with_health(|h| {
+            let was_subscribed = h.ws_is_subscribed();
+            (was_subscribed, h.on_ws_ended(crate::health::now_ms(), reason))
+        });
+        if log {
+            let title = if was_subscribed { "LCU 事件連線中斷" } else { "LCU 事件連線尚未建立" };
+            self.notice("sys", title, reason.to_string());
         }
     }
 
@@ -1283,56 +1295,62 @@ impl LcuManager {
     /// Start the background watcher loop
     pub fn start_watcher(self: Arc<Self>) {
         tauri::async_runtime::spawn(async move {
+            let mut websocket = None;
             loop {
                 let detected = Self::detect_auth();
-
-                match detected {
-                    Some(new_auth) => {
-                        let current = self.auth.read().await.clone();
-                        let changed = match &current {
-                            None => true,
-                            Some(curr) => {
-                                curr.port != new_auth.port || curr.token != new_auth.token
-                            }
-                        };
-
-                        if changed {
-                            *self.auth.write().await = Some(new_auth.clone());
-                            self.with_health(|h| h.on_auth(new_auth.port, crate::health::now_ms()));
-                            let _ = self.status_tx.send(ConnectionStatus {
-                                connected: true,
-                                port: Some(new_auth.port),
-                                resync: false,
-                            });
-                            self.notice("sys", "LCU 已成功連線", format!("Port: {}", new_auth.port));
-                        }
-
-                        // Reconnect the websocket whenever the previous one died.
-                        if !self.ws_connected.load(Ordering::SeqCst) {
-                            self.ws_connected.store(true, Ordering::SeqCst);
-                            let manager_clone = Arc::clone(&self);
-                            let auth_clone = new_auth.clone();
-                            tauri::async_runtime::spawn(async move {
-                                manager_clone.run_websocket(auth_clone).await;
-                            });
-                        }
-                    }
-                    None => {
-                        if self.auth.read().await.is_some() {
-                            *self.auth.write().await = None;
-                            self.with_health(|h| h.on_client_gone(crate::health::now_ms()));
-                            let _ = self.status_tx.send(ConnectionStatus {
-                                connected: false,
-                                port: None,
-                                resync: false,
-                            });
-                            self.notice("sys", "與 LCU 斷開連線", "等待客戶端重新啟動...".to_string());
-                        }
-                    }
+                self.update_client_auth(detected.as_ref(), &mut websocket).await;
+                if let Some(auth) = detected
+                    && websocket.as_ref().is_none_or(JoinHandle::is_finished)
+                {
+                    let manager = Arc::clone(&self);
+                    websocket = Some(tokio::spawn(async move {
+                        manager.run_websocket(auth).await;
+                    }));
                 }
-
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
+        });
+    }
+
+    async fn update_client_auth(
+        &self,
+        detected: Option<&LcuAuth>,
+        websocket: &mut Option<JoinHandle<()>>,
+    ) {
+        let current = self.get_auth().await;
+        let old_port = current.as_ref().map(|auth| auth.port);
+        let new_port = detected.map(|auth| auth.port);
+        if old_port == new_port
+            && current.as_ref().map(|auth| &auth.token) == detected.map(|auth| &auth.token)
+        {
+            return;
+        }
+
+        // The previous stream must stop before it can record a late subscription
+        // or disconnect against the next client's health state.
+        if let Some(old_socket) = websocket.take() {
+            old_socket.abort();
+            let _ = old_socket.await;
+        }
+
+        *self.auth.write().await = detected.cloned();
+        let now = crate::health::now_ms();
+        if let Some(port) = new_port {
+            self.with_health(|h| h.on_auth(port, now));
+            let reason = match old_port {
+                None => format!("首次偵測或用戶端重新出現（port {port}），將同步目前階段"),
+                Some(old) if old != port => format!("用戶端連接埠由 {old} 換成 {port}，將同步目前階段"),
+                Some(_) => format!("同一連接埠的用戶端認證已更新（port {port}），將同步目前階段"),
+            };
+            self.notice("sys", "LCU 已成功連線", reason);
+        } else {
+            self.with_health(|h| h.on_client_gone(now));
+            self.notice("sys", "與 LCU 斷開連線", "目前偵測不到用戶端認證，等待重新出現".to_string());
+        }
+        let _ = self.status_tx.send(ConnectionStatus {
+            connected: new_port.is_some(),
+            port: new_port,
+            resync: false,
         });
     }
 
@@ -1352,9 +1370,6 @@ impl LcuManager {
             .run_websocket_inner(auth, connect_timeout, subscribe_timeout)
             .await;
         self.ws_ended(&reason);
-        // Whatever ended the stream (connect/subscribe error, timeout, close, stream error),
-        // flag it so the watcher spawns a fresh connection on its next tick.
-        self.ws_connected.store(false, Ordering::SeqCst);
     }
 
     async fn run_websocket_inner(
@@ -1790,7 +1805,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_websocket_connect_timeout_resets_flag_for_retry() {
+    async fn test_websocket_connect_timeout_ends_task_for_retry() {
         // Accept TCP without completing TLS (simulating a stalled client startup socket).
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1800,7 +1815,7 @@ mod tests {
         });
 
         let manager = LcuManager::new();
-        manager.ws_connected.store(true, Ordering::SeqCst);
+        let mut notices = manager.subscribe_notices();
         let auth = LcuAuth {
             port,
             token: "tok".to_string(),
@@ -1810,10 +1825,54 @@ mod tests {
             .run_websocket_with_timeouts(auth, Duration::from_millis(80), Duration::from_millis(80))
             .await;
 
-        assert!(
-            !manager.ws_connected.load(Ordering::SeqCst),
-            "ws_connected must clear after a connect timeout so the watcher retries"
-        );
+        let notice = notices.try_recv().unwrap();
+        assert_eq!(notice.title, "LCU 事件連線尚未建立");
+        assert!(notice.reason.contains("逾時"));
         accept_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_websocket_status_distinguishes_retries_and_replaces_stale_socket() {
+        let manager = LcuManager::new();
+        let mut statuses = manager.subscribe_status();
+        let mut notices = manager.subscribe_notices();
+        let mut websocket = None;
+        let mut auth = LcuAuth {
+            port: 5000,
+            token: "first".to_string(),
+            auth_header: String::new(),
+        };
+        manager.update_client_auth(Some(&auth), &mut websocket).await;
+        assert!(!statuses.try_recv().unwrap().resync);
+        assert_eq!(notices.try_recv().unwrap().title, "LCU 已成功連線");
+
+        manager.ws_ended("連線被拒");
+        assert_eq!(notices.try_recv().unwrap().title, "LCU 事件連線尚未建立");
+        manager.ws_subscribed(auth.port);
+        assert!(statuses.try_recv().unwrap().resync);
+        assert_eq!(notices.try_recv().unwrap().title, "LCU 事件首次訂閱成功");
+        assert_eq!(manager.health_snapshot().reconnects, 0);
+
+        manager.ws_ended("連線被重設");
+        assert_eq!(notices.try_recv().unwrap().title, "LCU 事件連線中斷");
+        manager.ws_subscribed(auth.port);
+        assert!(statuses.try_recv().unwrap().resync);
+        assert_eq!(notices.try_recv().unwrap().title, "LCU 事件連線已恢復");
+        assert_eq!(manager.health_snapshot().reconnects, 1);
+
+        let old_socket = tokio::spawn(std::future::pending::<()>());
+        let abort_handle = old_socket.abort_handle();
+        websocket = Some(old_socket);
+        manager.update_client_auth(Some(&auth), &mut websocket).await;
+        assert!(websocket.is_some());
+        auth.token = "second".to_string();
+        manager.update_client_auth(Some(&auth), &mut websocket).await;
+        assert!(websocket.is_none());
+        assert!(abort_handle.is_finished());
+        assert!(!statuses.try_recv().unwrap().resync);
+        assert!(notices.try_recv().unwrap().reason.contains("認證已更新"));
+        manager.ws_subscribed(auth.port);
+        assert_eq!(notices.try_recv().unwrap().title, "LCU 事件已訂閱");
+        assert!(statuses.try_recv().is_err());
     }
 }

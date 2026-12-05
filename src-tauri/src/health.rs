@@ -43,6 +43,13 @@ pub struct HealthSnapshot {
     pub recent_drops: Vec<DropEvent>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum WsSubscription {
+    First,
+    AfterFailedAttempt,
+    Reconnected,
+}
+
 #[derive(Debug, Default)]
 pub struct ConnectionHealth {
     port: Option<u16>,
@@ -50,6 +57,7 @@ pub struct ConnectionHealth {
     ws_since_ms: Option<u64>,
     /// A WebSocket already subscribed for the current client login.
     subscribed_this_auth: bool,
+    ws_attempt_failed: bool,
     reconnects: u32,
     drops: VecDeque<DropEvent>,
     last_logged: HashMap<String, u64>,
@@ -62,6 +70,7 @@ impl ConnectionHealth {
         self.connected_since_ms = Some(now);
         self.ws_since_ms = None;
         self.subscribed_this_auth = false;
+        self.ws_attempt_failed = false;
     }
 
     /// The client process is gone.
@@ -73,25 +82,34 @@ impl ConnectionHealth {
         self.connected_since_ms = None;
         self.ws_since_ms = None;
         self.subscribed_this_auth = false;
+        self.ws_attempt_failed = false;
     }
 
-    /// The WebSocket subscribed to events. True when an earlier WebSocket of
-    /// this same client login had subscribed: events were missed in between
-    /// and the current phase has to be read again.
-    pub fn on_ws_subscribed(&mut self, now: u64) -> bool {
-        let reconnect = self.subscribed_this_auth;
+    /// A delayed first subscription can also miss events after the HTTP sync.
+    pub fn on_ws_subscribed(&mut self, now: u64) -> WsSubscription {
+        let subscription = if self.subscribed_this_auth {
+            self.reconnects += 1;
+            WsSubscription::Reconnected
+        } else if self.ws_attempt_failed {
+            WsSubscription::AfterFailedAttempt
+        } else {
+            WsSubscription::First
+        };
         self.subscribed_this_auth = true;
         self.ws_since_ms = Some(now);
-        if reconnect {
-            self.reconnects += 1;
-        }
-        reconnect
+        self.ws_attempt_failed = false;
+        subscription
+    }
+
+    pub fn ws_is_subscribed(&self) -> bool {
+        self.ws_since_ms.is_some()
     }
 
     /// The WebSocket ended or failed to open. True when this reason should be
     /// logged (and listed): once per [`LOG_THROTTLE_MS`] per reason, so a client
     /// that is still starting up does not flood the log every 2 seconds.
     pub fn on_ws_ended(&mut self, now: u64, reason: &str) -> bool {
+        self.ws_attempt_failed = true;
         self.ws_since_ms = None;
         if !self.should_log(reason, now) {
             return false;
@@ -228,7 +246,7 @@ mod tests {
     fn test_first_subscription_is_not_a_reconnect() {
         let mut h = ConnectionHealth::default();
         h.on_auth(5000, 1);
-        assert!(!h.on_ws_subscribed(2));
+        assert_eq!(h.on_ws_subscribed(2), WsSubscription::First);
         assert_eq!(h.snapshot().reconnects, 0);
         assert!(h.snapshot().ws_connected);
     }
@@ -240,7 +258,7 @@ mod tests {
         h.on_ws_subscribed(2);
         assert!(h.on_ws_ended(3, "連線中斷"));
         assert!(!h.snapshot().ws_connected);
-        assert!(h.on_ws_subscribed(4), "same port and token again must resync");
+        assert_eq!(h.on_ws_subscribed(4), WsSubscription::Reconnected);
         assert_eq!(h.snapshot().reconnects, 1);
     }
 
@@ -252,10 +270,19 @@ mod tests {
         h.on_ws_ended(3, "連線中斷");
         // A new client already gets a full sync from the connected status.
         h.on_auth(6000, 4);
-        assert!(!h.on_ws_subscribed(5));
+        assert_eq!(h.on_ws_subscribed(5), WsSubscription::First);
         h.on_client_gone(6);
         h.on_auth(6000, 7);
-        assert!(!h.on_ws_subscribed(8));
+        assert_eq!(h.on_ws_subscribed(8), WsSubscription::First);
+    }
+
+    #[test]
+    fn test_first_subscription_after_failure_requests_sync_without_counting_a_reconnect() {
+        let mut h = ConnectionHealth::default();
+        h.on_auth(5000, 1);
+        h.on_ws_ended(2, "連線被拒");
+        assert_eq!(h.on_ws_subscribed(3), WsSubscription::AfterFailedAttempt);
+        assert_eq!(h.snapshot().reconnects, 0);
     }
 
     #[test]
