@@ -2332,7 +2332,7 @@ async fn try_accept_invite(
     };
 
     match lcu.accept_invitation(&id).await {
-        Ok(()) => {
+        Ok(lcu::InvitationAcceptance::Accepted) => {
             let _ = app.emit(
                 "lcu-log",
                 serde_json::json!({
@@ -2343,6 +2343,16 @@ async fn try_accept_invite(
                         sender,
                         lcu::RECEIVED_INVITATIONS_URI
                     ),
+                }),
+            );
+        }
+        Ok(lcu::InvitationAcceptance::NoLongerAvailable) => {
+            let _ = app.emit(
+                "lcu-log",
+                serde_json::json!({
+                    "kind": "skip",
+                    "title": "略過已失效的組隊邀請",
+                    "reason": "送出接受時，LCU 已找不到這筆邀請（404 Not Found）",
                 }),
             );
         }

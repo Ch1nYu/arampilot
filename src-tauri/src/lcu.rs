@@ -26,6 +26,20 @@ const NOT_CONNECTED: &str = "LCU not connected";
 /// `Lobby`, makes the auto-accept check look again.
 pub const RECEIVED_INVITATIONS_URI: &str = "/lol-lobby/v2/received-invitations";
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum InvitationAcceptance {
+    Accepted,
+    NoLongerAvailable,
+}
+
+fn invitation_acceptance(status: reqwest::StatusCode) -> Result<InvitationAcceptance, String> {
+    match status {
+        reqwest::StatusCode::NOT_FOUND => Ok(InvitationAcceptance::NoLongerAvailable),
+        status if status.is_success() => Ok(InvitationAcceptance::Accepted),
+        status => Err(format!("HTTP error {status}")),
+    }
+}
+
 /// What one swap-accept route answered.
 #[derive(Debug, Clone, Copy)]
 enum RouteReply {
@@ -1196,7 +1210,7 @@ impl LcuManager {
     }
 
     /// Accept one party invitation by its `invitationId`.
-    pub async fn accept_invitation(&self, id: &str) -> Result<(), String> {
+    pub async fn accept_invitation(&self, id: &str) -> Result<InvitationAcceptance, String> {
         self.ensure_connected().await?;
         // The id goes into the path, so anything that could change the path
         // (a `/`, a query, a percent escape) is refused instead of sent.
@@ -1208,7 +1222,8 @@ impl LcuManager {
             return Err(format!("無效的邀請 ID：{id}"));
         }
         let path = format!("{}/{}/accept", RECEIVED_INVITATIONS_URI, id);
-        self.send_unit(reqwest::Method::POST, &path, None).await
+        let response = self.send(reqwest::Method::POST, &path, None).await?;
+        invitation_acceptance(response.status())
     }
 
     /// `/lol-gameflow/v1/session`; its `gameData` lists both teams with premade groups.
@@ -1537,6 +1552,29 @@ fn scan_processes_named(sys: &mut System, matches: impl Fn(&str) -> bool) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_invitation_acceptance_treats_only_404_as_unavailable() {
+        use reqwest::StatusCode;
+
+        assert_eq!(
+            invitation_acceptance(StatusCode::NO_CONTENT),
+            Ok(InvitationAcceptance::Accepted),
+        );
+        assert_eq!(
+            invitation_acceptance(StatusCode::NOT_FOUND),
+            Ok(InvitationAcceptance::NoLongerAvailable),
+        );
+        for status in [StatusCode::FORBIDDEN, StatusCode::INTERNAL_SERVER_ERROR] {
+            assert_eq!(invitation_acceptance(status), Err(format!("HTTP error {status}")));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_invitation_acceptance_preserves_connection_errors() {
+        let manager = LcuManager::new();
+        assert_eq!(manager.accept_invitation("invite-1").await, Err(NOT_CONNECTED.to_string()));
+    }
 
     #[test]
     fn test_format_http_reply_marks_empty_and_cuts_long_bodies() {
