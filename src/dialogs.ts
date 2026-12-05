@@ -1,4 +1,5 @@
 import { escapeHtml } from "./html";
+import { isImeKey } from "./keyboard";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
@@ -211,14 +212,14 @@ export function promptDialog(title: string, body: string, initial: string, okLab
       // Captured at document level so page shortcuts never fire underneath,
       // while typing in the input still works.
       e.stopPropagation();
+      if (isImeKey(e)) return;
       if (e.key === "Tab") {
         trapTabKey(e, box);
       } else if (e.key === "Escape") {
         e.preventDefault();
         finish(null);
-      } else if (e.key === "Enter" && !e.isComposing) {
+      } else if (e.key === "Enter") {
         if (document.activeElement === cancelBtn) return;
-        // isComposing: Enter that confirms an IME candidate (Chinese input) is not a submit.
         e.preventDefault();
         commit();
       }

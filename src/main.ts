@@ -33,6 +33,7 @@ import {
 import { escapeHtml, img, reloadIcons } from "./html";
 import { filterInviteFriends, mergeSelection, renderInvitePicker, type FriendDirectory } from "./invitePicker";
 import { addLog, initLogFilter } from "./logs";
+import { isImeKey } from "./keyboard";
 import { initMatchHistory, refreshChampionStats } from "./matchHistory";
 import {
   activeChkValues,
@@ -557,7 +558,9 @@ const addMessage = () => {
   }
 };
 document.getElementById("msgAdd")?.addEventListener("click", addMessage);
-document.getElementById("msgIn")?.addEventListener("keydown", (e) => e.key === "Enter" && addMessage());
+document.getElementById("msgIn")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !isImeKey(e)) addMessage();
+});
 
 /* ---------- Two-Stage Classifier & Pairwise PK Engine (src/battle.ts) ---------- */
 initBattle({ renderTiers, saveConfigReport, debouncedSaveConfig });

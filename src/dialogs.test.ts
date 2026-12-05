@@ -201,13 +201,14 @@ class FakeDocument {
     if (type === "keydown") this.keyListeners = this.keyListeners.filter((l) => l !== fn);
   }
 
-  pressKey(key: string, opts: { shiftKey?: boolean; isComposing?: boolean } = {}) {
+  pressKey(key: string, opts: { shiftKey?: boolean; isComposing?: boolean; keyCode?: number } = {}) {
     let prevented = false;
     let stopped = false;
     const event = {
       key,
       shiftKey: Boolean(opts.shiftKey),
       isComposing: Boolean(opts.isComposing),
+      keyCode: opts.keyCode ?? 0,
       preventDefault: () => {
         prevented = true;
       },
@@ -364,5 +365,21 @@ describe("promptDialog (#15)", () => {
     // Simulate native button activation closing the dialog as cancel.
     overlay.dispatch("click", { target: cancelBtn });
     expect(await promise).toBeNull();
+  });
+
+  it.each([
+    { isComposing: true, keyCode: 13 },
+    { isComposing: false, keyCode: 229 },
+  ])("lets IME confirm a candidate without submitting ($isComposing, $keyCode)", async (event) => {
+    const promise = promptDialog("改名", "輸入新名稱", "新排序");
+    const overlay = doc.body.children[0];
+    const input = overlay.querySelector("input");
+
+    expect(doc.pressKey("Enter", event)).toEqual({ prevented: false, stopped: true });
+    expect(doc.body.children).toEqual([overlay]);
+    expect(doc.activeElement).toBe(input);
+
+    doc.pressKey("Enter", { keyCode: 13 });
+    expect(await promise).toBe("新排序");
   });
 });

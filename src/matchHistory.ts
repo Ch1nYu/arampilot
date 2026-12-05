@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CHAMPIONS } from "./champions";
 import { ICON, augmentIconUrl, escapeHtml, itemIconUrl, loadScreenUrl } from "./html";
+import { isImeKey } from "./keyboard";
 import {
   aggregateByChampion,
   avgDamageShare,
@@ -536,6 +537,7 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
     }
   });
   statsList?.addEventListener("keydown", (e) => {
+    if (isImeKey(e)) return;
     const row = (e.target as HTMLElement).closest<HTMLElement>("[data-champ]");
     if (row && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
