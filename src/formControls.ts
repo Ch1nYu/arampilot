@@ -23,6 +23,7 @@ export function formatRangeLabel(input: HTMLInputElement): string {
  * immediately instead of waiting out the debounce.
  */
 export function initFormControls(onChange: () => void, onCommit: () => void = onChange) {
+  initSegmentIndicators();
   document.querySelectorAll("[data-seg]").forEach((seg) =>
     seg.addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest("button");
@@ -103,6 +104,83 @@ export function initFormControls(onChange: () => void, onCommit: () => void = on
     upd();
     if (input.id) gateUpdaters.set(input.id, upd);
   });
+}
+
+function initSegmentIndicators() {
+  if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") return;
+  const updates = new Map<HTMLElement, () => void>();
+  const resize = new ResizeObserver((entries) => {
+    entries.forEach(({ target }) => updates.get(target as HTMLElement)?.());
+  });
+  const selection = new MutationObserver((records) => {
+    const segments = new Set(records.map(({ target }) => (target as HTMLElement).closest<HTMLElement>(".seg")));
+    segments.forEach(seg => { if (seg) updates.get(seg)?.(); });
+  });
+  document.querySelectorAll<HTMLElement>(".seg").forEach((seg) => {
+    const indicator = document.createElement("span");
+    indicator.className = "seg-indicator";
+    indicator.setAttribute("aria-hidden", "true");
+    seg.prepend(indicator);
+    const update = () => {
+      const button = seg.querySelector<HTMLButtonElement>("button.on");
+      indicator.hidden = !button || button.offsetWidth === 0;
+      if (indicator.hidden || !button) return;
+      indicator.style.setProperty("--seg-x", `${button.offsetLeft}px`);
+      indicator.style.setProperty("--seg-y", `${button.offsetTop}px`);
+      indicator.style.width = `${button.offsetWidth}px`;
+      indicator.style.height = `${button.offsetHeight}px`;
+    };
+    updates.set(seg, update);
+    resize.observe(seg);
+    seg.querySelectorAll("button").forEach((button) => {
+      updates.set(button, update);
+      resize.observe(button);
+    });
+    selection.observe(seg, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    update();
+  });
+}
+
+let recentHeading: HTMLElement | null = null;
+let pendingHeading: HTMLElement | null = null;
+let savedTimer: ReturnType<typeof setTimeout> | undefined;
+let savedNotice: HTMLElement | undefined;
+
+/** Match a successful write to the title beside the control that triggered it. */
+export function initSaveFeedback() {
+  const rememberHeading = (event: Event) => {
+    if (!(event.target instanceof HTMLElement)) return;
+    const page = event.target.closest("#p-auto, #p-settings");
+    if (!page || event.target.closest("#autoEditMode, .auto-nav, [data-go]")) return;
+    recentHeading = event.target.closest(".auto-feature, .auto-section, .card")?.querySelector("h2, h3")
+      ?? page.querySelector("h1");
+    setTimeout(() => { recentHeading = null; }, 0);
+  };
+  for (const event of ["input", "change", "click"]) {
+    document.addEventListener(event, rememberHeading, true);
+  }
+}
+
+export function queueSaveFeedback() {
+  if (recentHeading) pendingHeading = recentHeading;
+}
+
+export function takeSaveFeedback(): HTMLElement | null {
+  const heading = recentHeading ?? pendingHeading;
+  pendingHeading = null;
+  return heading;
+}
+
+export function showSaved(heading: HTMLElement) {
+  clearTimeout(savedTimer);
+  savedNotice?.remove();
+  const notice = document.createElement("span");
+  notice.className = "setting-saved";
+  notice.setAttribute("role", "status");
+  heading.append(notice);
+  notice.textContent = "✓ 已儲存";
+  savedNotice = notice;
+  savedTimer = setTimeout(() => notice.remove(), 1200);
 }
 
 export function setCheckbox(id: string, on: boolean) {

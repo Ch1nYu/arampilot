@@ -64,190 +64,274 @@
 
       <!-- 自動化 -->
       <section class="page" id="p-auto">
-        <div class="page-head"><h1>自動化</h1></div>
-
-        <div class="card">
-          <div class="card-head"><h3>自動接受對戰</h3><label class="sw"><input type="checkbox" checked data-gate="g-accept" id="cfgAutoAccept"><i></i></label></div>
-          <div class="rows" id="g-accept">
+        <div class="page-head auto-head">
+          <div class="page-head-main"><h1>自動化</h1></div>
+          <div class="auto-head-controls">
+            <label class="auto-control-label">總開關 <span class="sw"><input type="checkbox" id="cfgMasterEnabled" checked><i></i></span></label>
+            <div class="auto-control-label">編輯模式
+              <span class="seg" id="autoEditMode" role="group" aria-label="編輯模式">
+                <button type="button" class="on" data-v="aram" aria-pressed="true">ARAM</button>
+                <button type="button" data-v="mayhem" aria-pressed="false">Mayhem</button>
+              </span>
+            </div>
+          </div>
+        </div>
+        <nav class="auto-nav" aria-label="自動化流程">
+          <a href="#auto-before" aria-current="location">配對前</a>
+          <a href="#auto-select">選角中</a>
+          <a href="#auto-game">遊戲中</a>
+          <a href="#auto-after">賽後</a>
+        </nav>
+        <section class="auto-section card" id="auto-before" tabindex="-1" aria-labelledby="auto-before-title">
+          <h2 id="auto-before-title">配對前</h2>
+          <div class="auto-feature">
+            <div class="card-head"><h3>自動接受對戰</h3><label class="sw"><input type="checkbox" checked data-gate="g-accept" id="cfgAutoAccept"><i></i></label></div>
+            <div class="rows" id="g-accept">
+              <div class="set-row">
+                <span class="set-lab">生效模式</span>
+                <span class="chk" data-chk id="acceptModes"><button class="on" data-v="ARAM">ARAM</button><button class="on" data-v="Mayhem">Mayhem</button></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">接受時提醒</span>
+                <span class="seg" data-seg id="cfgAcceptNotify"><button data-v="mute">靜音</button><button class="on" data-v="sound">提示音</button><button data-v="notification">系統通知</button></span>
+              </div>
+            </div>
+            <div class="hint">配對成功時，在勾選的模式自動接受對戰。</div>
+          </div>
+          <div class="auto-feature">
+            <div class="card-head"><h3 id="auto-minimize-title">接受與進選角時保持縮小</h3><label class="sw"><input type="checkbox" id="cfgKeepMinimized" aria-labelledby="auto-minimize-title"><i></i></label></div>
+            <div class="hint">短時間內再次縮小 LoL 用戶端。偵測到滑鼠或鍵盤操作就停止補縮。</div>
+          </div>
+          <div class="auto-feature">
+            <div class="card-head"><h3>自動接受組隊邀請</h3><label class="sw"><input type="checkbox" data-gate="g-invite" id="cfgAutoAcceptInvites"><i></i></label></div>
+            <div class="rows" id="g-invite">
+              <div class="set-row set-row-top">
+                <span class="set-lab">接受這些分組</span>
+                <span class="chk invite-chips" data-chk id="cfgInviteGroups"></span>
+              </div>
+              <div class="set-row set-row-top">
+                <span class="set-lab">接受這些好友</span>
+                <div class="invite-friends-box">
+                  <input class="input" id="inviteSearch" placeholder="搜尋好友名稱…">
+                  <span class="chk" data-chk id="cfgInviteFriends"></span>
+                </div>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">好友名單</span>
+                <span class="invite-reload-box"><span id="inviteStatus"></span><button class="btn" id="inviteReload">重新讀取好友</button></span>
+              </div>
+            </div>
+            <div class="hint">只在你沒有隊友、也不在排隊或對局時接受；只接受勾選的分組或好友，其他人的邀請不動</div>
+          </div>
+          <details class="auto-advanced">
+            <summary>進階時序<span class="advanced-dot" hidden><span class="sr-only">含非預設設定</span></span></summary>
+            <div class="auto-advanced-body">
             <div class="set-row">
               <span class="set-lab">延遲秒數</span>
-              <span class="sliderbox"><input type="range" min="0" max="8" step="0.1" value="2" data-suffix=" 秒" id="cfgAcceptDelay"><span class="val"></span></span>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">生效模式</span>
-              <span class="chk" data-chk id="acceptModes"><button class="on" data-v="ARAM">ARAM</button><button class="on" data-v="Mayhem">Mayhem</button><button data-v="其他">其他</button></span>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">接受時提醒</span>
-              <span class="seg" data-seg id="cfgAcceptNotify"><button data-v="mute">靜音</button><button class="on" data-v="sound">提示音</button><button data-v="notification">系統通知</button></span>
+              <span class="sliderbox"><input type="range" min="0" max="10" step="any" value="2" data-suffix=" 秒" id="cfgAcceptDelay" data-default-value="2"><span class="val"></span></span>
             </div>
             <div class="set-row">
               <span class="set-lab">接受後縮小用戶端</span>
-              <label class="sw" title="用戶端配對成功時會自己跳到前面，接受後馬上縮回去"><input type="checkbox" id="cfgAcceptMinimize"><i></i></label>
+              <label class="sw" title="用戶端配對成功時會自己跳到前面，接受後馬上縮回去"><input type="checkbox" id="cfgAcceptMinimize" data-default-value="false"><i></i></label>
             </div>
             <div class="set-row">
               <span class="set-lab">進選角時也縮小</span>
-              <label class="sw" title="用戶端進選角時會再跳出來一次，進選角後再縮回去；選卡與搶板凳照常自動進行"><input type="checkbox" id="cfgChampSelectMinimize"><i></i></label>
+              <label class="sw" title="用戶端進選角時會再跳出來一次，進選角後再縮回去；選卡與搶板凳照常自動進行"><input type="checkbox" id="cfgChampSelectMinimize" data-default-value="false"><i></i></label>
+            </div>
+            <div class="set-row">
+              <span class="set-lab">自動接受其他模式</span>
+              <span class="chk" data-chk id="acceptOtherMode"><button type="button" data-v="其他" data-default-value="false">其他</button></span>
+            </div>
+            <div class="hint">包含峽谷等非 ARAM／Mayhem 模式。這項只影響自動接受對戰。</div>
+            </div>
+          </details>
+        </section>
+        <section class="auto-section card" id="auto-select" tabindex="-1" aria-labelledby="auto-select-title">
+          <h2 id="auto-select-title">選角中</h2>
+          <div class="auto-feature" id="auto-spells" tabindex="-1">
+            <div class="card-head"><h3>召喚師技能</h3><label class="sw"><input type="checkbox" checked data-gate="g-spells" id="cfgAutoSpells"><i></i></label></div>
+            <div class="rows" id="g-spells">
+              <div class="set-row">
+                <span class="set-lab">主技能鍵位（閃現固定）</span>
+                <span class="seg" data-seg id="cfgPrimarySpellKey"><button class="on" data-v="D">D 閃現／F 副技能</button><button data-v="F">F 閃現／D 副技能</button></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">預設副技能</span>
+                <div class="spell-picker" id="cfgDefaultSpellPicker"></div>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">自動記住每隻英雄的副技能</span>
+                <label class="sw" title="關閉後一律用預設副技能，選角時點的副技能只套用這一場"><input type="checkbox" checked id="cfgRememberSpells"><i></i></label>
+              </div>
+              <div class="set-row spell-mem-head">
+                <button class="spell-mem-toggle" id="btnToggleSpellMemList" aria-expanded="false"><span id="spellOverrideCountText">已記憶 0 位</span><span class="chev">▸</span></button>
+                <button class="btn" id="btnResetSpellOverrides">全部清除</button>
+              </div>
+              <div class="spell-mem-list" id="spellMemList" hidden></div>
             </div>
           </div>
-          <div class="hint">配對成功時自動發送接受；其他模式出現配對時不自動接受</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>對戰結束後</h3></div>
-          <div class="rows">
-            <div class="set-row">
-              <span class="set-lab">跳過結算畫面回大廳</span>
-              <label class="sw"><input type="checkbox" id="cfgAutoPlayAgain"><i></i></label>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">房主自動開始配對</span>
-              <label class="sw" title="打完一場回到大廳、上一場的隊友都回來後才開始；你手動取消配對就不會再自己開"><input type="checkbox" id="cfgAutoStartQueue"><i></i></label>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">自動按讚組排隊友</span>
-              <label class="sw" title="打完一場自動幫一起組排的隊友按讚；單排時不動作"><input type="checkbox" id="cfgAutoHonorParty"><i></i></label>
-            </div>
-          </div>
-          <div class="hint">只在 ARAM／Mayhem 生效，走 LCU API；自動配對只在你是房主時開始</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>自動接受組隊邀請</h3><label class="sw"><input type="checkbox" data-gate="g-invite" id="cfgAutoAcceptInvites"><i></i></label></div>
-          <div class="rows" id="g-invite">
-            <div class="set-row set-row-top">
-              <span class="set-lab">接受這些分組</span>
-              <span class="chk invite-chips" data-chk id="cfgInviteGroups"></span>
-            </div>
-            <div class="set-row set-row-top">
-              <span class="set-lab">接受這些好友</span>
-              <div class="invite-friends-box">
-                <input class="input" id="inviteSearch" placeholder="搜尋好友名稱…">
-                <span class="chk" data-chk id="cfgInviteFriends"></span>
+          <div class="auto-feature">
+            <div class="card-head"><h3>開局選卡建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-card" id="cfgAutoCard"><i></i></label></div>
+            <div class="rows" id="g-card">
+              <div class="set-row">
+                <span class="set-lab">選卡策略</span>
+                <span class="seg" data-seg id="cardStrategy"><button class="on" data-v="highest_score">偏好最高分</button><button data-v="only_top_tiers">只選本命／愛角</button></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">自動選建議的卡</span>
+                <label class="sw"><input type="checkbox" data-gate="g-card-auto" id="cfgAutoCardExecute"><i></i></label>
               </div>
             </div>
-            <div class="set-row">
-              <span class="set-lab">好友名單</span>
-              <span class="invite-reload-box"><span id="inviteStatus"></span><button class="btn" id="inviteReload">重新讀取好友</button></span>
+            <div class="hint">顯示開局卡建議。開啟自動選卡後會延遲執行，你仍可手動改選。</div>
+          </div>
+          <div class="auto-feature">
+            <div class="card-head"><h3>板凳建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-bench" id="cfgAutoBench"><i></i></label></div>
+            <div class="rows" id="g-bench">
+              <div class="set-row">
+                <span class="set-lab">分差門檻</span>
+                <span class="sliderbox"><input type="range" min="0" max="40" value="10" data-prefix="≥ " data-suffix=" 分" id="cfgBenchDiff"><span class="val"></span></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">有 🔒 的英雄不換出</span>
+                <label class="sw"><input type="checkbox" checked id="cfgLockStopBench"><i></i></label>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">自動換成建議英雄</span>
+                <label class="sw"><input type="checkbox" id="cfgAutoBenchExecute"><i></i></label>
+              </div>
+            </div>
+            <div class="hint">板凳解鎖後比對分數，在總覽標出建議的英雄</div>
+            <div class="hint">預設關閉。開啟後會自動換，並照遊戲規則等英雄上板凳滿 3 秒</div>
+          </div>
+          <div class="auto-feature">
+            <div class="card-head"><h3>隊友換角建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-trade" id="cfgAutoTrade"><i></i></label></div>
+            <div class="rows" id="g-trade">
+              <div class="set-row">
+                <span class="set-lab">接受分差</span>
+                <span class="sliderbox"><input type="range" min="0" max="40" value="10" data-prefix="≥ " data-suffix=" 分" id="thAccept"><span class="val"></span></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">絕不換出的階層</span>
+                <span class="seg" data-seg id="rejTier"><button class="on" data-v="本命">本命</button><button data-v="本命愛角">本命或愛角</button><button data-v="">關閉</button></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">好友換角策略</span>
+                <span class="seg" data-seg id="friendTradePolicy"><button class="on" data-v="manual">手動決定</button><button data-v="auto_accept">建議同意</button><button data-v="same_as_stranger">同路人規則</button></span>
+              </div>
+            </div>
+            <div class="hint">好友／組排發起換角時，預設由你決定</div>
+            <details class="auto-sim">
+              <summary class="btn">規則試算</summary>
+              <div class="sim sim3">
+                <div><label for="simMine">我手上的英雄</label><select class="input" id="simMine"></select></div>
+                <div><label for="simOffer">隊友要跟我換的英雄</label><select class="input" id="simOffer"></select></div>
+                <div><label for="simIsFriend">隊友身分</label><select class="input" id="simIsFriend"><option value="0">一般路人隊友</option><option value="1">組排隊友／好友</option></select></div>
+              </div>
+              <div class="verdict" id="verdict"></div>
+            </details>
+          </div>
+          <div class="auto-feature">
+            <div class="card-head"><h3>換角發話建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-chat" id="cfgAutoChat"><i></i></label></div>
+            <div class="rows" id="g-chat">
+              <div class="set-row">
+                <span class="set-lab">顯示時機</span>
+                <span class="chk" data-chk id="cfgChatTriggers"><button class="on" data-v="accept_teammate">我同意隊友請求</button><button class="on" data-v="teammate_accept_mine">隊友同意我的請求</button></span>
+              </div>
+              <div class="row chat-row">
+                <div class="label"><b>自訂語句</b><span>多筆時隨機送一則；支援 {old} {new}</span></div>
+                <div class="chat-msgs-col">
+                  <div class="msgs" id="msgs"></div>
+                  <div class="addrow"><input class="input" id="msgIn" placeholder="輸入訊息，按 Enter 新增"><button class="btn primary" id="msgAdd">加入</button></div>
+                </div>
+              </div>
+              <div class="note" id="msgPreview" style="margin-top:8px"></div>
             </div>
           </div>
-          <div class="hint">只在你沒有隊友、也不在排隊或對局時接受；只接受勾選的分組或好友，其他人的邀請不動</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>開局選卡建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-card" id="cfgAutoCard"><i></i></label></div>
-          <div class="rows" id="g-card">
-            <div class="set-row">
-              <span class="set-lab">選卡策略</span>
-              <span class="seg" data-seg id="cardStrategy"><button class="on" data-v="highest_score">偏好最高分</button><button data-v="only_top_tiers">只選本命／愛角</button></span>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">自動選建議的卡</span>
-              <label class="sw"><input type="checkbox" data-gate="g-card-auto" id="cfgAutoCardExecute"><i></i></label>
-            </div>
+          <details class="auto-advanced">
+            <summary>進階時序<span class="advanced-dot" hidden><span class="sr-only">含非預設設定</span></span></summary>
+            <div class="auto-advanced-body">
             <div class="set-row" id="g-card-auto">
               <span class="set-lab">自動選卡等待秒數</span>
-              <span class="sliderbox"><input type="range" min="0" max="12" step="0.1" value="1.5" data-prefix="第 " data-suffix=" 秒" id="cfgCardDelay"><span class="val"></span></span>
-            </div>
-          </div>
-          <div class="hint">只顯示建議，由你點選</div>
-          <div class="hint">預設關閉。開啟後會在延遲後自動選建議的卡，你仍可手動改選</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>板凳建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-bench" id="cfgAutoBench"><i></i></label></div>
-          <div class="rows" id="g-bench">
-            <div class="set-row">
-              <span class="set-lab">分差門檻</span>
-              <span class="sliderbox"><input type="range" min="0" max="40" value="10" data-prefix="≥ " data-suffix=" 分" id="cfgBenchDiff"><span class="val"></span></span>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">有 🔒 的英雄不換出</span>
-              <label class="sw"><input type="checkbox" checked id="cfgLockStopBench"><i></i></label>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">自動換成建議英雄</span>
-              <label class="sw"><input type="checkbox" id="cfgAutoBenchExecute"><i></i></label>
+              <span class="sliderbox"><input type="range" min="0" max="30" step="any" value="1.5" data-prefix="第 " data-suffix=" 秒" id="cfgCardDelay" data-default-value="1.5"><span class="val"></span></span>
             </div>
             <div class="set-row">
               <span class="set-lab">手動搶角間隔</span>
-              <span class="sliderbox"><input type="range" min="80" max="500" step="10" value="120" data-suffix=" ms" id="cfgManualSnipeMs"><span class="val"></span></span>
-            </div>
-          </div>
-          <div class="hint">板凳解鎖後比對分數，在總覽標出建議的英雄</div>
-          <div class="hint">預設關閉。開啟後會自動換，並照遊戲規則等英雄上板凳滿 3 秒</div>
-          <div class="hint">間隔越短越快，但太短可能被客戶端拒絕；預設 120 ms</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>隊友換角建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-trade" id="cfgAutoTrade"><i></i></label></div>
-          <div class="rows" id="g-trade">
-            <div class="set-row">
-              <span class="set-lab">接受分差</span>
-              <span class="sliderbox"><input type="range" min="0" max="40" value="10" data-prefix="≥ " data-suffix=" 分" id="thAccept"><span class="val"></span></span>
+              <span class="sliderbox"><input type="range" min="80" max="500" step="1" value="120" data-suffix=" ms" id="cfgManualSnipeMs" data-default-value="120"><span class="val"></span></span>
             </div>
             <div class="set-row">
-              <span class="set-lab">絕不換出的階層</span>
-              <span class="seg" data-seg id="rejTier"><button class="on" data-v="本命">本命</button><button data-v="本命愛角">本命或愛角</button><button data-v="">關閉</button></span>
+              <label class="set-lab" for="cfgStopBenchRemaining">選角剩餘多少秒時停止搶角</label>
+              <span class="auto-number"><input class="input" type="number" id="cfgStopBenchRemaining" value="5" min="0" max="60" step="1" data-default-value="5">秒</span>
             </div>
             <div class="set-row">
-              <span class="set-lab">好友換角策略</span>
-              <span class="seg" data-seg id="friendTradePolicy"><button class="on" data-v="manual">手動決定</button><button data-v="auto_accept">建議同意</button><button data-v="same_as_stranger">同路人規則</button></span>
+              <label class="set-lab" for="cfgBenchRetryInterval">自動搶角重試間隔</label>
+              <span class="auto-number"><input class="input" type="number" id="cfgBenchRetryInterval" value="80" min="50" max="500" step="1" data-default-value="80">ms</span>
             </div>
-          </div>
-          <div class="hint">好友／組排發起換角時，預設由你決定</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>換角發話建議</h3><label class="sw"><input type="checkbox" checked data-gate="g-chat" id="cfgAutoChat"><i></i></label></div>
-          <div class="rows" id="g-chat">
             <div class="set-row">
-              <span class="set-lab">顯示時機</span>
-              <span class="chk" data-chk id="cfgChatTriggers"><button class="on" data-v="accept_teammate">我同意隊友請求</button><button class="on" data-v="teammate_accept_mine">隊友同意我的請求</button></span>
+              <label class="set-lab" for="cfgChatDelay">換角發話建議等待</label>
+              <span class="auto-number"><input class="input" type="number" id="cfgChatDelay" value="1" min="0" max="10" step="any" data-default-value="1">秒</span>
             </div>
-            <div class="row chat-row">
-              <div class="label"><b>自訂語句</b><span>多筆時隨機送一則；支援 {old} {new}</span></div>
-              <div class="chat-msgs-col">
-                <div class="msgs" id="msgs"></div>
-                <div class="addrow"><input class="input" id="msgIn" placeholder="輸入訊息，按 Enter 新增"><button class="btn primary" id="msgAdd">加入</button></div>
+            </div>
+          </details>
+        </section>
+        <section class="auto-section card" id="auto-game" tabindex="-1" aria-labelledby="auto-game-title">
+          <h2 id="auto-game-title">遊戲中</h2>
+          <div class="auto-feature">
+            <div class="card-head"><h3>投降提醒</h3><label class="sw"><input type="checkbox" checked data-gate="g-ff" id="cfgAutoFf"><i></i></label></div>
+            <div class="rows" id="g-ff">
+              <div class="set-row">
+                <span class="set-lab">提醒方式</span>
+                <span class="chk" data-chk id="cfgFfMethods"><button data-v="clipboard">複製 /ff</button><button class="on" data-v="sound">提示音</button><button class="on" data-v="notification">桌面通知</button></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">投票未過冷卻提醒</span>
+                <label class="sw"><input type="checkbox" id="cfgFfCooldownReminder"><i></i></label>
               </div>
             </div>
-            <div class="note" id="msgPreview" style="margin-top:8px"></div>
+            <div class="hint">到時間提醒你；遊戲內 /ff 仍需你自己打字（Riot 擋外部貼上）</div>
           </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>投降提醒</h3><label class="sw"><input type="checkbox" checked data-gate="g-ff" id="cfgAutoFf"><i></i></label></div>
-          <div class="rows" id="g-ff">
+          <details class="auto-advanced">
+            <summary>進階時序<span class="advanced-dot" hidden><span class="sr-only">含非預設設定</span></span></summary>
+            <div class="auto-advanced-body">
             <div class="set-row">
-              <span class="set-lab">提醒時間點</span>
-              <input class="input" value="08:00" style="width:84px;text-align:center" id="cfgFfTime">
+              <span class="set-lab">ARAM 提醒時間點</span>
+              <input class="input" value="08:00" style="width:84px;text-align:center" id="cfgFfTime" data-default-value="08:00" placeholder="MM:SS">
+            </div>
+            <div class="set-row">
+              <span class="set-lab">Mayhem 提醒時間點</span>
+              <input class="input" value="08:00" style="width:84px;text-align:center" id="cfgFfTimeMayhem" data-default-value="08:00" placeholder="MM:SS">
             </div>
             <div class="set-row">
               <span class="set-lab">提早提醒</span>
-              <span class="sliderbox"><input type="range" min="0" max="15" step="0.5" value="0" data-suffix=" 秒" data-zero="準時" id="cfgFfLead"><span class="val"></span></span>
+              <span class="sliderbox"><input type="range" min="0" max="15" step="any" value="0" data-suffix=" 秒" data-zero="準時" id="cfgFfLead" data-default-value="0"><span class="val"></span></span>
             </div>
             <div class="set-row">
-              <span class="set-lab">提醒方式</span>
-              <span class="chk" data-chk id="cfgFfMethods"><button data-v="clipboard">複製 /ff</button><button class="on" data-v="sound">提示音</button><button class="on" data-v="notification">桌面通知</button></span>
+              <label class="set-lab" for="cfgFfKillDiffThreshold">擊殺分差門檻（舊版保留值）</label>
+              <span class="auto-number"><input class="input" type="number" id="cfgFfKillDiffThreshold" value="0" min="-2147483648" max="2147483647" step="1" data-default-value="0"></span>
             </div>
-            <div class="set-row">
-              <span class="set-lab">投票未過冷卻提醒</span>
-              <label class="sw"><input type="checkbox" id="cfgFfCooldownReminder"><i></i></label>
+            <div class="hint">保留舊設定中的分差值。目前提醒只看遊戲時間。</div>
             </div>
+          </details>
+        </section>
+        <section class="auto-section card" id="auto-after" tabindex="-1" aria-labelledby="auto-after-title">
+          <h2 id="auto-after-title">賽後</h2>
+          <div class="auto-feature">
+            <div class="rows">
+              <div class="set-row">
+                <span class="set-lab">自動按讚組排隊友</span>
+                <label class="sw" title="打完一場自動幫一起組排的隊友按讚；單排時不動作"><input type="checkbox" id="cfgAutoHonorParty"><i></i></label>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">跳過結算畫面回大廳</span>
+                <label class="sw"><input type="checkbox" id="cfgAutoPlayAgain"><i></i></label>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">房主自動開始配對</span>
+                <label class="sw" title="打完一場回到大廳、上一場的隊友都回來後才開始；你手動取消配對就不會再自己開"><input type="checkbox" id="cfgAutoStartQueue"><i></i></label>
+              </div>
+            </div>
+            <div class="hint">只在 ARAM／Mayhem 生效，走 LCU API；自動配對只在你是房主時開始</div>
           </div>
-          <div class="hint">到時間提醒你；遊戲內 /ff 仍需你自己打字（Riot 擋外部貼上）</div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>規則試算</h3><span class="hint" style="margin:0">調整條件，即時預覽決策</span></div>
-          <div class="sim sim3">
-            <div><label>我手上的英雄</label><select class="input" id="simMine"></select></div>
-            <div><label>隊友要跟我換的英雄</label><select class="input" id="simOffer"></select></div>
-            <div><label>隊友身分</label><select class="input" id="simIsFriend"><option value="0">一般路人隊友</option><option value="1">組排隊友／好友</option></select></div>
-          </div>
-          <div class="verdict" id="verdict"></div>
-        </div>
+        </section>
       </section>
 
       <!-- 英雄 -->
@@ -266,13 +350,13 @@
         </div>
         <div class="hero-tabs-row">
           <div class="tabs" id="heroTabs">
-            <span class="on" data-hero-tab="priority">優先序</span>
+            <button type="button" class="on" data-hero-tab="priority" aria-pressed="true">優先序</button>
           </div>
           <span class="hero-tabs-label">分類方法：</span>
           <div class="tabs" id="heroMethodTabs">
-            <span data-hero-tab="flash">閃卡五分類</span>
-            <span data-hero-tab="pk">階層內二選一</span>
-            <span data-hero-tab="binary">二分法排序</span>
+            <button type="button" data-hero-tab="flash" aria-pressed="false">閃卡五分類</button>
+            <button type="button" data-hero-tab="pk" aria-pressed="false">階層內二選一</button>
+            <button type="button" data-hero-tab="binary" aria-pressed="false">二分法排序</button>
           </div>
         </div>
 
@@ -421,26 +505,7 @@
         <div class="page-head"><h1>設定</h1></div>
 
         <div class="card">
-          <div class="card-head"><h3>召喚師技能</h3><label class="sw"><input type="checkbox" checked data-gate="g-spells" id="cfgAutoSpells"><i></i></label></div>
-          <div class="rows" id="g-spells">
-            <div class="set-row">
-              <span class="set-lab">主技能鍵位（閃現固定）</span>
-              <span class="seg" data-seg id="cfgPrimarySpellKey"><button class="on" data-v="D">D 閃現／F 副技能</button><button data-v="F">F 閃現／D 副技能</button></span>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">預設副技能</span>
-              <div class="spell-picker" id="cfgDefaultSpellPicker"></div>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">自動記住每隻英雄的副技能</span>
-              <label class="sw" title="關閉後一律用預設副技能，選角時點的副技能只套用這一場"><input type="checkbox" checked id="cfgRememberSpells"><i></i></label>
-            </div>
-            <div class="set-row spell-mem-head">
-              <button class="spell-mem-toggle" id="btnToggleSpellMemList" aria-expanded="false"><span id="spellOverrideCountText">已記憶 0 位</span><span class="chev">▸</span></button>
-              <button class="btn" id="btnResetSpellOverrides">全部清除</button>
-            </div>
-            <div class="spell-mem-list" id="spellMemList" hidden></div>
-          </div>
+          <div class="card-head"><h3>召喚師技能</h3><button class="btn" type="button" data-go="auto" data-auto-target="auto-spells">前往自動化</button></div>
         </div>
 
         <div class="card">

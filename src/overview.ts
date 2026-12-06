@@ -68,7 +68,7 @@ function isAlliedMember(member: any): boolean {
 export function effectiveSecondarySpell(myChamp: TierChampion | undefined): number {
   const remembered = checkboxValue("cfgRememberSpells", true) ? myChamp?.secSpell : undefined;
   if (isSupportedSecondarySpell(remembered)) return remembered;
-  const fallback = state.currentSettings.default_secondary_spell;
+  const fallback = state.modeSettings[state.liveMode].default_secondary_spell;
   return isSupportedSecondarySpell(fallback) ? fallback : DEFAULT_SECONDARY_SPELL_ID;
 }
 
@@ -319,7 +319,7 @@ export function renderOverviewColumns() {
   const data = lastChampSelectData;
   const profile = state.profileList;
   const scores = calculateScores(profile);
-  const settings = state.currentSettings;
+  const settings = state.modeSettings[state.liveMode];
   const benchDiff = settings?.bench_diff_threshold ?? 10;
   const tradeDiff = settings?.trade_accept_diff ?? 10;
 
@@ -350,7 +350,7 @@ async function pickSecondarySpell(pickedId: number) {
   if (!isSupportedSecondarySpell(pickedId)) return;
   const myChampId = overviewMyChampId;
   const champ = myChampId > 0 ? state.profileList.find((c) => c.id === myChampId) : undefined;
-  const modeDefault = state.currentSettings.default_secondary_spell;
+  const modeDefault = state.modeSettings[state.liveMode].default_secondary_spell;
   const defaultSpell = isSupportedSecondarySpell(modeDefault) ? modeDefault : DEFAULT_SECONDARY_SPELL_ID;
 
   let secId = pickedId;
@@ -362,12 +362,14 @@ async function pickSecondarySpell(pickedId: number) {
     champName = champ.n;
   } else if (myChampId > 0 && champ) {
     // Matching the default clears the override so the champion stays "預設".
-    champ.secSpell = pickedId === defaultSpell ? undefined : pickedId;
+    const sharedDefault = pickedId === state.modeSettings.aram.default_secondary_spell
+      && pickedId === state.modeSettings.mayhem.default_secondary_spell;
+    champ.secSpell = sharedDefault ? undefined : pickedId;
     isCustom = isSupportedSecondarySpell(champ.secSpell);
     secId = isCustom ? champ.secSpell! : defaultSpell;
     champName = champ.n;
   } else {
-    state.currentSettings.default_secondary_spell = pickedId;
+    state.modeSettings[state.liveMode].default_secondary_spell = pickedId;
     secId = pickedId;
     deps.renderDefaultSpellPicker();
   }

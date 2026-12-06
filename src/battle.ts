@@ -714,9 +714,11 @@ function resumeStoredDraft() {
 /* Hero page tabs: 優先序 | 分類方法：閃卡五分類 / 階層內二選一 */
 type HeroTab = "priority" | BattleStage;
 function activateHeroTab(tab: HeroTab) {
-  document.querySelectorAll(".hero-tabs-row [data-hero-tab]").forEach((s) =>
-    s.classList.toggle("on", (s as HTMLElement).dataset.heroTab === tab)
-  );
+  document.querySelectorAll<HTMLElement>(".hero-tabs-row [data-hero-tab]").forEach((button) => {
+    const active = button.dataset.heroTab === tab;
+    button.classList.toggle("on", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
   const priority = document.getElementById("tab-priority");
   const battle = document.getElementById("tab-battle");
   if (priority) priority.style.display = tab === "priority" ? "" : "none";

@@ -340,6 +340,14 @@ pub(crate) async fn run_auto_bench_swap(
             tokio::time::sleep(std::time::Duration::from_millis(retry_ms)).await;
         }
 
+        if !app.state::<SharedConfig>().read().await.master_enabled {
+            abort_auto_bench_swap(
+                &app, &tracker, champion_id, token, "skip", "自動換角已停止", "自動化總開關已關閉",
+            )
+            .await;
+            return;
+        }
+
         // A newer manual snipe or another auto swap may own the bench by now.
         {
             let mut tr = tracker.lock().await;

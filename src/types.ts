@@ -77,6 +77,7 @@ export interface ProfileItemConfig {
 
 export interface AppConfig {
   master_enabled: boolean;
+  automation_paused?: boolean;
   accent_color: string;
   ui_scale?: number;
   auto_summoner_spells: boolean;

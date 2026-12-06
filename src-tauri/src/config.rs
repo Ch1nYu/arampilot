@@ -111,7 +111,21 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
 
 /// Parse a saved config, tolerating a UTF-8 BOM left by some editors.
 fn parse_config(content: &str) -> Result<AppConfig, serde_json::Error> {
-    serde_json::from_str::<AppConfig>(content.trim_start_matches('\u{feff}'))
+    let mut value: serde_json::Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))?;
+    if let Some(fields) = value.as_object_mut() {
+        for (aram, mayhem) in [("aram_settings", "mayhem_settings"), ("ff_time_aram", "ff_time_mayhem")] {
+            match (fields.get(aram), fields.get(mayhem)) {
+                (Some(existing), None) => {
+                    fields.insert(mayhem.to_string(), existing.clone());
+                }
+                (None, Some(existing)) => {
+                    fields.insert(aram.to_string(), existing.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    serde_json::from_value(value)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +179,8 @@ impl Default for ModeSettings {
 #[serde(default)]
 pub struct AppConfig {
     pub master_enabled: bool,
+    /// Persisted opt-out. Legacy files used `master_enabled` as a load guard.
+    pub automation_paused: bool,
     pub accent_color: String, // "ivory", "crimson", "amber", "emerald", "violet"
     /// Webview zoom for the whole UI; `set_ui_scale` applies it and `sanitize`
     /// keeps it inside `UI_SCALE_MIN..=UI_SCALE_MAX`.
@@ -263,6 +279,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             master_enabled: true,
+            automation_paused: false,
             accent_color: "ivory".to_string(),
             ui_scale: 1.0,
             auto_summoner_spells: true,
@@ -318,7 +335,9 @@ impl AppConfig {
     /// profiles. Matching the mode default clears the memory instead, like a
     /// click on the overview spell chip. Returns whether anything changed.
     pub fn remember_secondary_spell(&mut self, champ_id: i32, spell_id: i32) -> bool {
-        let stored = (spell_id != self.aram_settings.default_secondary_spell).then_some(spell_id);
+        let shared_default = spell_id == self.aram_settings.default_secondary_spell
+            && spell_id == self.mayhem_settings.default_secondary_spell;
+        let stored = (!shared_default).then_some(spell_id);
         let mut changed = false;
         for item in self
             .aram_profile
@@ -336,7 +355,7 @@ impl AppConfig {
 
     /// Settings to run on when the user's file exists but cannot be loaded:
     /// defaults with every automation off, so nothing the user never chose
-    /// acts on their matches (they can still switch it on for this run).
+    /// acts on their matches while the unreadable file is protected.
     pub fn safe_fallback() -> Self {
         Self {
             master_enabled: false,
@@ -593,10 +612,7 @@ impl ConfigManager {
                 return (default_config, false);
             }
         };
-        // A file that loads belongs to the user: `master_enabled` is an internal
-        // safety guard for the fallback run only, so a legacy `false` no longer
-        // keeps automation off. Each feature switch decides on its own.
-        config.master_enabled = true;
+        config.master_enabled = !config.automation_paused;
         {
             let aram_before = config.aram_profile.clone();
             let mayhem_before = config.mayhem_profile.clone();
@@ -1121,8 +1137,7 @@ pub fn read_config_backup(dir: &Path, name: &str) -> Result<AppConfig, String> {
     let content = fs::read_to_string(dir.join("backups").join(name))
         .map_err(|e| format!("讀不到備份 {name}：{e}"))?;
     let mut config = parse_config(&content).map_err(|e| format!("備份 {name} 格式錯誤：{e}"))?;
-    // Same as a normal load: a file that loads belongs to the user.
-    config.master_enabled = true;
+    config.master_enabled = !config.automation_paused;
     config.sanitize();
     Ok(config)
 }
@@ -2291,6 +2306,31 @@ mod tests {
         // The guard itself is unchanged: only the unreadable fallback turns it off.
         assert!(!AppConfig::safe_fallback().master_enabled);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_explicit_automation_pause_survives_reload() {
+        let dir = temp_case("automation_paused");
+        let manager = ConfigManager::at(dir.clone());
+        let cfg = AppConfig {
+            master_enabled: false,
+            automation_paused: true,
+            ..AppConfig::default()
+        };
+        manager.save(&cfg).unwrap();
+        assert!(!manager.load().master_enabled);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_single_mode_config_keeps_previous_shared_settings() {
+        let cfg = parse_config(
+            r#"{"aram_settings":{"stop_bench_remaining_sec":9},"ff_time_aram":"09:30"}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.aram_settings.stop_bench_remaining_sec, 9);
+        assert_eq!(cfg.mayhem_settings.stop_bench_remaining_sec, 9);
+        assert_eq!(cfg.ff_time_mayhem, "09:30");
     }
 
     #[test]

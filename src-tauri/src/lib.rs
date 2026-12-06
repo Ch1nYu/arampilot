@@ -198,9 +198,9 @@ fn sync_tray_checks(app: &tauri::AppHandle, cfg: &AppConfig) {
         return;
     };
     let _ = handles.accept.set_checked(cfg.auto_accept);
-    let _ = handles.card.set_checked(cfg.aram_settings.auto_card_select);
-    let _ = handles.bench.set_checked(cfg.aram_settings.auto_bench_swap);
-    let _ = handles.trade.set_checked(cfg.aram_settings.auto_trade);
+    let _ = handles.card.set_checked(cfg.aram_settings.auto_card_select && cfg.mayhem_settings.auto_card_select);
+    let _ = handles.bench.set_checked(cfg.aram_settings.auto_bench_swap && cfg.mayhem_settings.auto_bench_swap);
+    let _ = handles.trade.set_checked(cfg.aram_settings.auto_trade && cfg.mayhem_settings.auto_trade);
     let _ = handles.chat.set_checked(cfg.auto_chat_on_swap);
     let _ = handles.ff.set_checked(cfg.ff_reminder);
 }
@@ -247,7 +247,8 @@ async fn remember_client_spell(
         .find(|c| c.id == champ_id)
         .map(|c| c.name.clone())
         .unwrap_or_else(|| format!("ID:{}", champ_id));
-    let is_default = spell_id == live.aram_settings.default_secondary_spell;
+    let is_default = spell_id == live.aram_settings.default_secondary_spell
+        && spell_id == live.mayhem_settings.default_secondary_spell;
     // Write before releasing the lock, as the tray toggles do.
     let snapshot = live.clone();
     let saved = ConfigManager::new().save(&snapshot);
@@ -429,19 +430,19 @@ async fn handle_tray_toggle(
             ("自動接受對戰", cfg.auto_accept)
         }
         "toggle_card" => {
-            let next = !cfg.aram_settings.auto_card_select;
+            let next = !(cfg.aram_settings.auto_card_select && cfg.mayhem_settings.auto_card_select);
             cfg.aram_settings.auto_card_select = next;
             cfg.mayhem_settings.auto_card_select = next;
             ("選卡建議", next)
         }
         "toggle_bench" => {
-            let next = !cfg.aram_settings.auto_bench_swap;
+            let next = !(cfg.aram_settings.auto_bench_swap && cfg.mayhem_settings.auto_bench_swap);
             cfg.aram_settings.auto_bench_swap = next;
             cfg.mayhem_settings.auto_bench_swap = next;
             ("板凳建議", next)
         }
         "toggle_trade" => {
-            let next = !cfg.aram_settings.auto_trade;
+            let next = !(cfg.aram_settings.auto_trade && cfg.mayhem_settings.auto_trade);
             cfg.aram_settings.auto_trade = next;
             cfg.mayhem_settings.auto_trade = next;
             ("換角建議", next)
@@ -547,14 +548,20 @@ async fn save_app_config(
 ) -> Result<(), SaveConfigError> {
     let mut sanitized = new_config;
     sanitized.sanitize();
+    sanitized.automation_paused = !sanitized.master_enabled;
     // Hold the config write lock through the file write, so a tray toggle
     // racing this save can never leave an older copy on disk than in memory.
     // Memory follows the UI even when the write fails (reported to the UI), so
     // switching automation off always takes effect for this run.
     let mut live = state.write().await;
-    let auto_start_changed = live.auto_start != sanitized.auto_start;
-    *live = sanitized.clone();
     let saved = ConfigManager::new().save(&sanitized);
+    if matches!(saved, Err(SaveError::LoadRefused)) {
+        sanitized.master_enabled = false;
+    }
+    let auto_start_changed = live.auto_start != sanitized.auto_start;
+    let start_reminder = !(live.master_enabled && live.ff_reminder)
+        && sanitized.master_enabled && sanitized.ff_reminder;
+    *live = sanitized.clone();
     // Saves fire every few hundred ms while dragging; only touch the Run key
     // when the switch itself flips. Requested under the lock so requests keep
     // the order of the config changes (the request never blocks on reg.exe).
@@ -575,6 +582,18 @@ async fn save_app_config(
         );
     }
     sync_tray_checks(&app, &sanitized);
+    if start_reminder && last_phase().as_deref() == Some("InProgress") {
+        let lcu = app.state::<SharedLcu>().inner().clone();
+        let poller = app.state::<Arc<LiveGamePoller>>().inner().clone();
+        let config = state.inner().clone();
+        spawn(async move {
+            let queue = lcu.fetch_current_queue_id().await;
+            let cfg = config.read().await;
+            if last_phase().as_deref() == Some("InProgress") {
+                start_ff_poller(&lcu, &poller, &cfg, Some(queue)).await;
+            }
+        });
+    }
     saved.map_err(|err| match err {
         SaveError::LoadRefused => SaveConfigError::LoadRefused {
             message: config::LOAD_FAILED_SAVE_REFUSED.to_string(),
@@ -1507,31 +1526,31 @@ fn build_tray(
     let card = CheckMenuItem::with_id(
         app,
         "toggle_card",
-        "選卡建議",
+        "選卡建議（兩模式）",
         true,
-        initial_cfg.aram_settings.auto_card_select,
+        initial_cfg.aram_settings.auto_card_select && initial_cfg.mayhem_settings.auto_card_select,
         None::<&str>,
     )?;
     let bench = CheckMenuItem::with_id(
         app,
         "toggle_bench",
-        "板凳建議",
+        "板凳建議（兩模式）",
         true,
-        initial_cfg.aram_settings.auto_bench_swap,
+        initial_cfg.aram_settings.auto_bench_swap && initial_cfg.mayhem_settings.auto_bench_swap,
         None::<&str>,
     )?;
     let trade = CheckMenuItem::with_id(
         app,
         "toggle_trade",
-        "換角建議",
+        "換角建議（兩模式）",
         true,
-        initial_cfg.aram_settings.auto_trade,
+        initial_cfg.aram_settings.auto_trade && initial_cfg.mayhem_settings.auto_trade,
         None::<&str>,
     )?;
     let chat = CheckMenuItem::with_id(
         app,
         "toggle_chat",
-        "換角成功後自動發話",
+        "換角發話建議",
         true,
         initial_cfg.auto_chat_on_swap,
         None::<&str>,
@@ -1539,7 +1558,7 @@ fn build_tray(
     let ff = CheckMenuItem::with_id(
         app,
         "toggle_ff",
-        "8:00 安全投降提醒",
+        "投降提醒",
         true,
         initial_cfg.ff_reminder,
         None::<&str>,
@@ -2071,7 +2090,7 @@ pub fn run() {
                                 }
                                 // Honor before play-again resets the ballot.
                                 if cfg.master_enabled && cfg.auto_honor_party && mode_ok {
-                                    try_auto_honor(&app_h2, &lcu_for_worker, &auto_queue_tracker)
+                                    try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
                                         .await;
                                 }
                                 if phase == "PreEndOfGame"
@@ -2079,7 +2098,7 @@ pub fn run() {
                                     && (cfg.auto_play_again || cfg.auto_honor_party)
                                     && mode_ok
                                 {
-                                    advance_pre_end_of_game(&app_h2, &lcu_for_worker, &auto_queue_tracker)
+                                    advance_pre_end_of_game(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
                                         .await;
                                 }
                             }
@@ -2089,10 +2108,14 @@ pub fn run() {
                                 }
                                 // The ballot is reset by play-again, so honor first.
                                 if cfg.master_enabled && cfg.auto_honor_party && mode_ok {
-                                    try_auto_honor(&app_h2, &lcu_for_worker, &auto_queue_tracker)
+                                    try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
                                         .await;
                                 }
-                                if cfg.master_enabled && cfg.auto_play_again && mode_ok {
+                                let play_again = {
+                                    let current = config_for_worker.read().await;
+                                    current.master_enabled && current.auto_play_again
+                                };
+                                if play_again && mode_ok {
                                     match lcu_for_worker.play_again().await {
                                         Ok(()) => {
                                             let _ = app_h2.emit(
@@ -2233,7 +2256,8 @@ async fn start_ff_poller(
     if !is_mayhem_queue(queue_id) && !is_aram_queue(queue_id) {
         return;
     }
-    let seconds = (parse_ff_time(&cfg.ff_time_aram) - cfg.ff_lead_sec).max(0.0);
+    let time = if is_mayhem_queue(queue_id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
+    let seconds = (parse_ff_time(time) - cfg.ff_lead_sec).max(0.0);
     Arc::clone(poller).start_polling(seconds, cfg.ff_cooldown_reminder);
 }
 
@@ -2397,6 +2421,7 @@ async fn try_accept_invite(
 async fn try_auto_honor(
     app: &tauri::AppHandle,
     lcu: &SharedLcu,
+    config_lock: &SharedConfig,
     tracker_lock: &Arc<tokio::sync::Mutex<postgame::AutoQueueTracker>>,
 ) {
     // Fetch before taking the tracker lock: the caller is on the game-flow
@@ -2430,6 +2455,12 @@ async fn try_auto_honor(
     let (recorded, outcome) = loop {
         let pending = postgame::honor_targets(&ballot, &party, own.as_deref());
         for (summoner_id, puuid) in pending.iter().filter(|t| wanted.contains(t)) {
+            {
+                let cfg = config_lock.read().await;
+                if !(cfg.master_enabled && cfg.auto_honor_party) {
+                    return;
+                }
+            }
             match lcu.honor_player(*summoner_id, puuid, game_id).await {
                 Ok(reply) | Err(reply) => replies.push(reply),
             }
@@ -2490,6 +2521,7 @@ async fn try_auto_honor(
 async fn advance_pre_end_of_game(
     app: &tauri::AppHandle,
     lcu: &SharedLcu,
+    config_lock: &SharedConfig,
     tracker_lock: &Arc<tokio::sync::Mutex<postgame::AutoQueueTracker>>,
 ) {
     const POLL: std::time::Duration = std::time::Duration::from_millis(500);
@@ -2531,6 +2563,12 @@ async fn advance_pre_end_of_game(
                 last = None;
             }
             postgame::PreEndAction::Complete => {
+                {
+                    let cfg = config_lock.read().await;
+                    if !(cfg.master_enabled && (cfg.auto_play_again || cfg.auto_honor_party)) {
+                        return;
+                    }
+                }
                 last_left = None;
                 let tries = match &last {
                     Some((prev, n)) if *prev == name => n + 1,
@@ -2655,6 +2693,12 @@ async fn try_auto_queue(
                 return;
             }
             let needed = tracker_lock.lock().await.last_party_size.max(1);
+            {
+                let cfg = config_lock.read().await;
+                if !(cfg.master_enabled && cfg.auto_start_queue) {
+                    return;
+                }
+            }
             match lcu.start_matchmaking_search().await {
                 Ok(()) => {
                     let _ = app.emit(
@@ -3178,10 +3222,9 @@ async fn handle_champ_select_event(
         );
     }
 
-    // ARAM and Mayhem share one unified profile and settings, so the user never has to
-    // switch modes or copy rankings between them.
+    // ARAM and Mayhem share ranked champions, with independent automation rules.
     let profile = &config.aram_profile;
-    let settings = &config.aram_settings;
+    let settings = if is_mayhem { &config.mayhem_settings } else { &config.aram_settings };
 
     // Auto summoner spells: Flash on the preferred key + secondary spell
     // (per-champion memory first, mode default otherwise).
@@ -3324,6 +3367,7 @@ async fn handle_champ_select_event(
                     if settings.auto_card_execute {
                         let lcu_auto: SharedLcu = Arc::clone(lcu);
                         let tracker_auto: SharedTracker = Arc::clone(tracker_lock);
+                        let config_auto = Arc::clone(config_lock);
                         let app_auto = app_handle.clone();
                         let delay = settings.card_select_delay_sec.max(0.0);
                         let initial_my_champ_id = my_champ_id;
@@ -3369,6 +3413,9 @@ async fn handle_champ_select_event(
                                 }
                             }
 
+                            if !config_auto.read().await.master_enabled {
+                                return;
+                            }
                             {
                                 tracker_auto.lock().await.bot_expected_champ = Some(champ_id);
                             }
@@ -3811,30 +3858,43 @@ async fn handle_champ_select_event(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             if !chat_id.is_empty() {
-                // Assist mode: never post the message for the player. The frontend
-                // shows it and `send_trade_chat` sends it on click.
-                emit_lcu_assist(
-                    app_handle,
-                    serde_json::json!({
-                        "kind": "chat",
-                        "chat_id": chat_id,
-                        "text": formatted.clone()
-                    }),
-                );
-                let _ = app_handle.emit(
-                    "lcu-log",
-                    serde_json::json!({
-                        "kind": "sys",
-                        "title": "建議發送選角室訊息",
-                        "reason": formatted
-                    }),
-                );
+                let delay = std::time::Duration::from_secs_f64(config.chat_delay_sec);
+                if delay.is_zero() {
+                    publish_chat_suggestion(app_handle, chat_id, &formatted);
+                } else {
+                    let app = app_handle.clone();
+                    let lcu = Arc::clone(lcu);
+                    let config_lock = Arc::clone(config_lock);
+                    let chat_id = chat_id.to_owned();
+                    spawn(async move {
+                        tokio::time::sleep(delay).await;
+                        let Ok(session) = lcu.fetch_champ_select_session().await else { return };
+                        let current_chat = session.pointer("/chatDetails/multiUserChatId").and_then(|v| v.as_str());
+                        let still_holds_champion = session_my_champ_id(&session) == new_id;
+                        let enabled = {
+                            let cfg = config_lock.read().await;
+                            cfg.master_enabled && cfg.auto_chat_on_swap
+                        };
+                        if enabled && current_chat == Some(chat_id.as_str()) && still_holds_champion {
+                            publish_chat_suggestion(&app, &chat_id, &formatted);
+                        }
+                    });
+                }
             }
         }
     }
 
     // Publish the backend verdicts so the overview card never guesses.
     emit_champ_select_state(app_handle, &tr);
+}
+
+fn publish_chat_suggestion(app: &tauri::AppHandle, chat_id: &str, formatted: &str) {
+    emit_lcu_assist(app, serde_json::json!({
+        "kind": "chat", "chat_id": chat_id, "text": formatted
+    }));
+    let _ = app.emit("lcu-log", serde_json::json!({
+        "kind": "sys", "title": "建議發送選角室訊息", "reason": formatted
+    }));
 }
 
 #[cfg(test)]

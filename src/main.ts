@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CHAMPIONS } from "./champions";
+import { initAutomationPage, jumpToAutomation, modeSettingsPair, syncAutomationDetails, type AutomationMode } from "./automationPage";
 import { classifySaveError, type SaveResult } from "./saveResult";
 import { clampUiScalePercent, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
 import type { AssistPayload } from "./assist";
@@ -40,17 +41,20 @@ import {
   activeSegValue,
   checkboxValue,
   initFormControls,
+  initSaveFeedback,
   numberValue,
+  queueSaveFeedback,
   setCheckbox,
   setChkValues,
   setRangeValue,
   setSegValue,
   setTextInput,
+  showSaved,
+  takeSaveFeedback,
   textValue,
 } from "./formControls";
 import {
   normalizeAcceptModes,
-  normalizeModeSettings,
   REJECT_TIER_VALUES,
   rejectTiersToValue,
   richerProfile,
@@ -148,33 +152,30 @@ function go(p: string) {
 }
 document.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest("[data-go]") as HTMLElement | null;
-  if (g && g.dataset.go) go(g.dataset.go);
+  if (!g?.dataset.go) return;
+  go(g.dataset.go);
+  if (g.dataset.autoTarget) jumpToAutomation(g.dataset.autoTarget);
 });
 
 /* ---------- Generic Controls ---------- */
-  initFormControls(debouncedSaveConfig, saveConfigImmediate);
+initFormControls(debouncedSaveConfig, saveConfigImmediate);
+initSaveFeedback();
 
-/* ---------- Shared Mode Settings (ARAM + Mayhem) ---------- */
-let ffTime = "08:00";
+/* ---------- Automation Mode Editor ---------- */
+let editMode: AutomationMode = "aram";
+initAutomationPage((mode) => {
+  if (mode === editMode) return;
+  state.modeSettings[editMode] = readModeSettingsFromUI();
+  editMode = mode;
+  writeModeSettingsToUI(state.modeSettings[editMode]);
+}, debouncedSaveConfig);
 
-/**
- * Settings whose input was removed from the 自動化 page because they only mattered
- * while the app acted on its own. The config fields stay, so the last loaded value
- * is carried through every save instead of being reset to the default.
- */
-let stopBenchRemainingSec = 5;
-let benchRetryIntervalMs = 80;
-let chatDelaySec = 1;
-
-/**
- * Internal safety guard owned by the backend: false only when the config file
- * could not be loaded and the app runs on defaults. It has no switch any more;
- * we carry the last value the backend gave us back on every save so a fallback
- * run stays guarded.
- */
-let masterEnabled = true;
-
-let acceptModes: string[] = ["ARAM", "Mayhem"];
+function advancedNumberValue(id: string, fallback: number): number {
+  const input = document.getElementById(id) as HTMLInputElement | null;
+  if (!input || !Number.isFinite(input.valueAsNumber)) return fallback;
+  const value = input.step === "1" ? Math.round(input.valueAsNumber) : input.valueAsNumber;
+  return Math.max(Number(input.min), Math.min(Number(input.max), value));
+}
 
 function readModeSettingsFromUI(): ModeSettings {
   const reject = activeSegValue("rejTier");
@@ -187,14 +188,12 @@ function readModeSettingsFromUI(): ModeSettings {
     auto_bench_execute: checkboxValue("cfgAutoBenchExecute", false),
     bench_diff_threshold: numberValue("cfgBenchDiff", 10),
     lock_stop_bench: checkboxValue("cfgLockStopBench", true),
-    stop_bench_remaining_sec: stopBenchRemainingSec,
+    stop_bench_remaining_sec: advancedNumberValue("cfgStopBenchRemaining", 5),
     auto_trade: checkboxValue("cfgAutoTrade", true),
     trade_accept_diff: numberValue("thAccept", 10),
     trade_reject_tiers: REJECT_TIER_VALUES[reject] ?? ["本命"],
     friend_trade_policy: activeSegValue("friendTradePolicy") || "manual",
-    default_secondary_spell: isSupportedSecondarySpell(state.currentSettings.default_secondary_spell)
-      ? state.currentSettings.default_secondary_spell
-      : DEFAULT_SECONDARY_SPELL_ID,
+    default_secondary_spell: currentDefaultSecondarySpell(),
   };
 }
 
@@ -207,7 +206,7 @@ function writeModeSettingsToUI(s: ModeSettings) {
   setCheckbox("cfgAutoBenchExecute", s.auto_bench_execute);
   setRangeValue("cfgBenchDiff", s.bench_diff_threshold);
   setCheckbox("cfgLockStopBench", s.lock_stop_bench);
-  stopBenchRemainingSec = s.stop_bench_remaining_sec;
+  setTextInput("cfgStopBenchRemaining", String(s.stop_bench_remaining_sec));
   setCheckbox("cfgAutoTrade", s.auto_trade);
   setRangeValue("thAccept", s.trade_accept_diff);
   setSegValue("rejTier", rejectTiersToValue(s.trade_reject_tiers));
@@ -215,13 +214,14 @@ function writeModeSettingsToUI(s: ModeSettings) {
   renderDefaultSpellPicker();
   fillTradeOptions();
   renderTradeSim();
+  syncAutomationDetails();
 }
 
 /* ---------- Summoner Spell Pickers ---------- */
 let defaultSpellTrayOpen = false;
 
 function currentDefaultSecondarySpell(): number {
-  const id = state.currentSettings.default_secondary_spell;
+  const id = state.modeSettings[editMode].default_secondary_spell;
   return isSupportedSecondarySpell(id) ? id : DEFAULT_SECONDARY_SPELL_ID;
 }
 
@@ -318,13 +318,14 @@ document.getElementById("cfgDefaultSpellPicker")?.addEventListener("click", (e) 
   if (!pick) return;
   const id = Number(pick.dataset.pickDefaultSpell);
   if (!isSupportedSecondarySpell(id)) return;
-  state.currentSettings.default_secondary_spell = id;
+  const changedMode = editMode;
+  state.modeSettings[changedMode].default_secondary_spell = id;
   defaultSpellTrayOpen = false;
   renderDefaultSpellPicker();
   renderOverviewColumns();
   void (async () => {
     await saveConfigImmediate();
-    if (state.isLcuConnected && state.lastKnownPhase === "ChampSelect") {
+    if (changedMode === state.liveMode && state.isLcuConnected && state.lastKnownPhase === "ChampSelect") {
       const [spell1Id, spell2Id] = resolveSpellPair(id, primarySpellKeyFromUI());
       const label = `D ${spellName(spell1Id)} ＋ F ${spellName(spell2Id)}（模式預設更新）`;
       await invoke("apply_summoner_spells", { spell1Id, spell2Id, label }).catch((err) =>
@@ -385,17 +386,10 @@ document.getElementById("btnResetSpellOverrides")?.addEventListener("click", () 
   );
 });
 
-function applyAcceptModesToUI() {
-  document.querySelectorAll<HTMLElement>("#acceptModes button").forEach((b) => {
-    b.classList.toggle("on", acceptModes.includes(b.dataset.v || ""));
-  });
+function applyAcceptModesToUI(modes: string[] = ["ARAM", "Mayhem"]) {
+  setChkValues("acceptModes", modes);
+  setChkValues("acceptOtherMode", modes);
 }
-
-document.getElementById("acceptModes")?.addEventListener("click", () => {
-  acceptModes = Array.from(document.querySelectorAll<HTMLElement>("#acceptModes button.on")).map(
-    (b) => b.dataset.v || ""
-  );
-});
 
 /* ---------- Accent Themes ---------- */
 // ink: text on an accent background. text: accent-colored text on an accent-tinted background.
@@ -487,6 +481,11 @@ const SAVE_ON_CHANGE_IDS = [
   "cfgLockStopBench",
   "cfgAutoBenchExecute",
   "cfgFfTime",
+  "cfgFfTimeMayhem",
+  "cfgFfKillDiffThreshold",
+  "cfgStopBenchRemaining",
+  "cfgBenchRetryInterval",
+  "cfgChatDelay",
   "cfgFfCooldownReminder",
   "cfgCloseToTray",
   "cfgAutoStart",
@@ -506,6 +505,9 @@ SAVE_ON_CHANGE_IDS.forEach((id) => {
   };
   el.addEventListener("change", handler);
   el.addEventListener("input", handler);
+});
+document.getElementById("cfgMasterEnabled")?.addEventListener("change", () => {
+  void saveConfigImmediate();
 });
 
 // Memory on/off changes which secondary spell the overview shows.
@@ -613,9 +615,7 @@ document.getElementById("inviteSearch")?.addEventListener("input", (e) => {
 
 /* ---------- Config Persistence (Debounced) ---------- */
 function collectConfig(): AppConfig {
-  // Snapshot the visible form into the single shared settings/profile state.
-  state.currentSettings = readModeSettingsFromUI();
-  ffTime = textValue("cfgFfTime", "08:00");
+  state.modeSettings[editMode] = readModeSettingsFromUI();
 
   // One shared ranking: both modes are written from the same list.
   const serializedProfile: ProfileItemConfig[] = state.profileList.map((c) => ({
@@ -629,7 +629,8 @@ function collectConfig(): AppConfig {
   }));
 
   return {
-    master_enabled: masterEnabled,
+    master_enabled: checkboxValue("cfgMasterEnabled", true),
+    automation_paused: !checkboxValue("cfgMasterEnabled", true),
     accent_color: localStorage.getItem("app-accent") || "ivory",
     ui_scale: uiScalePercent() / 100,
     auto_summoner_spells: checkboxValue("cfgAutoSpells", true),
@@ -637,7 +638,7 @@ function collectConfig(): AppConfig {
     primary_spell_key: primarySpellKeyFromUI(),
     auto_accept: checkboxValue("cfgAutoAccept", true),
     accept_delay_sec: numberValue("cfgAcceptDelay", 2),
-    accept_modes: [...acceptModes],
+    accept_modes: [...activeChkValues("acceptModes"), ...activeChkValues("acceptOtherMode")],
     accept_notify: activeSegValue("cfgAcceptNotify") || "sound",
     accept_minimize_client: checkboxValue("cfgAcceptMinimize", false),
     champ_select_minimize_client: checkboxValue("cfgChampSelectMinimize", false),
@@ -647,23 +648,23 @@ function collectConfig(): AppConfig {
     auto_accept_invites: checkboxValue("cfgAutoAcceptInvites", false),
     invite_friend_groups: mergeSelection(savedInviteGroups, shownInviteGroups, activeChkValues("cfgInviteGroups")),
     invite_friend_puuids: mergeSelection(savedInvitePuuids, shownInvitePuuids, activeChkValues("cfgInviteFriends")),
-    aram_settings: state.currentSettings,
-    mayhem_settings: { ...state.currentSettings },
+    aram_settings: { ...state.modeSettings.aram },
+    mayhem_settings: { ...state.modeSettings.mayhem },
     auto_chat_on_swap: checkboxValue("cfgAutoChat", true),
-    chat_delay_sec: chatDelaySec,
+    chat_delay_sec: advancedNumberValue("cfgChatDelay", 1),
     chat_messages: [...chatMessages],
     chat_on_accept_teammate: activeChkValues("cfgChatTriggers").includes("accept_teammate"),
     chat_on_teammate_accept_mine: activeChkValues("cfgChatTriggers").includes("teammate_accept_mine"),
     ff_reminder: checkboxValue("cfgAutoFf", false),
-    ff_time_aram: ffTime,
-    ff_time_mayhem: ffTime,
-    ff_kill_diff_threshold: 0,
+    ff_time_aram: textValue("cfgFfTime", "08:00"),
+    ff_time_mayhem: textValue("cfgFfTimeMayhem", "08:00"),
+    ff_kill_diff_threshold: advancedNumberValue("cfgFfKillDiffThreshold", 0),
     ff_cooldown_reminder: checkboxValue("cfgFfCooldownReminder", false),
     ff_copy_clipboard: activeChkValues("cfgFfMethods").includes("clipboard"),
     ff_play_sound: activeChkValues("cfgFfMethods").includes("sound"),
     ff_desktop_notify: activeChkValues("cfgFfMethods").includes("notification"),
     ff_lead_sec: numberValue("cfgFfLead", 0),
-    bench_retry_interval_ms: benchRetryIntervalMs,
+    bench_retry_interval_ms: advancedNumberValue("cfgBenchRetryInterval", 80),
     manual_snipe_interval_ms: numberValue("cfgManualSnipeMs", 120),
     client_close_action: activeSegValue("cfgClientCloseAction") || "wait",
     close_to_tray: checkboxValue("cfgCloseToTray", true),
@@ -680,7 +681,8 @@ function collectConfig(): AppConfig {
   };
 }
 
-let saveTimer: any = null;
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let saveQueue = Promise.resolve();
 /** Last save error shown in the log, so a failing debounce loop logs once, not every 350ms. */
 let lastSaveError: string | null = null;
 /**
@@ -691,21 +693,26 @@ let lastSaveError: string | null = null;
  */
 async function saveConfigReport(): Promise<SaveResult> {
   clearTimeout(saveTimer);
+  const heading = takeSaveFeedback();
   // Every edit path funnels through here, so this is where the 未儲存 state is kept current.
   renderRankingSaveBar();
   try {
     const next = collectConfig();
-    await invoke("save_app_config", { newConfig: next });
+    const save = saveQueue.then(() => invoke<void>("save_app_config", { newConfig: next }));
+    saveQueue = save.catch(() => {});
+    await save;
     // The chip containers only show the loaded directory; keep the merged
     // values (hidden saved entries included) as the base for the next save.
     savedInviteGroups = next.invite_friend_groups ?? [];
     savedInvitePuuids = next.invite_friend_puuids ?? [];
     if (lastSaveError) addLog("sys", "設定已恢復正常寫入", "");
     lastSaveError = null;
+    if (heading) showSaved(heading);
     return "saved";
   } catch (e) {
     console.error("Failed to save config:", e);
     const { result, message } = classifySaveError(e);
+    if (result === "refused") setCheckbox("cfgMasterEnabled", false);
     if (message !== lastSaveError) addLog("err", "設定寫入失敗", message);
     lastSaveError = message;
     return result;
@@ -717,6 +724,7 @@ async function saveConfigImmediate(): Promise<boolean> {
   return (await saveConfigReport()) === "saved";
 }
 function debouncedSaveConfig() {
+  queueSaveFeedback();
   clearTimeout(saveTimer);
   // Show 未儲存 at once; the write itself waits for the debounce.
   renderRankingSaveBar();
@@ -850,14 +858,13 @@ function applyConfigToUI(cfg: AppConfig) {
   if (cfg.accent_color) setAccent(cfg.accent_color);
   applyUiScale((cfg.ui_scale ?? 1) * 100);
 
-  masterEnabled = cfg.master_enabled ?? true;
+  setCheckbox("cfgMasterEnabled", cfg.master_enabled ?? true);
   setCheckbox("cfgAutoSpells", cfg.auto_summoner_spells ?? true);
   setCheckbox("cfgRememberSpells", cfg.remember_champion_spells ?? true);
   setSegValue("cfgPrimarySpellKey", (cfg.primary_spell_key || "D").toUpperCase() === "F" ? "F" : "D");
   setCheckbox("cfgAutoAccept", cfg.auto_accept ?? true);
   setRangeValue("cfgAcceptDelay", cfg.accept_delay_sec ?? 2);
-  acceptModes = normalizeAcceptModes(cfg.accept_modes);
-  applyAcceptModesToUI();
+  applyAcceptModesToUI(normalizeAcceptModes(cfg.accept_modes));
   setSegValue("cfgAcceptNotify", cfg.accept_notify || "sound");
   setCheckbox("cfgAcceptMinimize", cfg.accept_minimize_client ?? false);
   setCheckbox("cfgChampSelectMinimize", cfg.champ_select_minimize_client ?? false);
@@ -870,11 +877,11 @@ function applyConfigToUI(cfg: AppConfig) {
   // Chips exist only once a directory was loaded; re-tick them to the new lists.
   if (inviteDirectory) renderInvitePicker(inviteDirectory, savedInviteGroups, savedInvitePuuids);
 
-  state.currentSettings = normalizeModeSettings(cfg.aram_settings ?? cfg.mayhem_settings);
-  writeModeSettingsToUI(state.currentSettings);
+  state.modeSettings = modeSettingsPair(cfg.aram_settings, cfg.mayhem_settings);
+  writeModeSettingsToUI(state.modeSettings[editMode]);
 
   setCheckbox("cfgAutoChat", cfg.auto_chat_on_swap ?? true);
-  chatDelaySec = cfg.chat_delay_sec ?? 1;
+  setTextInput("cfgChatDelay", String(cfg.chat_delay_sec ?? 1));
   if (Array.isArray(cfg.chat_messages)) {
     chatMessages = cfg.chat_messages;
     renderChatMessages();
@@ -888,10 +895,11 @@ function applyConfigToUI(cfg: AppConfig) {
   );
 
   setCheckbox("cfgAutoFf", cfg.ff_reminder ?? false);
-  ffTime = cfg.ff_time_aram || cfg.ff_time_mayhem || "08:00";
-  setTextInput("cfgFfTime", ffTime);
+  setTextInput("cfgFfTime", cfg.ff_time_aram || cfg.ff_time_mayhem || "08:00");
+  setTextInput("cfgFfTimeMayhem", cfg.ff_time_mayhem || cfg.ff_time_aram || "08:00");
+  setTextInput("cfgFfKillDiffThreshold", String(cfg.ff_kill_diff_threshold ?? 0));
   setRangeValue("cfgFfLead", cfg.ff_lead_sec ?? 0);
-  benchRetryIntervalMs = cfg.bench_retry_interval_ms ?? 80;
+  setTextInput("cfgBenchRetryInterval", String(cfg.bench_retry_interval_ms ?? 80));
   setRangeValue("cfgManualSnipeMs", cfg.manual_snipe_interval_ms ?? 120);
   setCheckbox("cfgFfCooldownReminder", cfg.ff_cooldown_reminder ?? false);
   setChkValues(
@@ -954,6 +962,7 @@ function applyConfigToUI(cfg: AppConfig) {
   syncFlashPool();
   syncBattlePool();
   renderRankingSaveBar();
+  syncAutomationDetails();
 }
 
 function updateConnectionUI(connected: boolean, port?: number) {
@@ -1058,6 +1067,11 @@ function currentModeLabel(): string {
 async function refreshCurrentQueueId() {
   try {
     currentQueueId = await invoke<number | null>("get_current_queue_id");
+    const mode = queueModeLabel(currentQueueId) === "Mayhem" ? "mayhem" : "aram";
+    if (state.liveMode !== mode) {
+      state.liveMode = mode;
+      if (lastChampSelectData) renderOverviewColumns();
+    }
   } catch (e) {
     console.warn("Could not resolve current queue id:", e);
   }
@@ -1157,7 +1171,7 @@ fillTradeOptions();
 renderTiers();
 renderChatMessages();
 applyAcceptModesToUI();
-writeModeSettingsToUI(state.currentSettings);
+writeModeSettingsToUI(state.modeSettings[editMode]);
 renderSpellOverrideCount();
 syncFlashPool();
 syncBattlePool();

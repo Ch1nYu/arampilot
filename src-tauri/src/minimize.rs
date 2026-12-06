@@ -72,10 +72,16 @@ mod tests {
         let mut phases = phases.iter().copied();
         run(
             Duration::ZERO,
-            |offset| ready(offsets.push(offset)),
+            |offset| {
+                offsets.push(offset);
+                ready(())
+            },
             |_| ready(phases.next().unwrap_or(true)),
             || idle,
-            |attempt| ready(attempts.push(attempt)),
+            |attempt| {
+                attempts.push(attempt);
+                ready(())
+            },
         )
         .await;
         (offsets, attempts)
