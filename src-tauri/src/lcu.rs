@@ -176,7 +176,7 @@ pub struct ConnectionStatus {
     pub resync: bool,
 }
 
-/// A connection log line for the backend to emit as `lcu-log`.
+/// A log line for the backend to emit as `lcu-log`.
 #[derive(Debug, Clone)]
 pub struct LcuNotice {
     pub kind: &'static str,
@@ -1437,6 +1437,7 @@ impl LcuManager {
                     Err(_) => return "訂閱 LCU 事件逾時".to_string(),
                 }
 
+                let mut postgame_events = PostgameEvents::default();
                 while let Some(msg_result) = ws_stream.next().await {
                     match msg_result {
                         Ok(Message::Text(txt)) => {
@@ -1447,9 +1448,15 @@ impl LcuManager {
                                 && arr[0].as_i64() == Some(8)
                                 && let Ok(event) =
                                     serde_json::from_value::<LcuEvent>(arr[2].clone())
-                                && is_forwarded_event_uri(&event.uri)
                             {
-                                let _ = self.event_tx.send(event);
+                                if let Some(reason) =
+                                    postgame_events.observe(&event, std::time::Instant::now())
+                                {
+                                    self.notice("sys", "賽後 LCU 事件", reason);
+                                }
+                                if is_forwarded_event_uri(&event.uri) {
+                                    let _ = self.event_tx.send(event);
+                                }
                             }
                         }
                         Ok(Message::Close(_)) => return "用戶端關閉了事件連線".to_string(),
@@ -1467,6 +1474,126 @@ impl LcuManager {
 
 const WS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const WS_SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct PostgameEvents {
+    end_seen: bool,
+    started: Option<std::time::Instant>,
+    recorded: std::collections::HashSet<(String, &'static str)>,
+}
+
+impl PostgameEvents {
+    fn observe(&mut self, event: &LcuEvent, now: std::time::Instant) -> Option<String> {
+        if event.uri == "/lol-gameflow/v1/gameflow-phase" {
+            let at_end = event.data.as_str() == Some("EndOfGame");
+            if at_end && !self.end_seen {
+                self.started = Some(now);
+                self.recorded.clear();
+            }
+            self.end_seen = at_end;
+            return None;
+        }
+        if now.duration_since(self.started?) >= Duration::from_secs(60) {
+            return None;
+        }
+        let event_type = match event.event_type.as_str() {
+            "Create" => "Create",
+            "Update" => "Update",
+            "Delete" => "Delete",
+            _ => return None,
+        };
+        let uri = postgame_log_uri(&event.uri)?;
+        self.recorded
+            .insert((uri.clone(), event_type))
+            .then(|| format!("{uri} · {event_type}"))
+    }
+}
+
+fn postgame_log_uri(uri: &str) -> Option<String> {
+    const PREFIXES: &[&str] = &[
+        "/lol-pre-end-of-game",
+        "/lol-end-of-game",
+        "/lol-champion-mastery",
+        "/lol-rewards",
+        "/lol-player-messaging",
+        "/lol-missions",
+        "/lol-challenges",
+        "/riotclient/ux-state",
+    ];
+    let path = uri.split(['?', '#']).next()?;
+    let (prefix, suffix) = PREFIXES.iter().find_map(|prefix| {
+        let suffix = path.strip_prefix(prefix)?;
+        (suffix.is_empty() || suffix.starts_with('/')).then_some((*prefix, suffix))
+    })?;
+    // Path parameters can contain account IDs or opaque tokens. Keep only
+    // registered resource names and version segments, including in nested URIs.
+    let mut safe = prefix.to_string();
+    for segment in suffix.split('/').skip(1).take(8) {
+        safe.push('/');
+        safe.push_str(match segment {
+            "v1" | "v2" | "v3" | "currentSequenceEvent" | "sequence" | "complete"
+            | "state" | "stats" | "eog-stats-block" | "gameclient-eog-stats"
+            | "champion-mastery" | "mastery" | "milestone" | "milestones"
+            | "reward" | "rewards" | "notification" | "notifications"
+            | "grant" | "grants" | "missions" | "challenges" | "request"
+            | "summary" | "updates" | "progress" | "local-player" => segment,
+            _ => "{redacted}",
+        });
+    }
+    Some(safe)
+}
+
+#[cfg(test)]
+mod postgame_event_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn records_only_once_per_event_type_in_each_postgame_window() {
+        let mut recorder = PostgameEvents::default();
+        let start = Instant::now();
+        let mut reward = LcuEvent {
+            uri: "/lol-rewards/v1/grants/123456?token=private".into(),
+            event_type: "Create".into(),
+            data: serde_json::json!({"private": "payload"}),
+        };
+        let mut phase = LcuEvent {
+            uri: "/lol-gameflow/v1/gameflow-phase".into(),
+            event_type: "Update".into(),
+            data: serde_json::json!("EndOfGame"),
+        };
+        assert!(recorder.observe(&reward, start).is_none());
+        recorder.observe(&phase, start);
+        assert_eq!(
+            recorder.observe(&reward, start).as_deref(),
+            Some("/lol-rewards/v1/grants/{redacted} · Create")
+        );
+        assert!(recorder.observe(&reward, start).is_none());
+        phase.data = serde_json::json!("Lobby");
+        recorder.observe(&phase, start + Duration::from_secs(1));
+        reward.event_type = "Update".into();
+        assert!(recorder.observe(&reward, start + Duration::from_secs(59)).is_some());
+        reward.event_type = "Delete".into();
+        assert!(recorder.observe(&reward, start + Duration::from_secs(60)).is_none());
+        phase.data = serde_json::json!("EndOfGame");
+        recorder.observe(&phase, start + Duration::from_secs(70));
+        assert!(recorder.observe(&reward, start + Duration::from_secs(70)).is_some());
+    }
+
+    #[test]
+    fn filters_to_resource_boundaries_and_redacts_unknown_path_segments() {
+        assert_eq!(postgame_log_uri("/lol-rewards-extra/v1"), None);
+        assert_eq!(postgame_log_uri("/lol-summoner/v1/current-summoner"), None);
+        assert_eq!(
+            postgame_log_uri("/lol-player-messaging/v1/notification/player-name#tag").as_deref(),
+            Some("/lol-player-messaging/v1/notification/{redacted}")
+        );
+        assert_eq!(
+            postgame_log_uri("/riotclient/ux-state/request").as_deref(),
+            Some("/riotclient/ux-state/request")
+        );
+    }
+}
 
 /// Parse a League lockfile (`name:pid:port:token:protocol`) only when its PID
 /// belongs to a currently running League Client process. Checking `league_pids`

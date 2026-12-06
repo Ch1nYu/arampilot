@@ -2477,6 +2477,7 @@ async fn advance_pre_end_of_game(
     const MAX_POLLS: u32 = 30;
     const MAX_TRIES_PER_SCREEN: u32 = 3;
     let mut last: Option<(String, u32)> = None;
+    let mut last_left = None;
     for _ in 0..MAX_POLLS {
         if lcu.fetch_gameflow_phase().await.as_deref() != Some("PreEndOfGame") {
             return;
@@ -2492,19 +2493,26 @@ async fn advance_pre_end_of_game(
             None => false,
         };
         match postgame::pre_end_action(&name, honor_finished) {
-            postgame::PreEndAction::Nothing => {}
+            postgame::PreEndAction::Nothing => {
+                last_left = None;
+                last = None;
+            }
             postgame::PreEndAction::Leave => {
-                let _ = app.emit(
-                    "lcu-log",
-                    serde_json::json!({
-                        "kind": "skip",
-                        "title": "賽後畫面留給玩家",
-                        "reason": format!("目前畫面：{}", name),
-                    }),
-                );
-                return;
+                if last_left.as_ref() != Some(&name) {
+                    let _ = app.emit(
+                        "lcu-log",
+                        serde_json::json!({
+                            "kind": "skip",
+                            "title": "賽後畫面留給玩家",
+                            "reason": format!("目前畫面：{}", name),
+                        }),
+                    );
+                    last_left = Some(name);
+                }
+                last = None;
             }
             postgame::PreEndAction::Complete => {
+                last_left = None;
                 let tries = match &last {
                     Some((prev, n)) if *prev == name => n + 1,
                     _ => 1,
