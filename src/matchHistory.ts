@@ -348,24 +348,25 @@ function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames
 
 /** Column header row above the collapsed match list; matches `.match > summary`'s grid tracks. */
 const matchListHeadHtml = `<div class="match-list-hd" aria-hidden="true"><span class="chev"></span><span class="t">時間</span><span class="mode">模式</span><span class="champ">英雄</span><span class="kda">KDA</span><span class="dmg">傷害</span><span class="gold">金錢</span><span class="augs">海克斯</span><span class="res">勝負</span><span class="acts">App 動作</span></div>`;
+const emptyMatchListHtml = `<div class="card-desc">還沒有對戰紀錄。打完一場 ARAM 或 Mayhem 後會出現在這裡。</div>`;
+
+function matchCardContentsHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames): string {
+  const res = resultLabel(r.result);
+  const champ = r.championId == null ? "—" : nameOf(r.championId);
+  const me = r.detail?.players.find((p) => p.isMe);
+  const kda = me ? `${me.kills}/${me.deaths}/${me.assists}` : "—";
+  const dmg = me ? formatK(me.damageToChampions) : "—";
+  const gold = me ? formatK(me.gold) : "—";
+  const augs = me ? augmentIconsHtml(me.augments) : "";
+  return `<summary><span class="chev" aria-hidden="true">▸</span><span class="t">${escapeHtml(formatMatchTime(r.date, r.time))}</span><span class="mode">${escapeHtml(queueModeLabel(r.queueId))}</span><span class="champ">${escapeHtml(champ)}</span><span class="kda">${kda}</span><span class="dmg">${dmg}</span><span class="gold">${gold}</span><span class="augs">${augs}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span></summary>${matchBodyHtml(r, nameOf, itemNames)}`;
+}
 
 /** One line per game, newest first and opened; the record's own log lines expand below it. */
 export function matchListHtml(records: MatchRecord[], nameOf: (id: number) => string, itemNames: ItemNames = {}): string {
-  if (!records.length) {
-    return `<div class="card-desc">還沒有對戰紀錄。打完一場 ARAM 或 Mayhem 後會出現在這裡。</div>`;
-  }
+  if (!records.length) return emptyMatchListHtml;
   const items = [...records]
     .reverse()
-    .map((r, i) => {
-      const res = resultLabel(r.result);
-      const champ = r.championId == null ? "—" : nameOf(r.championId);
-      const me = r.detail?.players.find((p) => p.isMe);
-      const kda = me ? `${me.kills}/${me.deaths}/${me.assists}` : "—";
-      const dmg = me ? formatK(me.damageToChampions) : "—";
-      const gold = me ? formatK(me.gold) : "—";
-      const augs = me ? augmentIconsHtml(me.augments) : "";
-      return `<details class="match"${i === 0 ? " open" : ""}><summary><span class="chev" aria-hidden="true">▸</span><span class="t">${escapeHtml(formatMatchTime(r.date, r.time))}</span><span class="mode">${escapeHtml(queueModeLabel(r.queueId))}</span><span class="champ">${escapeHtml(champ)}</span><span class="kda">${kda}</span><span class="dmg">${dmg}</span><span class="gold">${gold}</span><span class="augs">${augs}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span></summary>${matchBodyHtml(r, nameOf, itemNames)}</details>`;
-    })
+    .map((r, i) => `<details class="match"${i === 0 ? " open" : ""}>${matchCardContentsHtml(r, nameOf, itemNames)}</details>`)
     .join("");
   return `${matchListHeadHtml}${items}`;
 }
@@ -447,25 +448,83 @@ export function championStatsHtml(
 
 let lastRecords: MatchRecord[] = [];
 let lastItemNames: ItemNames = {};
+let recordsSnapshot: string | undefined;
+let itemNamesSnapshot: string | undefined;
+let matchesLoading = false;
+let matchesReloadRequested = false;
 /** Champion the 對戰 list is narrowed to from 英雄戰績; null shows every game. */
 let champFilter: number | null = null;
 let statSort: { key: StatSortKey; desc: boolean } = { key: "games", desc: true };
 let onStatsChanged: () => void = () => {};
+interface MatchCard {
+  element: HTMLDetailsElement;
+  html: string;
+  recordSnapshot: string;
+  itemNames: ItemNames;
+}
+
+let matchCards = new Map<string, MatchCard>();
+let renderedChampFilter: number | null = null;
+let matchListHeadingHtml = "";
+let matchListHeading: Element[] = [];
+
+function renderMatchListHeading(box: HTMLElement, html: string) {
+  if (html === matchListHeadingHtml) return;
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  matchListHeading.forEach((element) => element.remove());
+  matchListHeading = [...template.content.children];
+  box.prepend(template.content);
+  matchListHeadingHtml = html;
+}
 
 function renderMatchList() {
   const box = document.getElementById("matchList");
   if (!box) return;
-  if (champFilter == null) {
-    box.innerHTML = matchListHtml(lastRecords, championName, lastItemNames);
-    return;
-  }
-  const id = champFilter;
   // The same games the stats row counts, so the two numbers always match.
-  const shown = championGames(lastRecords, state.activePuuid, id);
+  const shown = champFilter == null ? lastRecords : championGames(lastRecords, state.activePuuid, champFilter);
   const scope = state.activePuuid ? "目前帳號" : "全部帳號";
-  box.innerHTML = `<div class="match-filter"><span>只看 ${escapeHtml(championName(id))} 在${scope}分出勝負的 ${
+  const filter = champFilter == null ? "" : `<div class="match-filter"><span>只看 ${escapeHtml(championName(champFilter))} 在${scope}分出勝負的 ${
     shown.length
-  } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>${matchListHtml(shown, championName, lastItemNames)}`;
+  } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>`;
+  renderMatchListHeading(box, filter + (shown.length ? matchListHeadHtml : emptyMatchListHtml));
+
+  // Retain the details nodes so a refresh cannot restart an unchanged card's animation or reset its disclosure state.
+  const nextCards = new Map<string, MatchCard>();
+  const occurrences = new Map<string, number>();
+  for (const [index, record] of shown.entries()) {
+    const identity = JSON.stringify([record.date, record.time, record.gameId]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    const key = `${identity}:${occurrence}`;
+    const current = matchCards.get(key);
+    const element = current?.element ?? document.createElement("details");
+    if (!current) element.className = "match";
+    if (!current || renderedChampFilter !== champFilter) element.open = index === shown.length - 1;
+
+    const recordSnapshot = JSON.stringify(record);
+    if (current?.recordSnapshot === recordSnapshot && current.itemNames === lastItemNames) {
+      nextCards.set(key, current);
+      continue;
+    }
+    const html = matchCardContentsHtml(record, championName, lastItemNames);
+    if (current?.html !== html) {
+      const logWasOpen = element.querySelector(".match-log[open]") !== null;
+      element.innerHTML = html;
+      if (logWasOpen) element.querySelector(".match-log")?.setAttribute("open", "");
+    }
+    nextCards.set(key, { element, html, recordSnapshot, itemNames: lastItemNames });
+  }
+  for (const [key, card] of matchCards) {
+    if (!nextCards.has(key)) card.element.remove();
+  }
+  let nextSibling = matchListHeading[matchListHeading.length - 1]?.nextElementSibling ?? null;
+  for (const { element } of [...nextCards.values()].reverse()) {
+    if (element === nextSibling) nextSibling = nextSibling.nextElementSibling;
+    else box.insertBefore(element, nextSibling);
+  }
+  matchCards = nextCards;
+  renderedChampFilter = champFilter;
 }
 
 function renderChampionStats() {
@@ -488,16 +547,38 @@ export function refreshChampionStats() {
 }
 
 async function loadMatches() {
+  if (matchesLoading) {
+    matchesReloadRequested = true;
+    return;
+  }
+  matchesLoading = true;
   try {
-    [lastRecords, lastItemNames] = await Promise.all([
+    const [records, itemNames] = await Promise.all([
       invoke<MatchRecord[]>("get_match_history"),
-      invoke<ItemNames>("get_match_item_names").catch(() => ({})),
+      invoke<ItemNames>("get_match_item_names").catch(() => lastItemNames),
     ]);
-    renderMatchList();
-    refreshChampionStats();
+    const nextRecords = JSON.stringify(records);
+    const nextItemNames = JSON.stringify(itemNames);
+    const recordsChanged = recordsSnapshot !== nextRecords;
+    if (recordsChanged || itemNamesSnapshot !== nextItemNames) {
+      if (recordsChanged) lastRecords = records;
+      if (itemNamesSnapshot !== nextItemNames) lastItemNames = itemNames;
+      recordsSnapshot = nextRecords;
+      itemNamesSnapshot = nextItemNames;
+      renderMatchList();
+      if (recordsChanged) refreshChampionStats();
+    }
   } catch (err) {
     const box = document.getElementById("matchList");
-    if (box) box.innerHTML = `<div class="card-desc">讀不到對戰紀錄：${escapeHtml(String(err))}</div>`;
+    if (box && recordsSnapshot === undefined) {
+      renderMatchListHeading(box, `<div class="card-desc">讀不到對戰紀錄：${escapeHtml(String(err))}</div>`);
+    }
+  } finally {
+    matchesLoading = false;
+    if (matchesReloadRequested) {
+      matchesReloadRequested = false;
+      void loadMatches();
+    }
   }
 }
 

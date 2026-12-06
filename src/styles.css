@@ -245,6 +245,8 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 .auto-sim > summary { width: fit-content; }
 .auto-sim[open] > summary { margin-bottom: 10px; }
 .setting-saved {
+  position: absolute;
+  pointer-events: none;
   margin-inline-start: 8px;
   color: var(--ok);
   font-size: 12px;
@@ -279,22 +281,26 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 .sw i::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
   background: var(--muted); border-radius: var(--radius-pill);
-  transition: transform .18s cubic-bezier(.2,.8,.2,1), background .18s ease, width .08s ease;
+  transform: translateX(var(--thumb-offset, 0px)) scaleX(var(--thumb-scale, 1));
+  transform-origin: left;
+  transition: transform .18s cubic-bezier(.2,.8,.2,1), background-color .18s ease;
 }
 .sw input:checked + i { background: var(--accent); }
-.sw input:checked + i::after { transform: translateX(16px); background: var(--accent-ink); }
+.sw input:checked + i::after { --thumb-offset: 16px; background: var(--accent-ink); }
 .sw input:indeterminate + i { background: color-mix(in srgb, var(--accent) 60%, var(--line2)); }
-.sw input:indeterminate + i::after { transform: translateX(8px); background: var(--accent-ink); }
-.sw input:active + i::after { width: 16px; }
-.sw input:checked:active + i::after { transform: translateX(14px); }
+.sw input:indeterminate + i::after { --thumb-offset: 8px; background: var(--accent-ink); }
+.sw input:active + i::after { --thumb-scale: 1.14; }
+.sw input:checked:not(:indeterminate):active + i::after { --thumb-offset: 14px; }
 .seg { position: relative; display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; padding: 2px; height: 30px; align-items: center; flex: none; background: var(--panel2); }
 .seg button { position: relative; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--muted); padding: 0 12px; height: 100%; line-height: 1; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; border-radius: 5px; transition: color .15s, background .15s, transform .08s; }
-.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.seg button.on { background: var(--accent); color: var(--accent-ink); }
 .seg:has(.seg-indicator:not([hidden])) button.on { background: transparent; }
 .seg-indicator {
   position: absolute; inset: 0 auto auto 0; border-radius: 5px; background: var(--accent); pointer-events: none;
-  transform: translate(var(--seg-x, 0), var(--seg-y, 0));
-  transition: transform .18s cubic-bezier(.2,.8,.2,1), width .18s ease, height .18s ease;
+  /* Reference size used by the translate/scale in formControls.ts. */
+  width: 100px; height: 24px;
+  transform-origin: top left;
+  transition: transform .18s cubic-bezier(.2,.8,.2,1);
 }
 /* Accent swatches carry an inline text color; the selected one sits on the same color, so override it. */
 #accentPicker button.on { color: var(--accent-ink) !important; }
@@ -509,7 +515,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 /* battle */
 .bt-top { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .progress { flex: 1 1 120px; min-width: 120px; height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
-.progress i { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.progress i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--progress, 0)); transform-origin: left; transition: transform .3s; }
 .bt-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 14px; }
 /* The ranking column takes the battle card's height and scrolls inside it,
    so a long scope (e.g. 全部可用) never makes the whole page scroll. */
@@ -613,13 +619,11 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
-  .match::details-content { transition-duration: .01ms !important; }
   .setting-saved { animation: none; }
 }
 
 /* Draft banner shakes when a vote is blocked until resume / drop is chosen. */
-@keyframes nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
-.nudge { animation: nudge .25s ease-in-out 2; outline: 1px solid var(--accent); }
+.nudge { outline: 1px solid var(--accent); }
 
 /* In-app confirm dialog (confirmDialog in dialogs.ts). */
 .confirm-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; z-index: 1000; }
@@ -687,13 +691,12 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg) 42%, var(--panel));
   overflow: hidden;
-  transition: border-color .15s ease, background .15s ease;
+  transition: border-color .15s ease;
 }
 .match:hover { border-color: color-mix(in srgb, var(--dim) 55%, var(--line2)); }
 .match[open] {
   background: var(--bg);
   border-color: color-mix(in srgb, var(--accent) 42%, var(--line2));
-  box-shadow: 0 4px 14px rgba(0, 0, 0, .26);
 }
 .match > summary {
   padding-block: var(--match-inset);
@@ -704,16 +707,10 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 }
 .match > summary::-webkit-details-marker { display: none; }
 .match > summary:focus-visible { outline-offset: -3px; }
-@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
-  .match { interpolate-size: allow-keywords; }
-  .match::details-content {
-    height: 0;
-    opacity: 0;
-    overflow: clip;
-    transition: height .16s ease-out, opacity .16s ease-out, content-visibility .16s allow-discrete;
-  }
-  .match[open]::details-content { height: auto; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .match[open]::details-content { animation: matchContentIn .14s ease-out; }
 }
+@keyframes matchContentIn { from { opacity: .72; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 .match > summary:hover { background: var(--panel2); }
 .match[open] > summary {
   background: color-mix(in srgb, var(--panel2) 72%, var(--panel));
@@ -918,9 +915,9 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   border-radius: 2px;
   background: var(--text);
   box-shadow: 0 0 0 1px rgba(8, 8, 10, .85);
-  transition: width .12s ease, background .12s ease;
+  transition: transform .12s ease, background-color .12s ease;
 }
-.me-card .me-cmp .avg:hover::after { width: 3.5px; background: #FFFFFF; }
+.me-card .me-cmp .avg:hover::after { transform: translateX(-50%) scaleX(1.4); background: #FFFFFF; }
 .me-card .me-cmp .v { font-family: var(--mono); font-size: 12px; color: var(--text); text-align: right; white-space: nowrap; }
 .me-card .me-cmp .rk { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
 .me-card .me-icons { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: auto; }

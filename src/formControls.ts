@@ -108,36 +108,49 @@ export function initFormControls(onChange: () => void, onCommit: () => void = on
 
 function initSegmentIndicators() {
   if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") return;
-  const updates = new Map<HTMLElement, () => void>();
+  const segments = new Map<Node, { measure: () => void; showSelection: () => void }>();
   const resize = new ResizeObserver((entries) => {
-    entries.forEach(({ target }) => updates.get(target as HTMLElement)?.());
+    const changed = new Set(entries.map(({ target }) => segments.get(target)));
+    changed.forEach((segment) => segment?.measure());
+    changed.forEach((segment) => segment?.showSelection());
   });
   const selection = new MutationObserver((records) => {
-    const segments = new Set(records.map(({ target }) => (target as HTMLElement).closest<HTMLElement>(".seg")));
-    segments.forEach(seg => { if (seg) updates.get(seg)?.(); });
+    const changed = new Set(records.map(({ target }) => segments.get(target)));
+    changed.forEach((segment) => segment?.showSelection());
   });
   document.querySelectorAll<HTMLElement>(".seg").forEach((seg) => {
+    const buttons = [...seg.querySelectorAll("button")];
     const indicator = document.createElement("span");
     indicator.className = "seg-indicator";
+    indicator.hidden = true;
     indicator.setAttribute("aria-hidden", "true");
     seg.prepend(indicator);
-    const update = () => {
-      const button = seg.querySelector<HTMLButtonElement>("button.on");
-      indicator.hidden = !button || button.offsetWidth === 0;
-      if (indicator.hidden || !button) return;
-      indicator.style.setProperty("--seg-x", `${button.offsetLeft}px`);
-      indicator.style.setProperty("--seg-y", `${button.offsetTop}px`);
-      indicator.style.width = `${button.offsetWidth}px`;
-      indicator.style.height = `${button.offsetHeight}px`;
+    const transforms = new Map<HTMLButtonElement, string>();
+    const segment = {
+      // ResizeObserver runs after layout. Changing selection leaves these button sizes intact.
+      measure() {
+        for (const button of buttons) {
+          const width = button.offsetWidth;
+          const height = button.offsetHeight;
+          transforms.set(button, width && height
+            ? `translate(${button.offsetLeft}px, ${button.offsetTop}px) scale(${width / 100}, ${height / 24})`
+            : "");
+        }
+      },
+      showSelection() {
+        const button = buttons.find((choice) => choice.classList.contains("on"));
+        const transform = button ? transforms.get(button) : undefined;
+        if (transform && indicator.style.transform !== transform) indicator.style.transform = transform;
+        indicator.hidden = !transform;
+      },
     };
-    updates.set(seg, update);
+    segments.set(seg, segment);
     resize.observe(seg);
-    seg.querySelectorAll("button").forEach((button) => {
-      updates.set(button, update);
+    buttons.forEach((button) => {
+      segments.set(button, segment);
       resize.observe(button);
+      selection.observe(button, { attributes: true, attributeFilter: ["class"] });
     });
-    selection.observe(seg, { subtree: true, attributes: true, attributeFilter: ["class"] });
-    update();
   });
 }
 

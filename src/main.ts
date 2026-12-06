@@ -829,7 +829,11 @@ async function initLcuBackend() {
   }, 2500);
 }
 
+let overviewPollPending = false;
+
 async function pollLiveOverviewStatus(initial: boolean) {
+  if (overviewPollPending) return;
+  overviewPollPending = true;
   try {
     const status: ConnectionStatus = await invoke("get_connection_status");
     const changedConn = status.connected !== state.isLcuConnected;
@@ -851,6 +855,8 @@ async function pollLiveOverviewStatus(initial: boolean) {
     }
   } catch (err) {
     console.error("Failed to query LCU connection status:", err);
+  } finally {
+    overviewPollPending = false;
   }
 }
 
@@ -967,19 +973,12 @@ function applyConfigToUI(cfg: AppConfig) {
 
 function updateConnectionUI(connected: boolean, port?: number) {
   const pill = document.getElementById("lcuPill");
-  if (pill) {
-    if (connected) {
-      pill.className = "pill connected";
-      pill.innerHTML = `<i class="dot"></i>LCU 已連線 (${port || "OK"})`;
-    } else {
-      pill.className = "pill warn";
-      pill.innerHTML = `<i class="dot"></i>等待客戶端...`;
-    }
-  }
-  if (!connected) {
-    const phase = document.getElementById("overviewPhase");
-    if (phase) phase.innerHTML = `<i></i><em>等待連線</em>`;
-  }
+  const label = pill?.querySelector("span");
+  const text = connected ? `LCU 已連線 (${port || "OK"})` : "等待客戶端...";
+  pill?.classList.toggle("connected", connected);
+  pill?.classList.toggle("warn", !connected);
+  if (label && label.textContent !== text) label.textContent = text;
+  if (!connected) setOverviewPhaseLabel("等待連線");
 }
 
 /** Title-bar account badge: `gameName#tagLine`, hidden until LCU reports the account. */
@@ -1105,13 +1104,29 @@ async function syncLivePhaseAndSession(withSession: boolean) {
   }
 }
 
-function clearOverviewSteps() {
-  const stepOrder = ["Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress"];
-  stepOrder.forEach((stepPhase) => {
+const overviewStepOrder = ["Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress"];
+let overviewStepIndex: number | undefined;
+
+function setOverviewPhaseLabel(text: string) {
+  const label = document.querySelector("#overviewPhase em");
+  if (label && label.textContent !== text) label.textContent = text;
+}
+
+function renderOverviewSteps(current: number) {
+  if (overviewStepIndex === current) return;
+  overviewStepIndex = current;
+  overviewStepOrder.forEach((stepPhase, index) => {
     const el = document.getElementById(`st-${stepPhase}`);
-    if (!el) return;
-    el.classList.remove("done", "now");
+    el?.classList.toggle("done", current > index);
+    el?.classList.toggle("now", current === index);
   });
+  document.querySelectorAll(".plabels span").forEach((label, index) => {
+    label.classList.toggle("now", current === index);
+  });
+}
+
+function clearOverviewSteps() {
+  renderOverviewSteps(-1);
 }
 
 async function updateGameflowPhase(phase: string) {
@@ -1120,16 +1135,15 @@ async function updateGameflowPhase(phase: string) {
 
   // The queue id can change between phases, so resolve it before labelling the phase.
   await refreshCurrentQueueId();
+  if (state.lastKnownPhase !== phase) return;
 
   const modeLabel = currentModeLabel();
   const phaseLabel = PHASE_LABELS[phase] || phase;
 
   // Single phase indicator lives in the overview header (titlebar keeps only
   // the connection pill now).
-  const phaseNow = document.getElementById("overviewPhase");
-  if (phaseNow) phaseNow.innerHTML = `<i></i><em>${escapeHtml(phaseLabel)} · ${escapeHtml(modeLabel)}</em>`;
+  setOverviewPhaseLabel(`${phaseLabel} · ${modeLabel}`);
 
-  const stepOrder = ["Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress"];
   // When connected to the LoL client home screen ("None") or room ("Lobby"), light up "大廳" (index 0).
   // In-game sub-phases light "遊戲中"; post-game phases mark every step done.
   const IN_GAME_PHASES = ["GameStart", "InProgress", "Reconnect"];
@@ -1137,22 +1151,11 @@ async function updateGameflowPhase(phase: string) {
   const normalizedPhase = state.isLcuConnected && (phase === "None" || phase === "")
     ? "Lobby"
     : IN_GAME_PHASES.includes(phase) ? "InProgress" : phase;
-  const currentIdx = POST_GAME_PHASES.includes(phase) ? stepOrder.length : stepOrder.indexOf(normalizedPhase);
-  stepOrder.forEach((stepPhase, idx) => {
-    const el = document.getElementById(`st-${stepPhase}`);
-    if (!el) return;
-    el.classList.toggle("done", currentIdx > idx);
-    el.classList.toggle("now", currentIdx === idx);
-  });
-  // Same phase mapping drives the label row under the bar.
-  document.querySelectorAll<HTMLElement>(".plabels span").forEach((el, idx) => {
-    el.classList.toggle("now", currentIdx === idx);
-  });
-  if (phase !== "ChampSelect") {
-    resetOverviewMiniCards();
-  }
+  const currentIdx = POST_GAME_PHASES.includes(phase) ? overviewStepOrder.length : overviewStepOrder.indexOf(normalizedPhase);
+  renderOverviewSteps(currentIdx);
 
   if (phaseChanged) {
+    if (phase !== "ChampSelect") resetOverviewMiniCards();
     addLog("sys", `遊戲流程階段變更：${phase}`, "Gameflow Phase");
   }
 }

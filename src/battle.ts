@@ -106,7 +106,7 @@ function renderFlashCard(total: number, classifiedCount: number, unrankedCount: 
     }
     if (pBar) {
       const pct = total > 0 ? Math.min(100, Math.round((classifiedCount / total) * 100)) : 100;
-      pBar.style.width = `${pct}%`;
+      pBar.style.setProperty("--progress", String(pct / 100));
     }
   } else {
     if (pText) {
@@ -114,7 +114,7 @@ function renderFlashCard(total: number, classifiedCount: number, unrankedCount: 
     }
     if (pBar) {
       const pct = total > 0 ? Math.min(100, Math.round((seenAllCount / total) * 100)) : 100;
-      pBar.style.width = `${pct}%`;
+      pBar.style.setProperty("--progress", String(pct / 100));
     }
   }
 
@@ -368,7 +368,7 @@ function renderBattle() {
   const bEl = document.getElementById("btBar");
   if (bEl) {
     const coveragePct = battlePool.length > 0 ? (coveredCount / battlePool.length) * 100 : 0;
-    bEl.style.width = `${Math.min(100, Math.max(coveragePct, (draftVotes / est) * 100))}%`;
+    bEl.style.setProperty("--progress", String(Math.min(1, Math.max(coveragePct / 100, draftVotes / est))));
   }
 
   const rankEl = document.getElementById("rank");
@@ -494,13 +494,20 @@ function updateBattleButtons() {
   if (revertBtn) revertBtn.style.display = liveApplySnapshot() ? "" : "none";
 }
 
+let draftBannerNudge: Animation | undefined;
+
 /** While the "上次有 N 票未套用" banner is up, a new vote would overwrite that stored draft. */
 function draftBannerBlocksVoting(): boolean {
   const banner = document.getElementById("btDraftBanner");
   if (!banner || banner.style.display === "none") return false;
-  banner.classList.remove("nudge");
-  void banner.offsetWidth;
   banner.classList.add("nudge");
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    draftBannerNudge?.cancel();
+    draftBannerNudge = banner.animate(
+      ["none", "translateX(-4px)", "translateX(4px)", "none"].map((transform) => ({ transform })),
+      { duration: 250, iterations: 2, easing: "ease-in-out" },
+    );
+  }
   return true;
 }
 

@@ -172,7 +172,7 @@ function renderBinary() {
   if (pBar) {
     const locked = session ? session.sorted.length : 0;
     const pct = total > 0 ? Math.min(100, Math.round((locked / total) * 100)) : 0;
-    pBar.style.width = `${pct}%`;
+    pBar.style.setProperty("--progress", String(pct / 100));
   }
 
   const elL = document.getElementById("binL");

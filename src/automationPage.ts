@@ -49,7 +49,10 @@ export function initAutomationPage(onMode: (mode: AutomationMode) => void, onCha
   if (!page || !nav || !scroll) return;
   const links = [...nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']")];
   const sections = links.map((link) => document.getElementById(link.hash.slice(1)));
+  let highlighted = links.findIndex((link) => link.hasAttribute("aria-current"));
+  let scrollFrame: number | undefined;
   const highlightSection = () => {
+    scrollFrame = undefined;
     if (!page.classList.contains("on")) return;
     const top = nav.getBoundingClientRect().bottom + 28;
     let current = 0;
@@ -59,12 +62,16 @@ export function initAutomationPage(onMode: (mode: AutomationMode) => void, onCha
     if (scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1) {
       current = links.length - 1;
     }
-    links.forEach((link, index) => {
-      if (index === current) link.setAttribute("aria-current", "location");
-      else link.removeAttribute("aria-current");
-    });
+    if (highlighted === current) return;
+    links[highlighted]?.removeAttribute("aria-current");
+    links[current]?.setAttribute("aria-current", "location");
+    highlighted = current;
   };
-  scroll.addEventListener("scroll", highlightSection, { passive: true });
+  scroll.addEventListener("scroll", () => {
+    if (scrollFrame === undefined && page.classList.contains("on")) {
+      scrollFrame = requestAnimationFrame(highlightSection);
+    }
+  }, { passive: true });
   links.forEach((link) => link.addEventListener("click", (event) => {
     event.preventDefault();
     jumpToAutomation(link.hash.slice(1), true);
