@@ -12,6 +12,7 @@ mod game_data;
 mod invites;
 mod health;
 mod match_history;
+mod minimize;
 
 use config::{AppConfig, ConfigManager, SaveError};
 use engine::{
@@ -1924,6 +1925,7 @@ pub fn run() {
             let app_h2 = app_handle.clone();
             let poller_for_gameflow = Arc::clone(&live_poller_for_events);
             spawn(async move {
+                let mut champ_minimize_session = None;
                 loop {
                     let event = match event_rx.recv().await {
                         Ok(ev) => ev,
@@ -1985,6 +1987,9 @@ pub fn run() {
                         .await;
                     } else if event.uri == "/lol-gameflow/v1/gameflow-phase" {
                         let phase = event.data.as_str().unwrap_or("");
+                        if phase != "ChampSelect" {
+                            champ_minimize_session = None;
+                        }
                         set_last_phase(Some(phase));
                         track_match_phase(&app_h2, &lcu_for_worker, &tracker, phase).await;
                         if phase == "None" || phase == "Lobby" {
@@ -2124,21 +2129,25 @@ pub fn run() {
 
                         // The client pops itself up again when champ select starts.
                         if phase == "ChampSelect"
+                            && champ_minimize_session.is_none()
                             && cfg.master_enabled
                             && cfg.champ_select_minimize_client
                             && mode_ok
                         {
-                            let lcu_min: SharedLcu = Arc::clone(&lcu_for_worker);
+                            let session = Arc::new(());
+                            let active = Arc::downgrade(&session);
+                            champ_minimize_session = Some(session);
+                            let lcu_min = Arc::clone(&lcu_for_worker);
                             let app_min = app_h2.clone();
+                            let cfg_min = Arc::clone(&config_for_worker);
                             spawn(async move {
-                                // Give the client a moment to finish raising its window.
-                                tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-                                if let Err(e) = lcu_min.minimize_client().await {
-                                    let _ = app_min.emit(
-                                        "lcu-log",
-                                        serde_json::json!({ "kind": "err", "title": "縮小用戶端失敗", "reason": e }),
-                                    );
-                                }
+                                minimize_in_phase(&app_min, &lcu_min, "ChampSelect", || async {
+                                    let cfg = cfg_min.read().await;
+                                    active.strong_count() > 0
+                                        && cfg.master_enabled
+                                        && cfg.champ_select_minimize_client
+                                })
+                                .await;
                             });
                         }
                     }
@@ -2825,13 +2834,13 @@ async fn handle_ready_check_event(
                     }),
                 );
                 let _ = app_h.emit("lcu-ready-accepted", ());
-                if cfg.accept_minimize_client
-                    && let Err(e) = lcu_clone.minimize_client().await
-                {
-                    let _ = app_h.emit(
-                        "lcu-log",
-                        serde_json::json!({ "kind": "err", "title": "縮小用戶端失敗", "reason": e }),
-                    );
+                if cfg.accept_minimize_client {
+                    minimize_in_phase(&app_h, &lcu_clone, "ReadyCheck", || async {
+                        let current = rc_clone.lock().await.generation == my_gen;
+                        let cfg = config_clone.read().await;
+                        current && cfg.master_enabled && cfg.auto_accept && cfg.accept_minimize_client
+                    })
+                    .await;
                 }
             }
             Err(e) => {
@@ -2853,6 +2862,50 @@ async fn handle_ready_check_event(
             }
         }
     });
+}
+
+async fn minimize_in_phase<F: std::future::Future<Output = bool>>(
+    app: &tauri::AppHandle,
+    lcu: &SharedLcu,
+    phase: &str,
+    still_enabled: impl Fn() -> F,
+) {
+    use tokio::time::{Duration, Instant, sleep_until, timeout};
+
+    // Give champ select a moment to finish raising its window.
+    let delay = if phase == "ChampSelect" { 800 } else { 0 };
+    let start = Instant::now();
+    let still_enabled = &still_enabled;
+    let _ = timeout(
+        Duration::from_secs(10),
+        minimize::run(
+            Duration::from_millis(delay),
+            |offset| sleep_until(start + offset),
+            |retry| async move {
+                // Accept can immediately advance into champ select. Preserve
+                // the one minimize on accept, then guard every retry by phase.
+                (!retry && phase == "ReadyCheck"
+                    || lcu.fetch_gameflow_phase().await.as_deref() == Some(phase))
+                    && still_enabled().await
+            },
+            minimize::input_idle_time,
+            |attempt| async move {
+                let (kind, title, reason) = match lcu.minimize_client().await {
+                    Ok(()) => (
+                        "act",
+                        format!("縮小用戶端（第 {attempt} 次）"),
+                        "POST /riotclient/ux-minimize".to_string(),
+                    ),
+                    Err(e) => ("err", "縮小用戶端失敗".to_string(), e),
+                };
+                let _ = app.emit(
+                    "lcu-log",
+                    serde_json::json!({ "kind": kind, "title": title, "reason": reason }),
+                );
+            },
+        ),
+    )
+    .await;
 }
 
 /// Parse a `"MM:SS"` surrender reminder time into seconds (falls back to 8 minutes).
