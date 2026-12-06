@@ -450,18 +450,18 @@ describe("teamCompare", () => {
 });
 
 describe("the personal card", () => {
-  /** The personal card ends where the execution log starts. */
+  /** The duration line follows the personal card. */
   const cardOf = (html: string) =>
-    html.slice(html.indexOf('<div class="me-card'), html.indexOf('<details class="match-log">'));
+    html.slice(html.indexOf('<div class="me-card'), html.indexOf('<div class="match-dur">'));
 
   const withKda = (kills: number, deaths: number, assists: number): PlayerStats[] =>
     tenPlayers().map((p, i) => (i === 0 ? { ...p, kills, deaths, assists } : p));
 
-  it("sits below both tables with my art, KDA, highlight and picks", () => {
+  it("sits above both tables with my art, KDA, highlight and picks", () => {
     const html = matchListHtml([rec({ detail: { durationSec: 1127, players: withKda(9, 8, 39) } })], nameOf);
     const card = cardOf(html);
-    expect(html.indexOf('class="me-card')).toBeGreaterThan(html.lastIndexOf('class="pl"'));
-    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf('class="match-log"'));
+    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf('class="match-dur"'));
+    expect(html.indexOf('class="match-dur"')).toBeLessThan(html.indexOf('class="team"'));
     expect(card).toContain('<div class="me-card win">');
     expect(card).toContain('<img class="me-art" src="http://icon.localhost/loadscreen/1.jpg" data-n="英雄1" alt="">');
     expect(card).toContain('<span class="res win">勝</span> · ARAM · 18:47 · 英雄1');

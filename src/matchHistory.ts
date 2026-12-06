@@ -298,7 +298,7 @@ function compareRowHtml(detail: GameDetail, key: CompareKey, label: string, size
   return `<div class="me-cmp"><span class="k">${label}</span><span class="trk" title="${escapeHtml(avgTip)}"><i class="fill" style="width:${pct(c.mine)}%"></i><i class="avg" style="left:${pct(c.avg)}%" title="${escapeHtml(avgTip)}"></i></span><span class="v">${escapeHtml(formatK(c.mine))}</span><span class="rk">第 ${c.rank} / ${size}</span></div>`;
 }
 
-/** Personal summary below the tables: champion art, KDA, ranks and picks. */
+/** Personal summary above the tables: champion art, KDA, ranks and picks. */
 function personalCardHtml(
   r: MatchRecord,
   detail: GameDetail,
@@ -343,7 +343,7 @@ function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames
   const teams = teamBlocks(players)
     .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf, itemNames))
     .join("");
-  return `<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}${card}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
+  return `${card}<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
 }
 
 /** Column header row above the collapsed match list; matches `.match > summary`'s grid tracks. */
