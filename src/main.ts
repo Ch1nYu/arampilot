@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CHAMPIONS } from "./champions";
-import { initAutomationPage, jumpToAutomation, modeSettingsPair, syncAutomationDetails, type AutomationMode } from "./automationPage";
+import { initAutomationPage, modeSettingsPair, syncAutomationDetails, type AutomationMode } from "./automationPage";
 import { classifySaveError, type SaveResult } from "./saveResult";
 import { clampUiScalePercent, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
 import type { AssistPayload } from "./assist";
@@ -154,7 +154,7 @@ document.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest("[data-go]") as HTMLElement | null;
   if (!g?.dataset.go) return;
   go(g.dataset.go);
-  if (g.dataset.autoTarget) jumpToAutomation(g.dataset.autoTarget);
+  if (g.dataset.go === "auto") enterAutomation?.(g.dataset.autoTarget);
 });
 
 /* ---------- Generic Controls ---------- */
@@ -163,7 +163,7 @@ initSaveFeedback();
 
 /* ---------- Automation Mode Editor ---------- */
 let editMode: AutomationMode = "aram";
-initAutomationPage((mode) => {
+const enterAutomation = initAutomationPage((mode) => {
   if (mode === editMode) return;
   state.modeSettings[editMode] = readModeSettingsFromUI();
   editMode = mode;
