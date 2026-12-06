@@ -768,17 +768,21 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match > summary .augs .aug-gold { border-color: #D9B45A; }
 .match > summary .augs .aug-prismatic { border-color: #B98BF0; }
 
-/* Expanded detail: duration line, two team tables, then the execution log folded away. */
-.match .match-dur { font-size: 12px; color: var(--muted); padding: 0 12px 6px; }
+/* Expanded detail: match duration, team tables, personal summary and execution log. */
+.match .match-dur { font-size: 12px; color: var(--muted); padding: 4px 10px; }
 .match .match-dur b { font-family: var(--mono); font-weight: 600; color: var(--text); }
 .match .team {
+  --build-icon-size: 20px;
+  --build-icon-gap: 2px;
+  --build-width: calc(7 * var(--build-icon-size) + 6 * var(--build-icon-gap));
+  --player-row-padding: 2px;
   display: grid;
-  grid-template-columns: 32px minmax(64px, 1fr) 36px 60px 52px 48px 48px 124px;
-  column-gap: 6px;
-  padding: 0 10px 6px;
+  grid-template-columns: 34px minmax(64px, 165px) minmax(60px, 1fr) minmax(50px, 1.15fr) minmax(42px, .85fr) minmax(42px, .85fr) var(--build-width);
+  column-gap: clamp(8px, 1.5cqi, 16px);
+  padding-inline: 10px;
 }
 .match .team + .team { margin-top: 4px; }
-.match .team-hd { grid-column: 1 / -1; justify-self: start; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.match .team-hd { grid-column: 1 / -1; justify-self: start; font-size: 12px; line-height: 16px; color: var(--muted); }
 .match .team-hd b { color: var(--text); font-weight: 600; }
 .match .team > .hd, .match .team > .pl {
   grid-column: 1 / -1;
@@ -786,30 +790,29 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   grid-template-columns: subgrid;
   align-items: center;
 }
-.match .team > .hd { font-size: 12px; color: var(--dim); padding: 4px 0; border-bottom: 1px solid var(--line); }
+.match .team > .hd { font-size: 12px; line-height: 16px; color: var(--dim); border-bottom: 1px solid var(--line); }
 .match .team > .hd span { white-space: nowrap; }
 .match .team > .hd .num { text-align: right; }
-.match .team > .hd .gold, .match .pl .gold { padding-right: 4px; }
-.match .team > .pl { font-size: 12px; padding: 3px 0; border-radius: 4px; }
+.match .team > .pl { font-size: 12px; padding-block: var(--player-row-padding); border-radius: 4px; }
 .match .team > .pl.me { background: var(--panel2); }
-.match .pl .champ-ic { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; flex: none; }
+.match .pl .champ-ic { width: 32px; height: 32px; border-radius: 4px; object-fit: cover; flex: none; }
 .match .pl img.champ-ic { display: block; }
 .match .pl .champ-ic.ph { line-height: 1; overflow: hidden; }
-.match .pl .champ-cell { position: relative; }
+.match .pl .champ-cell { position: relative; justify-self: start; }
 .match .pl .lv-badge {
-  display: none;
   position: absolute;
-  bottom: -4px;
-  left: 15px;
+  bottom: -2px;
+  right: -2px;
   padding: 0 2px;
+  border: 1px solid var(--line2);
   border-radius: 3px;
-  background: var(--panel2);
+  background: var(--bg);
   color: var(--text);
-  font: 9px var(--mono);
+  font: 10px/1.1 var(--mono);
 }
 .match .pl .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .match .pl .riot-tag { color: var(--dim); }
-.match .pl .lv, .match .pl .kda, .match .pl .taken, .match .pl .gold {
+.match .pl .kda, .match .pl .taken, .match .pl .gold {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--muted);
@@ -818,7 +821,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.match .pl .dmg { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.match .pl .dmg { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .match .pl .dmg .n {
   font-family: var(--mono);
   font-size: 12px;
@@ -831,10 +834,10 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match .pl .bar { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .match .pl .bar i { display: block; height: 100%; background: var(--muted); }
 .match .pl .build { display: grid; gap: 2px; }
-.match .pl .build > span { display: flex; align-items: center; gap: 2px; min-height: 16px; }
+.match .pl .build > span { display: flex; align-items: center; gap: var(--build-icon-gap); min-height: var(--build-icon-size); }
 .match .pl .build :is(img, .ph, .item-empty) {
-  width: 16px;
-  height: 16px;
+  width: var(--build-icon-size);
+  height: var(--build-icon-size);
   border-radius: 4px;
   flex: none;
 }
@@ -877,7 +880,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match .match-log[open] > summary { border-bottom: 1px solid var(--line); color: var(--text); }
 .match .match-log .log { padding: 6px 10px 8px; }
 
-/* Personal card above the tables: loading-screen art on the left, my numbers on the right. */
+/* Personal card below the tables: loading-screen art on the left, my numbers on the right. */
 .me-card { position: relative; display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 180px; margin: 12px 12px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); overflow: hidden; }
 .me-card > .me-art { position: absolute; left: 0; top: 0; display: block; width: 150px; height: 100%; object-fit: cover; object-position: center top; opacity: .55; -webkit-mask-image: linear-gradient(to right, #000 55%, transparent); mask-image: linear-gradient(to right, #000 55%, transparent); }
 .me-card > .me-art.ph { display: flex; align-items: center; justify-content: center; font-size: 48px; opacity: .35; background: var(--line2); }
@@ -953,20 +956,25 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   .match-list-hd .dmg, .match > summary .dmg { display: none; }
 }
 
-@container match-card (max-width: 540px) {
-  .match .team { grid-template-columns: 32px minmax(64px, 1fr) 36px 60px 52px 48px 124px; }
+@container match-card (min-width: 800px) {
+  .match .team { --build-icon-size: 21px; --build-icon-gap: 3px; --player-row-padding: 3px; }
+}
+
+@container match-card (max-width: 520px) {
+  .match .team { grid-template-columns: 34px minmax(48px, 165px) minmax(54px, 1fr) minmax(44px, 1fr) minmax(36px, .8fr) minmax(36px, .8fr) var(--build-width); column-gap: 6px; }
+}
+
+@container match-card (max-width: 470px) {
+  .match .team { grid-template-columns: 34px minmax(0, 165px) minmax(54px, 1fr) minmax(44px, 1fr) minmax(36px, .8fr) var(--build-width); }
   .match .team .taken { display: none; }
 }
 
-@container match-card (max-width: 485px) {
-  .match .team { grid-template-columns: 32px minmax(64px, 1fr) 60px 52px 48px 124px; }
-  .match .team .lv { display: none; }
-  .match .pl .lv-badge { display: block; }
+@container match-card (max-width: 375px) {
+  .match .team { grid-template-columns: 34px minmax(0, 1fr) 52px 44px var(--build-width); padding-inline: 8px; column-gap: 4px; }
+  .match .team .gold { display: none; }
 }
 
 @container match-card (max-width: 430px) {
-  .match .team { grid-template-columns: 28px minmax(0, 1fr) 52px 44px 124px; padding-inline: 8px; gap: 0 4px; }
-  .match .team .gold { display: none; }
   .me-card { margin: 8px 8px 8px; grid-template-columns: 112px minmax(0, 1fr); }
   .me-card > .me-art { width: 112px; }
   .me-card > .me-body { padding: 12px 14px; }

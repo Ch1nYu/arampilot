@@ -239,7 +239,8 @@ describe("matchListHtml with detail", () => {
     expect(plain).toContain("我方 · 勝 · 擊殺 63 · 金錢 73.7k");
     expect(plain).toContain("敵方 · 敗 · 擊殺 15 · 金錢 50.0k");
     expect(html).toContain('style="width:100%"');
-    expect(html).toContain('<span class="lv">Lv18</span>');
+    expect(html).toMatch(/<span class="champ-cell"><img[^>]+><span class="lv-badge" aria-label="等級 18">18<\/span><\/span>/);
+    expect(html).not.toContain(">等級</span>");
     expect(html).toContain('src="http://icon.localhost/item/1001.png"');
     expect(html).toContain('src="http://icon.localhost/champion/1.png"');
   });
@@ -449,18 +450,18 @@ describe("teamCompare", () => {
 });
 
 describe("the personal card", () => {
-  /** The card is the first thing in the body, so it runs from `.me-card` to the duration line. */
+  /** The personal card ends where the execution log starts. */
   const cardOf = (html: string) =>
-    html.slice(html.indexOf('<div class="me-card'), html.indexOf('<div class="match-dur">'));
+    html.slice(html.indexOf('<div class="me-card'), html.indexOf('<details class="match-log">'));
 
   const withKda = (kills: number, deaths: number, assists: number): PlayerStats[] =>
     tenPlayers().map((p, i) => (i === 0 ? { ...p, kills, deaths, assists } : p));
 
-  it("sits above both tables with my art, KDA, highlight and picks", () => {
+  it("sits below both tables with my art, KDA, highlight and picks", () => {
     const html = matchListHtml([rec({ detail: { durationSec: 1127, players: withKda(9, 8, 39) } })], nameOf);
     const card = cardOf(html);
-    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf('class="match-dur"'));
-    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf("我方"));
+    expect(html.indexOf('class="me-card')).toBeGreaterThan(html.lastIndexOf('class="pl"'));
+    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf('class="match-log"'));
     expect(card).toContain('<div class="me-card win">');
     expect(card).toContain('<img class="me-art" src="http://icon.localhost/loadscreen/1.jpg" data-n="英雄1" alt="">');
     expect(card).toContain('<span class="res win">勝</span> · ARAM · 18:47 · 英雄1');

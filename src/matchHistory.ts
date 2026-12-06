@@ -205,7 +205,7 @@ export function teamCompare(detail: GameDetail, key: CompareKey): TeamCompare {
 
 /* ---------- expanded game detail ---------- */
 
-/** 16px on the summary line, 18px in the tables, 22px on the personal card (`.match > summary .augs` / `.match .pl .augs` / `.me-card .me-icons`). */
+/** Shared augment icons; each view controls their size in CSS. */
 function augmentIconsHtml(augments: AugmentPick[]): string {
   return augments
     .slice(0, 6)
@@ -218,7 +218,7 @@ function augmentIconsHtml(augments: AugmentPick[]): string {
 }
 
 /** The same grid as `.pl` so the numbers line up. */
-const tableHeadHtml = `<div class="hd"><span>英雄</span><span>玩家</span><span class="num lv">等級</span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num taken">承受</span><span class="num gold">金錢</span><span>海克斯／裝備</span></div>`;
+const tableHeadHtml = `<div class="hd"><span>英雄</span><span>玩家</span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num taken">承受</span><span class="num gold">金錢</span><span>海克斯／裝備</span></div>`;
 
 type ItemNames = Readonly<Record<number, string>>;
 
@@ -249,7 +249,7 @@ function playerRowHtml(
   return `<div class="${cls}">
     <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
     <span class="nm" title="${escapeHtml(name)}">${displayName}</span>
-    <span class="lv">Lv${p.level}</span><span class="kda">${p.kills}/${p.deaths}/${p.assists}</span>
+    <span class="kda">${p.kills}/${p.deaths}/${p.assists}</span>
     <span class="dmg"><span class="n">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span>
     <span class="taken">${formatK(p.damageTaken)}</span><span class="gold">${formatK(p.gold)}</span>
     <span class="build"><span class="augs">${augmentIconsHtml(p.augments)}</span><span class="items">${items}${emptySlots}</span></span>
@@ -298,7 +298,7 @@ function compareRowHtml(detail: GameDetail, key: CompareKey, label: string, size
   return `<div class="me-cmp"><span class="k">${label}</span><span class="trk" title="${escapeHtml(avgTip)}"><i class="fill" style="width:${pct(c.mine)}%"></i><i class="avg" style="left:${pct(c.avg)}%" title="${escapeHtml(avgTip)}"></i></span><span class="v">${escapeHtml(formatK(c.mine))}</span><span class="rk">第 ${c.rank} / ${size}</span></div>`;
 }
 
-/** Above the tables: my art, one identity line, the big KDA, my best line, my ranks and my picks. */
+/** Personal summary below the tables: champion art, KDA, ranks and picks. */
 function personalCardHtml(
   r: MatchRecord,
   detail: GameDetail,
@@ -343,7 +343,7 @@ function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames
   const teams = teamBlocks(players)
     .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf, itemNames))
     .join("");
-  return `${card}<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
+  return `<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}${card}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
 }
 
 /** Column header row above the collapsed match list; matches `.match > summary`'s grid tracks. */
