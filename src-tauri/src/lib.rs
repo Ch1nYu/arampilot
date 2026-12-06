@@ -353,7 +353,7 @@ fn show_main_window(app: &tauri::AppHandle) {
         tauri::WebviewUrl::App("index.html".into()),
     )
     .title("ARAMPilot")
-    .inner_size(1040.0, 680.0)
+    .inner_size(1160.0, 700.0)
     .min_inner_size(960.0, 620.0)
     .resizable(true)
     .decorations(false)
@@ -1158,6 +1158,15 @@ async fn get_match_history(
         });
     }
     Ok(records)
+}
+
+#[tauri::command]
+fn get_match_item_names() -> std::collections::HashMap<i64, String> {
+    game_data::load_from(&game_data::data_path())
+        .items
+        .into_iter()
+        .filter_map(|(id, item)| (!item.name.is_empty()).then_some((id, item.name)))
+        .collect()
 }
 
 /// Connection state for the settings page's 連線狀態 card.
@@ -2183,6 +2192,7 @@ pub fn run() {
             toggle_maximize_window,
             append_exec_log,
             get_match_history,
+            get_match_item_names,
             get_connection_health,
             export_diagnostics,
             open_data_folder,

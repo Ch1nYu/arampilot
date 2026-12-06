@@ -217,19 +217,43 @@ function augmentIconsHtml(augments: AugmentPick[]): string {
     .join("");
 }
 
-/** The nine column labels; the same grid as `.pl` so the numbers line up. */
-const tableHeadHtml = `<div class="hd"><span>英雄</span><span>玩家</span><span class="num">等級</span><span class="num">KDA</span><span class="num">傷害</span><span class="num">承受</span><span class="num gold">金錢</span><span>海克斯</span><span>裝備</span></div>`;
+/** The same grid as `.pl` so the numbers line up. */
+const tableHeadHtml = `<div class="hd"><span>英雄</span><span>玩家</span><span class="num lv">等級</span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num taken">承受</span><span class="num gold">金錢</span><span>海克斯／裝備</span></div>`;
 
-function playerRowHtml(p: PlayerStats, maxDamage: number, nameOf: (id: number) => string): string {
+type ItemNames = Readonly<Record<number, string>>;
+
+function itemIconsHtml(items: number[], names: ItemNames): string {
+  return items.slice(0, 7).map((id) => {
+    const name = names[id];
+    const title = name ? ` title="${escapeHtml(name)}"` : "";
+    return `<img src="${escapeHtml(itemIconUrl(id))}" data-n="${escapeHtml(name || "裝")}" alt="" loading="lazy"${title}>`;
+  }).join("");
+}
+
+function playerRowHtml(
+  p: PlayerStats,
+  maxDamage: number,
+  nameOf: (id: number) => string,
+  itemNames: ItemNames,
+): string {
   const bar = maxDamage > 0 ? Math.round((p.damageToChampions / maxDamage) * 100) : 0;
   const champName = nameOf(p.championId);
   const name = p.name || champName;
-  const items = p.items
-    .slice(0, 7)
-    .map((id) => `<img src="${escapeHtml(itemIconUrl(id))}" data-n="裝" alt="" loading="lazy">`)
-    .join("");
+  const tagAt = p.name.lastIndexOf("#");
+  const displayName = tagAt > 0
+    ? `${escapeHtml(name.slice(0, tagAt))}<span class="riot-tag">${escapeHtml(name.slice(tagAt))}</span>`
+    : escapeHtml(name);
+  const items = itemIconsHtml(p.items, itemNames);
+  const emptySlots = `<span class="item-empty" aria-hidden="true"></span>`.repeat(Math.max(0, 7 - p.items.length));
   const cls = p.isMe ? "pl me" : "pl";
-  return `<div class="${cls}"><span><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy"></span><span class="nm">${escapeHtml(name)}</span><span class="lv">Lv${p.level}</span><span class="kda">${p.kills}/${p.deaths}/${p.assists}</span><span class="dmg"><span class="n">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span><span class="taken">${formatK(p.damageTaken)}</span><span class="gold">${formatK(p.gold)}</span><span class="augs">${augmentIconsHtml(p.augments)}</span><span class="items">${items}</span></div>`;
+  return `<div class="${cls}">
+    <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
+    <span class="nm" title="${escapeHtml(name)}">${displayName}</span>
+    <span class="lv">Lv${p.level}</span><span class="kda">${p.kills}/${p.deaths}/${p.assists}</span>
+    <span class="dmg"><span class="n">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span>
+    <span class="taken">${formatK(p.damageTaken)}</span><span class="gold">${formatK(p.gold)}</span>
+    <span class="build"><span class="augs">${augmentIconsHtml(p.augments)}</span><span class="items">${items}${emptySlots}</span></span>
+  </div>`;
 }
 
 /** One team table; the title carries the result and the team totals. */
@@ -238,11 +262,12 @@ function teamBlockHtml(
   players: PlayerStats[],
   maxDamage: number,
   nameOf: (id: number) => string,
+  itemNames: ItemNames,
 ): string {
   const kills = players.reduce((sum, p) => sum + p.kills, 0);
   const gold = players.reduce((sum, p) => sum + p.gold, 0);
   const win = players.some((p) => p.win);
-  const rows = players.map((p) => playerRowHtml(p, maxDamage, nameOf)).join("");
+  const rows = players.map((p) => playerRowHtml(p, maxDamage, nameOf, itemNames)).join("");
   return `<div class="team"><div class="team-hd"><b>${escapeHtml(title)}</b> · <span class="res ${win ? "win" : "loss"}">${win ? "勝" : "敗"}</span> · 擊殺 ${kills} · 金錢 ${formatK(gold)}</div>${tableHeadHtml}${rows}</div>`;
 }
 
@@ -279,16 +304,14 @@ function personalCardHtml(
   detail: GameDetail,
   me: PlayerStats,
   nameOf: (id: number) => string,
+  itemNames: ItemNames,
 ): string {
   const team = teamOf(detail, me);
   const res = me.win ? "win" : "loss";
   const highlight = personalHighlight(detail);
   const champName = nameOf(me.championId);
   const augs = augmentIconsHtml(me.augments);
-  const items = me.items
-    .slice(0, 7)
-    .map((id) => `<img src="${escapeHtml(itemIconUrl(id))}" data-n="裝" alt="" loading="lazy">`)
-    .join("");
+  const items = itemIconsHtml(me.items, itemNames);
   const iconGroups = [
     augs ? `<span class="me-icon-group me-augs">${augs}</span>` : "",
     items ? `<span class="me-icon-group me-items">${items}</span>` : "",
@@ -306,7 +329,7 @@ function personalCardHtml(
 }
 
 /** Body of one `<details class="match">`: the log alone, or the two tables plus the folded log. */
-function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string): string {
+function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames): string {
   const log = `<div class="log">${logLinesHtml(r.log)}</div>`;
   const detail = r.detail;
   const players = detail?.players ?? [];
@@ -315,10 +338,10 @@ function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string): string {
     return `${note}${log}`;
   }
   const me = players.find((p) => p.isMe);
-  const card = me ? personalCardHtml(r, detail, me, nameOf) : "";
+  const card = me ? personalCardHtml(r, detail, me, nameOf, itemNames) : "";
   const maxDamage = Math.max(...players.map((p) => p.damageToChampions));
   const teams = teamBlocks(players)
-    .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf))
+    .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf, itemNames))
     .join("");
   return `${card}<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
 }
@@ -327,7 +350,7 @@ function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string): string {
 const matchListHeadHtml = `<div class="match-list-hd" aria-hidden="true"><span class="chev"></span><span class="t">時間</span><span class="mode">模式</span><span class="champ">英雄</span><span class="kda">KDA</span><span class="dmg">傷害</span><span class="gold">金錢</span><span class="augs">海克斯</span><span class="res">勝負</span><span class="acts">App 動作</span></div>`;
 
 /** One line per game, newest first and opened; the record's own log lines expand below it. */
-export function matchListHtml(records: MatchRecord[], nameOf: (id: number) => string): string {
+export function matchListHtml(records: MatchRecord[], nameOf: (id: number) => string, itemNames: ItemNames = {}): string {
   if (!records.length) {
     return `<div class="card-desc">還沒有對戰紀錄。打完一場 ARAM 或 Mayhem 後會出現在這裡。</div>`;
   }
@@ -341,7 +364,7 @@ export function matchListHtml(records: MatchRecord[], nameOf: (id: number) => st
       const dmg = me ? formatK(me.damageToChampions) : "—";
       const gold = me ? formatK(me.gold) : "—";
       const augs = me ? augmentIconsHtml(me.augments) : "";
-      return `<details class="match"${i === 0 ? " open" : ""}><summary><span class="chev" aria-hidden="true">▸</span><span class="t">${escapeHtml(formatMatchTime(r.date, r.time))}</span><span>${escapeHtml(queueModeLabel(r.queueId))}</span><span class="champ">${escapeHtml(champ)}</span><span class="kda">${kda}</span><span class="dmg">${dmg}</span><span class="gold">${gold}</span><span class="augs">${augs}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span></summary>${matchBodyHtml(r, nameOf)}</details>`;
+      return `<details class="match"${i === 0 ? " open" : ""}><summary><span class="chev" aria-hidden="true">▸</span><span class="t">${escapeHtml(formatMatchTime(r.date, r.time))}</span><span class="mode">${escapeHtml(queueModeLabel(r.queueId))}</span><span class="champ">${escapeHtml(champ)}</span><span class="kda">${kda}</span><span class="dmg">${dmg}</span><span class="gold">${gold}</span><span class="augs">${augs}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span></summary>${matchBodyHtml(r, nameOf, itemNames)}</details>`;
     })
     .join("");
   return `${matchListHeadHtml}${items}`;
@@ -423,6 +446,7 @@ export function championStatsHtml(
 /* ---------- 紀錄 page wiring (state) ---------- */
 
 let lastRecords: MatchRecord[] = [];
+let lastItemNames: ItemNames = {};
 /** Champion the 對戰 list is narrowed to from 英雄戰績; null shows every game. */
 let champFilter: number | null = null;
 let statSort: { key: StatSortKey; desc: boolean } = { key: "games", desc: true };
@@ -432,7 +456,7 @@ function renderMatchList() {
   const box = document.getElementById("matchList");
   if (!box) return;
   if (champFilter == null) {
-    box.innerHTML = matchListHtml(lastRecords, championName);
+    box.innerHTML = matchListHtml(lastRecords, championName, lastItemNames);
     return;
   }
   const id = champFilter;
@@ -441,7 +465,7 @@ function renderMatchList() {
   const scope = state.activePuuid ? "目前帳號" : "全部帳號";
   box.innerHTML = `<div class="match-filter"><span>只看 ${escapeHtml(championName(id))} 在${scope}分出勝負的 ${
     shown.length
-  } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>${matchListHtml(shown, championName)}`;
+  } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>${matchListHtml(shown, championName, lastItemNames)}`;
 }
 
 function renderChampionStats() {
@@ -465,7 +489,10 @@ export function refreshChampionStats() {
 
 async function loadMatches() {
   try {
-    lastRecords = await invoke<MatchRecord[]>("get_match_history");
+    [lastRecords, lastItemNames] = await Promise.all([
+      invoke<MatchRecord[]>("get_match_history"),
+      invoke<ItemNames>("get_match_item_names").catch(() => ({})),
+    ]);
     renderMatchList();
     refreshChampionStats();
   } catch (err) {

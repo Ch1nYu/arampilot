@@ -563,6 +563,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 /* 紀錄 page, 對戰 view: one card per game with clear divider, hover, chevron and header row. */
 #matchList {
+  container: match-list / inline-size;
   --match-cols: 14px 82px 52px minmax(60px, 1fr) 60px 44px 46px 106px 40px minmax(64px, 1.35fr);
   --match-inset: 10px;
   display: flex;
@@ -591,6 +592,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match-list-hd .gold { padding-right: 4px; }
 
 .match {
+  container: match-card / inline-size;
   border: 1px solid var(--line2);
   border-radius: 8px;
   background: color-mix(in srgb, var(--bg) 42%, var(--panel));
@@ -670,15 +672,12 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match .match-dur b { font-family: var(--mono); font-weight: 600; color: var(--text); }
 .match .team {
   display: grid;
-  grid-template-columns: 32px minmax(80px, 1fr) 40px 62px 52px 48px 48px 118px 138px;
+  grid-template-columns: 32px minmax(64px, 1fr) 36px 60px 52px 48px 48px 124px;
   column-gap: 6px;
   padding: 0 10px 6px;
-  overflow-x: auto;
 }
-.match .team::-webkit-scrollbar { height: 6px; }
-.match .team::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 3px; }
 .match .team + .team { margin-top: 4px; }
-.match .team-hd { grid-column: 1 / -1; justify-self: start; position: sticky; left: 0; font-size: 12px; color: var(--muted); padding: 4px 0; }
+.match .team-hd { grid-column: 1 / -1; justify-self: start; font-size: 12px; color: var(--muted); padding: 4px 0; }
 .match .team-hd b { color: var(--text); font-weight: 600; }
 .match .team > .hd, .match .team > .pl {
   grid-column: 1 / -1;
@@ -695,7 +694,20 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .match .pl .champ-ic { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; flex: none; }
 .match .pl img.champ-ic { display: block; }
 .match .pl .champ-ic.ph { line-height: 1; overflow: hidden; }
+.match .pl .champ-cell { position: relative; }
+.match .pl .lv-badge {
+  display: none;
+  position: absolute;
+  bottom: -4px;
+  left: 15px;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--panel2);
+  color: var(--text);
+  font: 9px var(--mono);
+}
 .match .pl .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.match .pl .riot-tag { color: var(--dim); }
 .match .pl .lv, .match .pl .kda, .match .pl .taken, .match .pl .gold {
   font-family: var(--mono);
   font-size: 12px;
@@ -717,13 +729,15 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 }
 .match .pl .bar { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .match .pl .bar i { display: block; height: 100%; background: var(--muted); }
-.match .pl .augs, .match .pl .items { display: flex; align-items: center; gap: 2px; overflow: hidden; }
-.match .pl .augs img, .match .pl .items img, .match .pl .augs .ph, .match .pl .items .ph {
-  width: 18px;
-  height: 18px;
+.match .pl .build { display: grid; gap: 2px; }
+.match .pl .build > span { display: flex; align-items: center; gap: 2px; min-height: 16px; }
+.match .pl .build :is(img, .ph, .item-empty) {
+  width: 16px;
+  height: 16px;
   border-radius: 4px;
   flex: none;
 }
+.match .pl .item-empty { border: 1px solid var(--line); }
 .match .pl .augs img, .match .pl .items img { display: block; }
 .match .pl .augs .ph, .match .pl .items .ph { line-height: 1; overflow: hidden; }
 .match .pl .augs img, .match .pl .augs .ph { border: 1px solid var(--line); }
@@ -816,6 +830,48 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .me-card .me-icons .aug-gold { border-color: #D9B45A; }
 .me-card .me-icons .aug-prismatic { border-color: #B98BF0; }
 
+@container match-list (max-width: 680px) {
+  .match-list-hd, .match {
+    --match-cols: 14px 82px 52px minmax(64px, 1fr) 60px 44px 46px 106px 40px;
+  }
+  .match-list-hd .acts { display: none; }
+  .match > summary { row-gap: 4px; }
+  .match > summary .acts { grid-column: 2 / -1; }
+}
+
+@container match-list (max-width: 565px) {
+  .match-list-hd, .match {
+    --match-cols: 14px 82px 50px minmax(0, 1fr) 60px 44px 40px;
+    --match-inset: 8px;
+  }
+  .match-list-hd :is(.gold, .augs), .match > summary :is(.gold, .augs) { display: none; }
+}
+
+@container match-list (max-width: 370px) {
+  .match-list-hd, .match { --match-cols: 14px 76px 46px minmax(0, 1fr) 52px 38px; }
+  .match-list-hd .dmg, .match > summary .dmg { display: none; }
+}
+
+@container match-card (max-width: 540px) {
+  .match .team { grid-template-columns: 32px minmax(64px, 1fr) 36px 60px 52px 48px 124px; }
+  .match .team .taken { display: none; }
+}
+
+@container match-card (max-width: 485px) {
+  .match .team { grid-template-columns: 32px minmax(64px, 1fr) 60px 52px 48px 124px; }
+  .match .team .lv { display: none; }
+  .match .pl .lv-badge { display: block; }
+}
+
+@container match-card (max-width: 430px) {
+  .match .team { grid-template-columns: 28px minmax(0, 1fr) 52px 44px 124px; padding-inline: 8px; gap: 0 4px; }
+  .match .team .gold { display: none; }
+  .me-card { margin: 8px 8px 8px; grid-template-columns: 112px minmax(0, 1fr); }
+  .me-card > .me-art { width: 112px; }
+  .me-card > .me-body { padding: 12px 14px; }
+  .me-card .me-kda b { font-size: 24px; }
+}
+
 /* ---------- Responsive layout for built-in display scales (120% ≈ 867px, 150% ≈ 693px) ---------- */
 @media (max-width: 900px) {
   .sidebar { width: 140px; padding: 14px 8px; }
@@ -823,22 +879,6 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   .card { padding: 16px; }
   .bt-wrap { grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; }
   .fighter img, .fighter .ph { width: 92px; height: 92px; }
-  #matchList {
-    --match-cols: 14px 82px 52px minmax(64px, 1fr) 60px 44px 46px 106px 40px;
-  }
-  .match-list-hd .acts { display: none; }
-  .match > summary { row-gap: 4px; }
-  .match > summary .acts { grid-column: 2 / -1; }
-  .match .team {
-    grid-template-columns: 32px minmax(84px, 1fr) 40px 62px 52px 48px 48px 106px 124px;
-    column-gap: 5px;
-  }
-  .match .pl .augs img, .match .pl .items img, .match .pl .augs .ph, .match .pl .items .ph { width: 16px; height: 16px; }
-  .match .match-dur { padding: 0 10px 6px; }
-  .match .match-log { margin: 6px 10px 10px; }
-  .match > .log { padding: 6px 10px 10px; }
-  .match > .card-desc { padding: 10px 10px 2px; }
-  .me-card { margin: 10px 10px 8px; }
 }
 
 @media (max-width: 760px) {
@@ -861,21 +901,6 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
   .flash-buckets { gap: 6px; }
   .flash-bucket { padding: 10px 4px; }
   .sim.sim3 { grid-template-columns: minmax(0, 1fr); }
-  #matchList {
-    --match-cols: 14px 82px 50px minmax(64px, 1fr) 60px 44px 40px;
-    --match-inset: 8px;
-  }
-  .match-list-hd .gold, .match-list-hd .augs { display: none; }
-  .match > summary .gold, .match > summary .augs { display: none; }
-  .match .team { padding: 0 8px 6px; }
-  .match .match-dur { padding: 0 8px 6px; }
-  .match .match-log { margin: 6px 8px 8px; }
-  .match > .log { padding: 6px 8px 8px; }
-  .match > .card-desc { padding: 8px 8px 2px; }
-  .me-card { margin: 8px 8px 8px; grid-template-columns: 112px minmax(0, 1fr); }
-  .me-card > .me-art { width: 112px; }
-  .me-card > .me-body { padding: 12px 14px; }
-  .me-card .me-kda b { font-size: 24px; }
 }
 
 /* ---------- Settings: connection health + backups ---------- */

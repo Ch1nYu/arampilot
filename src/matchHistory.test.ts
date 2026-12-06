@@ -187,7 +187,7 @@ describe("matchListHtml", () => {
   it("renders the line: time, mode, champion, result and actions", () => {
     const html = matchListHtml([rec({ queueId: 2400 })], nameOf);
     expect(html).toContain('<span class="t">11/25 20:31</span>');
-    expect(html).toContain("<span>Mayhem</span>");
+    expect(html).toContain('<span class="mode">Mayhem</span>');
     expect(html).toContain('<span class="champ">英雄1</span>');
     expect(html).toContain('<span class="res win">勝</span>');
     expect(html).toContain('<span class="acts">自動選卡</span>');
@@ -246,7 +246,17 @@ describe("matchListHtml with detail", () => {
 
   it("falls back to the champion name for an empty player name", () => {
     const html = matchListHtml([detailed()], nameOf);
-    expect(html).toContain('<span class="nm">英雄3</span>');
+    expect(html).toContain('<span class="nm" title="英雄3">英雄3</span>');
+  });
+
+  it("puts augments above items and escapes the full Riot ID and item tooltip", () => {
+    const record = detailed();
+    const player = record.detail!.players[0];
+    player.name = '玩家"<#TAG';
+    const html = matchListHtml([record], nameOf, { 1001: '裝備 "A"' });
+    expect(html).toContain('title="玩家&quot;&lt;#TAG">玩家&quot;&lt;<span class="riot-tag">#TAG</span>');
+    expect(html).toContain('<span class="build"><span class="augs">');
+    expect(html).toMatch(/<span class="items"><img [^>]*title="裝備 &quot;A&quot;"/);
   });
 
   it("uses 藍方 and 紅方 when the game has no isMe player", () => {
