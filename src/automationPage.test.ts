@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { modeSettingsPair, minimizeSwitchState } from "./automationPage";
+import { keepMinimizedFromConfig, modeSettingsPair } from "./automationPage";
 import { defaultModeSettings } from "./modeSettings";
 // @ts-expect-error Vite supplies the HTML source for the binding checks below.
 import html from "../index.html?raw";
@@ -16,17 +16,18 @@ describe("automation compatibility", () => {
     expect(legacy.mayhem.stop_bench_remaining_sec).toBe(8);
   });
 
-  it("shows mixed legacy minimize settings without rewriting either flag", () => {
-    expect(minimizeSwitchState(false, false)).toEqual({ checked: false, indeterminate: false });
-    expect(minimizeSwitchState(true, true)).toEqual({ checked: true, indeterminate: false });
-    expect(minimizeSwitchState(true, false)).toEqual({ checked: true, indeterminate: true });
-    expect(minimizeSwitchState(false, true)).toEqual({ checked: true, indeterminate: true });
+  it("shows the single keep-minimized switch on when either stored flag is on", () => {
+    expect(keepMinimizedFromConfig(false, false)).toBe(false);
+    expect(keepMinimizedFromConfig(undefined, undefined)).toBe(false);
+    expect(keepMinimizedFromConfig(true, true)).toBe(true);
+    expect(keepMinimizedFromConfig(true, false)).toBe(true);
+    expect(keepMinimizedFromConfig(false, true)).toBe(true);
   });
 
   it("retains a unique control for every existing automation and summoner spell binding", () => {
     const bindings = [
-      "cfgAutoAccept", "cfgAcceptDelay", "acceptModes", "cfgAcceptNotify", "cfgAcceptMinimize",
-      "cfgChampSelectMinimize", "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoHonorParty",
+      "cfgAutoAccept", "cfgAcceptDelay", "cfgModeScope", "cfgAcceptNotify", "cfgKeepMinimized",
+      "autoEditMode", "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoHonorParty",
       "cfgAutoAcceptInvites", "cfgInviteGroups", "cfgInviteFriends", "inviteSearch",
       "inviteStatus", "inviteReload", "cfgAutoCard", "cardStrategy", "cfgAutoCardExecute",
       "cfgCardDelay", "cfgAutoBench", "cfgBenchDiff", "cfgLockStopBench", "cfgAutoBenchExecute",
@@ -44,5 +45,37 @@ describe("automation compatibility", () => {
     expect(page).not.toContain('id="acceptOtherMode"');
     expect(page).toContain('id="cfgFfTimeMayhem"');
     expect(html).toContain('data-go="auto" data-auto-target="auto-spells"');
+  });
+
+  const page = (html as string).split('id="p-auto"')[1].split("<!-- 英雄 -->")[0];
+  const section = (id: string) => page.split(`id="${id}"`)[1].split('<section class="auto-section')[0];
+
+  it("puts the global mode row in the header and the edit mode in champ select", () => {
+    const head = page.split('<nav class="auto-nav"')[0];
+    expect(head).toContain('id="cfgModeScope"');
+    expect(head).not.toContain('id="autoEditMode"');
+    expect(section("auto-select")).toContain('id="autoEditMode"');
+    const chips = [...head.split('id="cfgModeScope"')[1].split("</span>")[0].matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
+    expect(chips).toEqual(["aram", "mayhem", "normal", "arena", "other"]);
+  });
+
+  it("keeps pre-match and post-game free of hint text, ranked chips and the timing fold", () => {
+    for (const id of ["auto-before", "auto-after"]) {
+      const body = section(id);
+      expect(body, id).not.toContain('class="hint"');
+      expect(body, id).not.toContain("auto-advanced");
+      expect(body, id).not.toMatch(/僅 ?ARAM|只在 ARAM|積分|ranked/);
+    }
+    expect(page.split('<nav class="auto-nav"')[0]).not.toMatch(/積分|class="hint"/);
+  });
+
+  it("gives every override toggle its own collapsed chip panel", () => {
+    const rows = [...page.matchAll(/data-scope-toggle="([^"]+)"/g)].map((m) => m[1]);
+    expect(rows).toEqual(["auto_accept", "minimize_client", "auto_honor_party", "auto_play_again", "auto_start_queue"]);
+    for (const row of rows) {
+      expect(page, row).toContain(`aria-controls="scope-${row}"`);
+      expect(page, row).toMatch(new RegExp(`id="scope-${row}" hidden><span class="chk scope-chips" data-scope-row="${row}"`));
+    }
+    expect(page).toMatch(/id="g-invite-panel" hidden/);
   });
 });

@@ -110,7 +110,7 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
 }
 
 /// Parse a saved config, tolerating a UTF-8 BOM left by some editors.
-fn parse_config(content: &str) -> Result<AppConfig, serde_json::Error> {
+pub(crate) fn parse_config(content: &str) -> Result<AppConfig, serde_json::Error> {
     let mut value: serde_json::Value = serde_json::from_str(content.trim_start_matches('\u{feff}'))?;
     if let Some(fields) = value.as_object_mut() {
         for (aram, mayhem) in [("aram_settings", "mayhem_settings"), ("ff_time_aram", "ff_time_mayhem")] {
@@ -124,6 +124,7 @@ fn parse_config(content: &str) -> Result<AppConfig, serde_json::Error> {
                 _ => {}
             }
         }
+        crate::modes::migrate_mode_fields(fields);
     }
     serde_json::from_value(value)
 }
@@ -203,6 +204,13 @@ pub struct AppConfig {
         serialize_with = "crate::modes::serialize_accept_modes"
     )]
     pub accept_modes: Vec<String>,
+    /// Global modes (`crate::modes` ids) the matchmaking, minimize and
+    /// post-game automations run in.
+    pub mode_scope: Vec<String>,
+    /// Per-row exceptions to `mode_scope`, keyed by `crate::modes::OVERRIDE_*`.
+    /// Only rows that differ from the global scope are stored.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub feature_mode_overrides: std::collections::BTreeMap<String, Vec<String>>,
     pub accept_notify: String,     // "mute", "sound", "notification"
     /// Opt-in: minimize the League client again right after an auto accept.
     pub accept_minimize_client: bool,
@@ -295,6 +303,8 @@ impl Default for AppConfig {
             auto_accept: true,
             accept_delay_sec: 2.0,
             accept_modes: vec!["aram".to_string(), "mayhem".to_string()],
+            mode_scope: vec!["aram".to_string(), "mayhem".to_string()],
+            feature_mode_overrides: std::collections::BTreeMap::new(),
             accept_notify: "sound".to_string(),
             accept_minimize_client: false,
             champ_select_minimize_client: false,
@@ -395,6 +405,7 @@ impl AppConfig {
         sanitize_ranking_saves(&mut self.ranking_saves);
         sanitize_name_list(&mut self.invite_friend_groups, MAX_INVITE_LIST);
         sanitize_name_list(&mut self.invite_friend_puuids, MAX_INVITE_LIST);
+        crate::modes::sanitize_mode_fields(self);
     }
 }
 

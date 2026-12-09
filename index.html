@@ -68,13 +68,11 @@
           <div class="page-head-main"><h1>自動化</h1></div>
           <div class="auto-head-controls">
             <label class="auto-control-label">總開關 <span class="sw"><input type="checkbox" id="cfgMasterEnabled" checked><i></i></span></label>
-            <div class="auto-control-label">編輯模式
-              <span class="seg" id="autoEditMode" role="group" aria-label="編輯模式">
-                <button type="button" class="on" data-v="aram" aria-pressed="true">ARAM</button>
-                <button type="button" data-v="mayhem" aria-pressed="false">Mayhem</button>
-              </span>
-            </div>
           </div>
+        </div>
+        <div class="auto-scope">
+          <span class="auto-scope-label" id="cfgModeScopeLabel">模式</span>
+          <span class="chk" id="cfgModeScope" role="group" aria-labelledby="cfgModeScopeLabel"><button data-v="aram">ARAM</button><button data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span>
         </div>
         <nav class="auto-nav" aria-label="自動化流程">
           <a href="#auto-before" aria-current="location">配對前</a>
@@ -85,12 +83,9 @@
         <section class="auto-section card" id="auto-before" tabindex="-1" aria-labelledby="auto-before-title">
           <h2 id="auto-before-title">配對前</h2>
           <div class="auto-feature">
-            <div class="card-head"><h3>自動接受對戰</h3><label class="sw"><input type="checkbox" checked data-gate="g-accept" id="cfgAutoAccept"><i></i></label></div>
+            <div class="card-head"><h3 id="auto-accept-title">自動接受對戰</h3><span class="feat-tail"><span class="auto-number"><input class="input" type="number" id="cfgAcceptDelay" value="2" min="0" max="10" step="0.1" aria-label="自動接受延遲秒數">秒</span><button type="button" class="scope-toggle" data-scope-toggle="auto_accept" aria-expanded="false" aria-controls="scope-auto_accept" aria-label="自動接受對戰模式"><span class="chev">▸</span><span class="advanced-dot" hidden><span class="sr-only">自訂模式</span></span></button><label class="sw"><input type="checkbox" checked data-gate="g-accept" id="cfgAutoAccept" aria-labelledby="auto-accept-title"><i></i></label></span></div>
+            <div class="scope-panel" id="scope-auto_accept" hidden><span class="chk scope-chips" data-scope-row="auto_accept" role="group" aria-label="自動接受對戰模式"><button data-v="aram">ARAM</button><button data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span></div>
             <div class="rows" id="g-accept">
-              <div class="set-row">
-                <span class="set-lab">生效模式</span>
-                <span class="chk" data-chk id="acceptModes"><button class="on" data-v="aram">ARAM</button><button class="on" data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span>
-              </div>
               <div class="set-row">
                 <span class="set-lab">接受時提醒</span>
                 <span class="seg" data-seg id="cfgAcceptNotify"><button data-v="mute">靜音</button><button class="on" data-v="sound">提示音</button><button data-v="notification">系統通知</button></span>
@@ -98,10 +93,12 @@
             </div>
           </div>
           <div class="auto-feature">
-            <div class="card-head"><h3 id="auto-minimize-title">接受與進選角時保持縮小</h3><label class="sw"><input type="checkbox" id="cfgKeepMinimized" aria-labelledby="auto-minimize-title"><i></i></label></div>
+            <div class="card-head"><h3 id="auto-minimize-title">保持 LoL 縮小</h3><span class="feat-tail"><button type="button" class="scope-toggle" data-scope-toggle="minimize_client" aria-expanded="false" aria-controls="scope-minimize_client" aria-label="保持 LoL 縮小模式"><span class="chev">▸</span><span class="advanced-dot" hidden><span class="sr-only">自訂模式</span></span></button><label class="sw"><input type="checkbox" id="cfgKeepMinimized" aria-labelledby="auto-minimize-title"><i></i></label></span></div>
+            <div class="scope-panel" id="scope-minimize_client" hidden><span class="chk scope-chips" data-scope-row="minimize_client" role="group" aria-label="保持 LoL 縮小模式"><button data-v="aram">ARAM</button><button data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span></div>
           </div>
           <div class="auto-feature">
-            <div class="card-head"><h3>自動接受組隊邀請</h3><label class="sw"><input type="checkbox" data-gate="g-invite" id="cfgAutoAcceptInvites"><i></i></label></div>
+            <div class="card-head"><h3 id="auto-invite-title">組隊邀請</h3><span class="feat-tail"><button type="button" class="scope-toggle" id="inviteToggle" aria-expanded="false" aria-controls="g-invite-panel" aria-label="組隊邀請好友設定"><span class="chev">▸</span></button><label class="sw"><input type="checkbox" data-gate="g-invite" id="cfgAutoAcceptInvites" aria-labelledby="auto-invite-title"><i></i></label></span></div>
+            <div id="g-invite-panel" hidden>
             <div class="rows" id="g-invite">
               <div class="set-row set-row-top">
                 <span class="set-lab">接受這些分組</span>
@@ -119,28 +116,17 @@
                 <span class="invite-reload-box"><span id="inviteStatus"></span><button class="btn" id="inviteReload">重新讀取好友</button></span>
               </div>
             </div>
-            <div class="hint">只在你沒有隊友、也不在排隊或對局時接受；只接受勾選的分組或好友，其他人的邀請不動</div>
+            </div>
           </div>
-          <details class="auto-advanced">
-            <summary>進階時序<span class="advanced-dot" hidden><span class="sr-only">含非預設設定</span></span></summary>
-            <div class="auto-advanced-body">
-            <div class="set-row">
-              <span class="set-lab">延遲秒數</span>
-              <span class="sliderbox"><input type="range" min="0" max="10" step="any" value="2" data-suffix=" 秒" id="cfgAcceptDelay" data-default-value="2"><span class="val"></span></span>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">接受後縮小用戶端</span>
-              <label class="sw" title="用戶端配對成功時會自己跳到前面，接受後馬上縮回去"><input type="checkbox" id="cfgAcceptMinimize" data-default-value="false"><i></i></label>
-            </div>
-            <div class="set-row">
-              <span class="set-lab">進選角時也縮小</span>
-              <label class="sw" title="用戶端進選角時會再跳出來一次，進選角後再縮回去；選卡與搶板凳照常自動進行"><input type="checkbox" id="cfgChampSelectMinimize" data-default-value="false"><i></i></label>
-            </div>
-            </div>
-          </details>
         </section>
         <section class="auto-section card" id="auto-select" tabindex="-1" aria-labelledby="auto-select-title">
-          <h2 id="auto-select-title">選角中</h2>
+          <div class="auto-section-head">
+            <h2 id="auto-select-title">選角中</h2>
+            <span class="seg" id="autoEditMode" role="group" aria-label="編輯模式">
+              <button type="button" class="on" data-v="aram" aria-pressed="true">ARAM</button>
+              <button type="button" data-v="mayhem" aria-pressed="false">Mayhem</button>
+            </span>
+          </div>
           <div class="auto-feature" id="auto-spells" tabindex="-1">
             <div class="card-head"><h3>召喚師技能</h3><label class="sw"><input type="checkbox" checked data-gate="g-spells" id="cfgAutoSpells"><i></i></label></div>
             <div class="rows" id="g-spells">
@@ -310,19 +296,21 @@
           <div class="auto-feature">
             <div class="rows">
               <div class="set-row">
-                <span class="set-lab">自動按讚組排隊友</span>
-                <label class="sw" title="打完一場自動幫一起組排的隊友按讚；單排時不動作"><input type="checkbox" id="cfgAutoHonorParty"><i></i></label>
+                <span class="set-lab" id="cfgAutoHonorPartyLabel">自動按讚組排隊友</span>
+                <span class="feat-tail"><button type="button" class="scope-toggle" data-scope-toggle="auto_honor_party" aria-expanded="false" aria-controls="scope-auto_honor_party" aria-label="自動按讚組排隊友模式"><span class="chev">▸</span><span class="advanced-dot" hidden><span class="sr-only">自訂模式</span></span></button><label class="sw" title="打完一場自動幫一起組排的隊友按讚；單排時不動作"><input type="checkbox" id="cfgAutoHonorParty" aria-labelledby="cfgAutoHonorPartyLabel"><i></i></label></span>
               </div>
+              <div class="scope-panel" id="scope-auto_honor_party" hidden><span class="chk scope-chips" data-scope-row="auto_honor_party" role="group" aria-label="自動按讚組排隊友模式"><button data-v="aram">ARAM</button><button data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span></div>
               <div class="set-row">
-                <span class="set-lab">跳過結算畫面回大廳</span>
-                <label class="sw"><input type="checkbox" id="cfgAutoPlayAgain"><i></i></label>
+                <span class="set-lab" id="cfgAutoPlayAgainLabel">跳過結算畫面回大廳</span>
+                <span class="feat-tail"><button type="button" class="scope-toggle" data-scope-toggle="auto_play_again" aria-expanded="false" aria-controls="scope-auto_play_again" aria-label="跳過結算畫面回大廳模式"><span class="chev">▸</span><span class="advanced-dot" hidden><span class="sr-only">自訂模式</span></span></button><label class="sw"><input type="checkbox" id="cfgAutoPlayAgain" aria-labelledby="cfgAutoPlayAgainLabel"><i></i></label></span>
               </div>
+              <div class="scope-panel" id="scope-auto_play_again" hidden><span class="chk scope-chips" data-scope-row="auto_play_again" role="group" aria-label="跳過結算畫面回大廳模式"><button data-v="aram">ARAM</button><button data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span></div>
               <div class="set-row">
-                <span class="set-lab">房主自動開始配對</span>
-                <label class="sw" title="打完一場回到大廳、上一場的隊友都回來後才開始；你手動取消配對就不會再自己開"><input type="checkbox" id="cfgAutoStartQueue"><i></i></label>
+                <span class="set-lab" id="cfgAutoStartQueueLabel">房主自動開始配對</span>
+                <span class="feat-tail"><button type="button" class="scope-toggle" data-scope-toggle="auto_start_queue" aria-expanded="false" aria-controls="scope-auto_start_queue" aria-label="房主自動開始配對模式"><span class="chev">▸</span><span class="advanced-dot" hidden><span class="sr-only">自訂模式</span></span></button><label class="sw" title="打完一場回到大廳、上一場的隊友都回來後才開始；你手動取消配對就不會再自己開"><input type="checkbox" id="cfgAutoStartQueue" aria-labelledby="cfgAutoStartQueueLabel"><i></i></label></span>
               </div>
+              <div class="scope-panel" id="scope-auto_start_queue" hidden><span class="chk scope-chips" data-scope-row="auto_start_queue" role="group" aria-label="房主自動開始配對模式"><button data-v="aram">ARAM</button><button data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span></div>
             </div>
-            <div class="hint">只在 ARAM／Mayhem 生效，走 LCU API；自動配對只在你是房主時開始</div>
           </div>
         </section>
       </section>

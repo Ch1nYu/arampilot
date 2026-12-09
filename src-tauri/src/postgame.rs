@@ -54,7 +54,7 @@ pub fn lobby_snapshot(lobby: &serde_json::Value) -> LobbySnapshot {
 /// the premade party snapshot the auto honor needs.
 #[derive(Default)]
 pub struct AutoQueueTracker {
-    /// Set after a finished ARAM/Mayhem game; cleared on other phases and
+    /// Set after a finished game in an auto-queue mode; cleared on other phases and
     /// right before the matchmaking search fires, so it happens once per game.
     pub armed: bool,
     /// Party size of the game that just finished; the lobby needs at least
@@ -279,11 +279,11 @@ pub enum AutoQueueDecision {
 pub fn decide_auto_queue(
     tr: &AutoQueueTracker,
     lobby: &LobbySnapshot,
-    mode_ok: bool,
+    queue_allowed: bool,
 ) -> AutoQueueDecision {
-    if !mode_ok {
+    if !queue_allowed {
         return AutoQueueDecision::GiveUp {
-            reason: "不是 ARAM / Mayhem 大廳".to_string(),
+            reason: "這個模式沒開自動配對".to_string(),
         };
     }
     if !lobby.is_leader {
@@ -370,7 +370,7 @@ mod tests {
         let lobby = snapshot(3, |s| s.queue_id = Some(420)); // Summoner's Rift ranked
         match decide_auto_queue(&tr, &lobby, false) {
             AutoQueueDecision::GiveUp { reason } => {
-                assert_eq!(reason, "不是 ARAM / Mayhem 大廳");
+                assert_eq!(reason, "這個模式沒開自動配對");
             }
             other => panic!("expected GiveUp, got {other:?}"),
         }

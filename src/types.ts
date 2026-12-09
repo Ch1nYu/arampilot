@@ -86,6 +86,8 @@ export interface AppConfig {
   auto_accept: boolean;
   accept_delay_sec: number;
   accept_modes: string[];
+  mode_scope?: string[];
+  feature_mode_overrides?: Partial<Record<string, string[]>>;
   accept_notify: string; // "mute", "sound", "notification"
   accept_minimize_client?: boolean;
   champ_select_minimize_client?: boolean;

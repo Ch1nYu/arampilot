@@ -1,7 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CHAMPIONS } from "./champions";
-import { initAutomationPage, modeSettingsPair, syncAutomationDetails, type AutomationMode } from "./automationPage";
+import {
+  applyModeScopeToUI,
+  initAutomationPage,
+  keepMinimizedFromConfig,
+  modeScopeFromUI,
+  modeSettingsPair,
+  syncAutomationDetails,
+  type AutomationMode,
+} from "./automationPage";
 import { classifySaveError, type SaveResult } from "./saveResult";
 import { clampUiScalePercent, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
 import type { AssistPayload } from "./assist";
@@ -54,7 +62,8 @@ import {
   textValue,
 } from "./formControls";
 import {
-  normalizeAcceptModes,
+  normalizeModeScope,
+  rowModes,
   REJECT_TIER_VALUES,
   rejectTiersToValue,
   richerProfile,
@@ -386,10 +395,6 @@ document.getElementById("btnResetSpellOverrides")?.addEventListener("click", () 
   );
 });
 
-function applyAcceptModesToUI(modes: string[] = ["aram", "mayhem"]) {
-  setChkValues("acceptModes", modes);
-}
-
 /* ---------- Accent Themes ---------- */
 // ink: text on an accent background. text: accent-colored text on an accent-tinted background.
 const ACCENTS: Record<string, { accent: string; ink: string; text?: string }> = {
@@ -489,8 +494,7 @@ const SAVE_ON_CHANGE_IDS = [
   "cfgCloseToTray",
   "cfgAutoStart",
   "cfgRememberSpells",
-  "cfgAcceptMinimize",
-  "cfgChampSelectMinimize",
+  "cfgAcceptDelay",
   "cfgAutoPlayAgain",
   "cfgAutoStartQueue",
   "cfgAutoHonorParty",
@@ -627,6 +631,7 @@ function collectConfig(): AppConfig {
     secondary_spell: c.secSpell,
   }));
 
+  const scope = modeScopeFromUI();
   return {
     master_enabled: checkboxValue("cfgMasterEnabled", true),
     automation_paused: !checkboxValue("cfgMasterEnabled", true),
@@ -636,11 +641,14 @@ function collectConfig(): AppConfig {
     remember_champion_spells: checkboxValue("cfgRememberSpells", true),
     primary_spell_key: primarySpellKeyFromUI(),
     auto_accept: checkboxValue("cfgAutoAccept", true),
-    accept_delay_sec: numberValue("cfgAcceptDelay", 2),
-    accept_modes: normalizeAcceptModes(activeChkValues("acceptModes")),
+    accept_delay_sec: advancedNumberValue("cfgAcceptDelay", 2),
+    // Rust rewrites accept_modes from the auto-accept row on save.
+    accept_modes: rowModes(scope, "auto_accept"),
+    mode_scope: scope.mode_scope,
+    feature_mode_overrides: scope.feature_mode_overrides,
     accept_notify: activeSegValue("cfgAcceptNotify") || "sound",
-    accept_minimize_client: checkboxValue("cfgAcceptMinimize", false),
-    champ_select_minimize_client: checkboxValue("cfgChampSelectMinimize", false),
+    accept_minimize_client: checkboxValue("cfgKeepMinimized", false),
+    champ_select_minimize_client: checkboxValue("cfgKeepMinimized", false),
     auto_play_again: checkboxValue("cfgAutoPlayAgain", false),
     auto_start_queue: checkboxValue("cfgAutoStartQueue", false),
     auto_honor_party: checkboxValue("cfgAutoHonorParty", false),
@@ -868,11 +876,10 @@ function applyConfigToUI(cfg: AppConfig) {
   setCheckbox("cfgRememberSpells", cfg.remember_champion_spells ?? true);
   setSegValue("cfgPrimarySpellKey", (cfg.primary_spell_key || "D").toUpperCase() === "F" ? "F" : "D");
   setCheckbox("cfgAutoAccept", cfg.auto_accept ?? true);
-  setRangeValue("cfgAcceptDelay", cfg.accept_delay_sec ?? 2);
-  applyAcceptModesToUI(normalizeAcceptModes(cfg.accept_modes));
+  setTextInput("cfgAcceptDelay", String(cfg.accept_delay_sec ?? 2));
+  applyModeScopeToUI(normalizeModeScope(cfg));
   setSegValue("cfgAcceptNotify", cfg.accept_notify || "sound");
-  setCheckbox("cfgAcceptMinimize", cfg.accept_minimize_client ?? false);
-  setCheckbox("cfgChampSelectMinimize", cfg.champ_select_minimize_client ?? false);
+  setCheckbox("cfgKeepMinimized", keepMinimizedFromConfig(cfg.accept_minimize_client, cfg.champ_select_minimize_client));
   setCheckbox("cfgAutoPlayAgain", cfg.auto_play_again ?? false);
   setCheckbox("cfgAutoStartQueue", cfg.auto_start_queue ?? false);
   setCheckbox("cfgAutoHonorParty", cfg.auto_honor_party ?? false);
@@ -1172,7 +1179,6 @@ function notifyAccept() {
 fillTradeOptions();
 renderTiers();
 renderChatMessages();
-applyAcceptModesToUI();
 writeModeSettingsToUI(state.modeSettings[editMode]);
 renderSpellOverrideCount();
 syncFlashPool();

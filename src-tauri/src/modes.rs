@@ -101,31 +101,137 @@ pub enum Feature {
     /// Minimize the client on ready check and after accepting.
     AcceptMinimize,
     ChampSelectMinimize,
-    AutoQueue,
-    HonorParty,
+    AutoHonorParty,
     /// Skip the stats screen / close the pre-end-of-game screens.
-    PlayAgain,
+    AutoPlayAgain,
+    AutoStartQueue,
     FfReminder,
+}
+
+/// `feature_mode_overrides` keys, one per row that has its own mode chips.
+pub const OVERRIDE_AUTO_ACCEPT: &str = "auto_accept";
+pub const OVERRIDE_MINIMIZE: &str = "minimize_client";
+pub const OVERRIDE_HONOR: &str = "auto_honor_party";
+pub const OVERRIDE_PLAY_AGAIN: &str = "auto_play_again";
+pub const OVERRIDE_START_QUEUE: &str = "auto_start_queue";
+
+const ALL_FIVE: &[QueueKind] = &SELECTABLE_KINDS;
+const ARAM_MAYHEM: &[QueueKind] = &[QueueKind::Aram, QueueKind::Mayhem];
+const NO_OTHER: &[QueueKind] = &[QueueKind::Aram, QueueKind::Mayhem, QueueKind::Normal, QueueKind::Arena];
+
+/// Categories an override row can pick; unknown keys support nothing.
+pub fn override_supported(key: &str) -> &'static [QueueKind] {
+    match key {
+        OVERRIDE_AUTO_ACCEPT | OVERRIDE_MINIMIZE | OVERRIDE_PLAY_AGAIN => ALL_FIVE,
+        OVERRIDE_HONOR | OVERRIDE_START_QUEUE => NO_OTHER,
+        _ => &[],
+    }
+}
+
+impl Feature {
+    /// Categories this feature can ever run in.
+    pub fn supported(self) -> &'static [QueueKind] {
+        match self {
+            Feature::AutoAccept | Feature::AcceptMinimize | Feature::AutoPlayAgain => ALL_FIVE,
+            Feature::AutoHonorParty | Feature::AutoStartQueue => NO_OTHER,
+            // Players pick or ban by hand in normal / arena; champ select
+            // automation and the surrender reminder stay ARAM / Mayhem.
+            Feature::ChampSelectMinimize | Feature::FfReminder => ARAM_MAYHEM,
+        }
+    }
+}
+
+/// The modes a row uses: its override when present, else the global scope.
+pub fn row_modes<'a>(cfg: &'a AppConfig, key: &str) -> &'a [String] {
+    match cfg.feature_mode_overrides.get(key) {
+        Some(list) if !list.is_empty() => list,
+        _ => &cfg.mode_scope,
+    }
+}
+
+fn row_has(cfg: &AppConfig, key: &str, kind: QueueKind) -> bool {
+    row_modes(cfg, key).iter().any(|m| m == kind.id())
 }
 
 /// Whether `feature` may run in `kind`. Ranked and custom are always off.
 /// On/off switches are checked by the callers.
 pub fn feature_allows(cfg: &AppConfig, feature: Feature, kind: QueueKind) -> bool {
-    match kind {
-        QueueKind::Ranked | QueueKind::Custom => false,
-        _ => match feature {
-            Feature::AutoAccept | Feature::AcceptMinimize => {
-                normalize_accept_modes(&cfg.accept_modes)
-                    .iter()
-                    .any(|m| m == kind.id())
-            }
-            Feature::ChampSelectMinimize
-            | Feature::AutoQueue
-            | Feature::HonorParty
-            | Feature::PlayAgain
-            | Feature::FfReminder => matches!(kind, QueueKind::Aram | QueueKind::Mayhem),
-        },
+    if matches!(kind, QueueKind::Ranked | QueueKind::Custom) || !feature.supported().contains(&kind) {
+        return false;
     }
+    match feature {
+        Feature::AutoAccept => row_has(cfg, OVERRIDE_AUTO_ACCEPT, kind),
+        // Follows auto accept; a minimize override narrows it further.
+        Feature::AcceptMinimize => {
+            row_has(cfg, OVERRIDE_AUTO_ACCEPT, kind)
+                && (!cfg.feature_mode_overrides.contains_key(OVERRIDE_MINIMIZE)
+                    || row_has(cfg, OVERRIDE_MINIMIZE, kind))
+        }
+        Feature::ChampSelectMinimize => row_has(cfg, OVERRIDE_MINIMIZE, kind),
+        Feature::AutoHonorParty => row_has(cfg, OVERRIDE_HONOR, kind),
+        Feature::AutoPlayAgain => row_has(cfg, OVERRIDE_PLAY_AGAIN, kind),
+        Feature::AutoStartQueue => row_has(cfg, OVERRIDE_START_QUEUE, kind),
+        Feature::FfReminder => true,
+    }
+}
+
+/// Category ids in display order, deduped; anything else (ranked, custom,
+/// legacy names) is dropped.
+pub fn normalize_mode_list<S: AsRef<str>>(raw: &[S]) -> Vec<String> {
+    SELECTABLE_KINDS
+        .iter()
+        .filter(|k| raw.iter().any(|m| m.as_ref() == k.id()))
+        .map(|k| k.id().to_string())
+        .collect()
+}
+
+fn within<S: AsRef<str>>(raw: &[S], supported: &[QueueKind]) -> Vec<String> {
+    normalize_mode_list(raw)
+        .into_iter()
+        .filter(|m| supported.iter().any(|k| k.id() == m))
+        .collect()
+}
+
+/// Clean `mode_scope` / `feature_mode_overrides` and keep `accept_modes`
+/// (read by older builds) equal to the auto-accept modes. An override that is
+/// empty or the same as the global scope (within what the row supports) is
+/// dropped, so only real exceptions are stored.
+pub fn sanitize_mode_fields(cfg: &mut AppConfig) {
+    cfg.mode_scope = normalize_mode_list(&cfg.mode_scope);
+    let scope = cfg.mode_scope.clone();
+    cfg.feature_mode_overrides.retain(|key, list| {
+        let supported = override_supported(key);
+        *list = within(list, supported);
+        !list.is_empty() && *list != within(&scope, supported)
+    });
+    let accept = row_modes(cfg, OVERRIDE_AUTO_ACCEPT).to_vec();
+    cfg.accept_modes = normalize_accept_modes(&accept);
+}
+
+/// Files written before `mode_scope` existed: the global scope becomes
+/// ARAM + Mayhem (what every post-game and minimize feature used), and a
+/// different legacy `accept_modes` becomes the auto-accept override, so the
+/// upgrade changes no behaviour.
+pub fn migrate_mode_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    if fields.contains_key("mode_scope") {
+        return;
+    }
+    let scope = vec!["aram".to_string(), "mayhem".to_string()];
+    let legacy: Vec<String> = fields
+        .get("accept_modes")
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().filter_map(|m| m.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let accept = normalize_accept_modes(&legacy);
+    if accept != scope {
+        let overrides = fields
+            .entry("feature_mode_overrides")
+            .or_insert_with(|| serde_json::json!({}));
+        if let Some(map) = overrides.as_object_mut() {
+            map.entry(OVERRIDE_AUTO_ACCEPT).or_insert_with(|| serde_json::json!(accept));
+        }
+    }
+    fields.insert("mode_scope".to_string(), serde_json::json!(scope));
 }
 
 /// Normalize `accept_modes` to category ids in display order.
@@ -287,62 +393,213 @@ mod tests {
         );
     }
 
-    #[test]
-    fn feature_matrix() {
-        let all = [
-            QueueKind::Aram,
-            QueueKind::Mayhem,
-            QueueKind::Normal,
-            QueueKind::Arena,
-            QueueKind::Other,
-            QueueKind::Ranked,
-            QueueKind::Custom,
-        ];
-        let features = [
-            Feature::AutoAccept,
-            Feature::AcceptMinimize,
-            Feature::ChampSelectMinimize,
-            Feature::AutoQueue,
-            Feature::HonorParty,
-            Feature::PlayAgain,
-            Feature::FfReminder,
-        ];
-        let cfg = AppConfig {
-            accept_modes: strs(&["aram", "mayhem", "normal", "arena", "other"]),
+    const ALL_KINDS: [QueueKind; 7] = [
+        QueueKind::Aram,
+        QueueKind::Mayhem,
+        QueueKind::Normal,
+        QueueKind::Arena,
+        QueueKind::Other,
+        QueueKind::Ranked,
+        QueueKind::Custom,
+    ];
+    const FEATURES: [Feature; 7] = [
+        Feature::AutoAccept,
+        Feature::AcceptMinimize,
+        Feature::ChampSelectMinimize,
+        Feature::AutoHonorParty,
+        Feature::AutoPlayAgain,
+        Feature::AutoStartQueue,
+        Feature::FfReminder,
+    ];
+
+    fn cfg_with(scope: &[&str], overrides: &[(&str, &[&str])]) -> AppConfig {
+        AppConfig {
+            mode_scope: strs(scope),
+            feature_mode_overrides: overrides.iter().map(|(k, v)| (k.to_string(), strs(v))).collect(),
             ..AppConfig::default()
-        };
-        for feature in features {
-            for kind in all {
+        }
+    }
+
+    #[test]
+    fn feature_matrix_with_every_mode_selected() {
+        let cfg = cfg_with(&["aram", "mayhem", "normal", "arena", "other"], &[]);
+        for feature in FEATURES {
+            for kind in ALL_KINDS {
+                use QueueKind::*;
                 let want = match (feature, kind) {
-                    (_, QueueKind::Ranked | QueueKind::Custom) => false,
-                    (Feature::AutoAccept | Feature::AcceptMinimize, _) => true,
-                    (_, QueueKind::Aram | QueueKind::Mayhem) => true,
+                    (_, Ranked | Custom) => false,
+                    (Feature::AutoAccept | Feature::AcceptMinimize | Feature::AutoPlayAgain, _) => true,
+                    (Feature::AutoHonorParty | Feature::AutoStartQueue, Other) => false,
+                    (Feature::AutoHonorParty | Feature::AutoStartQueue, _) => true,
+                    (Feature::ChampSelectMinimize | Feature::FfReminder, Aram | Mayhem) => true,
                     _ => false,
                 };
                 assert_eq!(feature_allows(&cfg, feature, kind), want, "{feature:?} × {kind:?}");
             }
         }
-        // 420 is ranked: every feature is off even with every mode selected.
-        for feature in features {
+        // 420 / 440 are ranked: every feature is off even with every mode selected.
+        for feature in FEATURES {
             assert!(!feature_allows(&cfg, feature, queue_kind(Some(420), false)));
             assert!(!feature_allows(&cfg, feature, queue_kind(Some(440), false)));
         }
     }
 
     #[test]
-    fn auto_accept_follows_selected_modes() {
-        let cfg = AppConfig {
-            accept_modes: strs(&["ARAM", "Mayhem"]),
-            ..AppConfig::default()
-        };
-        assert!(feature_allows(&cfg, Feature::AutoAccept, QueueKind::Aram));
-        assert!(!feature_allows(&cfg, Feature::AutoAccept, queue_kind(Some(480), false)));
-        let cfg = AppConfig {
-            accept_modes: strs(&["normal"]),
-            ..AppConfig::default()
-        };
-        assert!(feature_allows(&cfg, Feature::AutoAccept, queue_kind(Some(480), false)));
+    fn feature_matrix_default_scope_is_aram_mayhem() {
+        let cfg = AppConfig::default();
+        for feature in FEATURES {
+            for kind in ALL_KINDS {
+                let want = matches!(kind, QueueKind::Aram | QueueKind::Mayhem);
+                assert_eq!(feature_allows(&cfg, feature, kind), want, "{feature:?} × {kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ranked_is_off_even_when_hand_edited_in() {
+        let cfg = cfg_with(
+            &["aram", "ranked", "custom"],
+            &[("auto_accept", &["ranked"]), ("auto_play_again", &["custom"])],
+        );
+        for feature in FEATURES {
+            assert!(!feature_allows(&cfg, feature, queue_kind(Some(420), false)), "{feature:?}");
+            assert!(!feature_allows(&cfg, feature, queue_kind(Some(450), true)), "{feature:?}");
+            assert!(!feature_allows(&cfg, feature, queue_kind(Some(3140), false)), "{feature:?}");
+        }
+    }
+
+    #[test]
+    fn overrides_replace_the_global_scope_per_row() {
+        let cfg = cfg_with(
+            &["aram", "mayhem"],
+            &[("auto_accept", &["normal"]), ("auto_start_queue", &["normal", "arena"])],
+        );
+        let normal = queue_kind(Some(480), false);
+        assert!(feature_allows(&cfg, Feature::AutoAccept, normal));
         assert!(!feature_allows(&cfg, Feature::AutoAccept, QueueKind::Aram));
+        assert!(feature_allows(&cfg, Feature::AutoStartQueue, QueueKind::Arena));
+        assert!(!feature_allows(&cfg, Feature::AutoStartQueue, QueueKind::Aram));
+        // Rows without an override follow the global scope.
+        assert!(feature_allows(&cfg, Feature::AutoPlayAgain, QueueKind::Aram));
+        assert!(!feature_allows(&cfg, Feature::AutoPlayAgain, normal));
+        assert!(feature_allows(&cfg, Feature::AutoHonorParty, QueueKind::Mayhem));
+    }
+
+    #[test]
+    fn accept_minimize_follows_auto_accept_and_minimize_override() {
+        let cfg = cfg_with(&["aram", "mayhem"], &[("auto_accept", &["aram", "normal"])]);
+        assert!(feature_allows(&cfg, Feature::AcceptMinimize, queue_kind(Some(480), false)));
+        assert!(!feature_allows(&cfg, Feature::AcceptMinimize, QueueKind::Mayhem));
+        let cfg = cfg_with(
+            &["aram", "mayhem"],
+            &[("auto_accept", &["aram", "normal"]), ("minimize_client", &["aram"])],
+        );
+        assert!(!feature_allows(&cfg, Feature::AcceptMinimize, queue_kind(Some(480), false)));
+        assert!(feature_allows(&cfg, Feature::AcceptMinimize, QueueKind::Aram));
+        assert!(feature_allows(&cfg, Feature::ChampSelectMinimize, QueueKind::Aram));
+        assert!(!feature_allows(&cfg, Feature::ChampSelectMinimize, QueueKind::Mayhem));
+        // Champ select never minimizes outside ARAM / Mayhem.
+        let cfg = cfg_with(&["normal", "arena"], &[]);
+        assert!(!feature_allows(&cfg, Feature::ChampSelectMinimize, QueueKind::Normal));
+        assert!(!feature_allows(&cfg, Feature::ChampSelectMinimize, QueueKind::Arena));
+    }
+
+    #[test]
+    fn sanitize_drops_empty_and_same_as_global_overrides() {
+        let mut cfg = cfg_with(
+            &["mayhem", "ranked", "aram", "aram"],
+            &[
+                ("auto_accept", &["aram", "mayhem"]),
+                ("auto_play_again", &[]),
+                ("auto_honor_party", &["other", "custom"]),
+                ("auto_start_queue", &["normal", "ranked"]),
+                ("nonsense", &["aram"]),
+            ],
+        );
+        cfg.sanitize();
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
+        assert_eq!(
+            cfg.feature_mode_overrides,
+            [("auto_start_queue".to_string(), strs(&["normal"]))].into_iter().collect()
+        );
+        // Honor has no "other": a global scope with it still equals an
+        // override without it.
+        let mut cfg = cfg_with(
+            &["aram", "mayhem", "normal", "arena", "other"],
+            &[("auto_honor_party", &["aram", "mayhem", "normal", "arena"])],
+        );
+        cfg.sanitize();
+        assert!(cfg.feature_mode_overrides.is_empty());
+    }
+
+    #[test]
+    fn sanitize_keeps_accept_modes_equal_to_auto_accept_row() {
+        let mut cfg = cfg_with(&["aram", "mayhem"], &[("auto_accept", &["aram", "normal"])]);
+        cfg.accept_modes = strs(&["other"]);
+        cfg.sanitize();
+        assert_eq!(cfg.accept_modes, strs(&["aram", "normal"]));
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["accept_modes"], serde_json::json!(["aram", "normal", "ARAM", "其他"]));
+        let mut cfg = cfg_with(&["arena"], &[]);
+        cfg.sanitize();
+        assert_eq!(cfg.accept_modes, strs(&["arena"]));
+    }
+
+    fn load(json: serde_json::Value) -> AppConfig {
+        let mut cfg = crate::config::parse_config(&json.to_string()).unwrap();
+        cfg.sanitize();
+        cfg
+    }
+
+    #[test]
+    fn migrate_default_legacy_config() {
+        let cfg = load(serde_json::json!({ "accept_modes": ["ARAM", "Mayhem"] }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        let cfg = load(serde_json::json!({ "auto_accept": true }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert!(json.get("feature_mode_overrides").is_none());
+    }
+
+    #[test]
+    fn migrate_legacy_other_into_auto_accept_override_only() {
+        let cfg = load(serde_json::json!({ "accept_modes": ["ARAM", "Mayhem", "其他"] }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
+        assert_eq!(
+            cfg.feature_mode_overrides,
+            [("auto_accept".to_string(), strs(&["aram", "mayhem", "normal", "arena", "other"]))]
+                .into_iter()
+                .collect()
+        );
+        let normal = queue_kind(Some(480), false);
+        assert!(feature_allows(&cfg, Feature::AutoAccept, normal));
+        assert!(feature_allows(&cfg, Feature::AcceptMinimize, normal));
+        // Post-game and queue features keep their old ARAM / Mayhem range.
+        for feature in [Feature::AutoHonorParty, Feature::AutoPlayAgain, Feature::AutoStartQueue, Feature::ChampSelectMinimize] {
+            assert!(!feature_allows(&cfg, feature, normal), "{feature:?}");
+            assert!(feature_allows(&cfg, feature, QueueKind::Aram), "{feature:?}");
+        }
+    }
+
+    #[test]
+    fn migrate_empty_legacy_accept_modes_means_aram_mayhem() {
+        let cfg = load(serde_json::json!({ "accept_modes": [] }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+    }
+
+    #[test]
+    fn migration_skips_files_that_have_mode_scope() {
+        let cfg = load(serde_json::json!({
+            "accept_modes": ["其他"],
+            "mode_scope": ["normal"],
+        }));
+        assert_eq!(cfg.mode_scope, strs(&["normal"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        assert!(feature_allows(&cfg, Feature::AutoAccept, QueueKind::Normal));
         assert!(!feature_allows(&cfg, Feature::AutoAccept, QueueKind::Arena));
+        assert_eq!(cfg.accept_modes, strs(&["normal"]));
     }
 }

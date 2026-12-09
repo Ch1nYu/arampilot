@@ -239,6 +239,20 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 .auto-advanced-body { padding: 6px 0 2px; }
 .advanced-dot { display: inline-block; width: 6px; height: 6px; margin-inline-start: 8px; vertical-align: middle; background: var(--accent); border-radius: 50%; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.auto-scope { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: -4px 0 12px; }
+.auto-scope-label { font-size: 13px; color: var(--muted); }
+.auto-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block-end: 10px; border-bottom: 1px solid var(--line2); }
+.auto-section-head h2 { padding-block-end: 0; border-bottom: 0; }
+.feat-tail { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.feat-tail .auto-number input { width: 64px; }
+.scope-toggle { display: inline-flex; align-items: center; background: none; border: 0; padding: 4px 6px; color: var(--muted); font: inherit; font-size: 15px; line-height: 1; cursor: pointer; }
+.scope-toggle:hover { color: var(--text); }
+.scope-toggle .chev { display: inline-block; transition: transform .15s; }
+.scope-toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
+.scope-toggle .advanced-dot { margin-inline-start: 4px; }
+.scope-panel { display: flex; justify-content: flex-end; padding: 6px 0 2px; }
+.chk button:disabled { opacity: .35; cursor: default; }
+.chk button:disabled::before { content: none; }
 .auto-number { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .auto-number input { width: 90px; }
 .auto-sim { margin-top: 10px; }

@@ -1,7 +1,14 @@
-import { setCheckbox } from "./formControls";
 import { isImeKey } from "./keyboard";
 import type { ModeSettings } from "./types";
-import { normalizeModeSettings } from "./modeSettings";
+import {
+  ROW_SUPPORTED,
+  normalizeModeSettings,
+  rowModes,
+  toggleRowMode,
+  toggleScopeMode,
+  type ModeRow,
+  type ModeScopeState,
+} from "./modeSettings";
 
 export type AutomationMode = "aram" | "mayhem";
 
@@ -12,17 +19,54 @@ export function modeSettingsPair(aram?: ModeSettings, mayhem?: ModeSettings): Re
   };
 }
 
-export function minimizeSwitchState(afterAccept: boolean, inChampSelect: boolean) {
-  return { checked: afterAccept || inChampSelect, indeterminate: afterAccept !== inChampSelect };
+/** One switch drives both stored minimize flags; either one on shows it on. */
+export function keepMinimizedFromConfig(afterAccept?: boolean, inChampSelect?: boolean): boolean {
+  return Boolean(afterAccept) || Boolean(inChampSelect);
+}
+
+let scopeState: ModeScopeState = { mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} };
+
+export function modeScopeFromUI(): ModeScopeState {
+  return {
+    mode_scope: [...scopeState.mode_scope],
+    feature_mode_overrides: Object.fromEntries(
+      Object.entries(scopeState.feature_mode_overrides).map(([row, list]) => [row, [...(list ?? [])]]),
+    ),
+  };
+}
+
+export function applyModeScopeToUI(state: ModeScopeState) {
+  scopeState = state;
+  renderModeScope();
+}
+
+function paintChip(button: HTMLElement, on: boolean, disabled = false) {
+  button.classList.toggle("on", on);
+  button.setAttribute("aria-pressed", String(on));
+  if (button instanceof HTMLButtonElement) button.disabled = disabled;
+}
+
+function renderModeScope() {
+  document.querySelectorAll<HTMLElement>("#cfgModeScope button").forEach((button) => {
+    paintChip(button, scopeState.mode_scope.includes(button.dataset.v ?? ""));
+  });
+  document.querySelectorAll<HTMLElement>("[data-scope-row]").forEach((group) => {
+    const row = group.dataset.scopeRow as ModeRow;
+    const supported = ROW_SUPPORTED[row] ?? [];
+    const modes = rowModes(scopeState, row);
+    group.querySelectorAll<HTMLElement>("button").forEach((button) => {
+      const mode = button.dataset.v ?? "";
+      paintChip(button, modes.includes(mode), !supported.includes(mode));
+    });
+  });
+  document.querySelectorAll<HTMLElement>("[data-scope-toggle]").forEach((toggle) => {
+    const row = toggle.dataset.scopeToggle as ModeRow;
+    const dot = toggle.querySelector<HTMLElement>(".advanced-dot");
+    if (dot) dot.hidden = !scopeState.feature_mode_overrides[row];
+  });
 }
 
 export function syncAutomationDetails() {
-  const combined = document.querySelector<HTMLInputElement>("#cfgKeepMinimized");
-  if (combined) {
-    const afterAccept = document.querySelector<HTMLInputElement>("#cfgAcceptMinimize")?.checked ?? false;
-    const inChampSelect = document.querySelector<HTMLInputElement>("#cfgChampSelectMinimize")?.checked ?? false;
-    Object.assign(combined, minimizeSwitchState(afterAccept, inChampSelect));
-  }
   document.querySelectorAll(".auto-advanced").forEach((details) => {
     const dot = details.querySelector<HTMLElement>(".advanced-dot");
     if (!dot) return;
@@ -33,6 +77,33 @@ export function syncAutomationDetails() {
       return value !== control.dataset.defaultValue;
     });
   });
+}
+
+function initModeScope(page: HTMLElement, onChange: () => void) {
+  page.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const toggle = target.closest<HTMLButtonElement>(".scope-toggle");
+    if (toggle) {
+      const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+      const open = toggle.getAttribute("aria-expanded") !== "true";
+      toggle.setAttribute("aria-expanded", String(open));
+      if (panel) panel.hidden = !open;
+      return;
+    }
+    const chip = target.closest<HTMLButtonElement>("button[data-v]");
+    if (!chip || chip.disabled) return;
+    const mode = chip.dataset.v ?? "";
+    if (chip.closest("#cfgModeScope")) {
+      scopeState = toggleScopeMode(scopeState, mode);
+    } else {
+      const row = chip.closest<HTMLElement>("[data-scope-row]")?.dataset.scopeRow as ModeRow | undefined;
+      if (!row) return;
+      scopeState = { ...scopeState, feature_mode_overrides: toggleRowMode(scopeState, row, mode) };
+    }
+    renderModeScope();
+    onChange();
+  });
+  renderModeScope();
 }
 
 export function initAutomationPage(onMode: (mode: AutomationMode) => void, onChange: () => void) {
@@ -123,17 +194,10 @@ export function initAutomationPage(onMode: (mode: AutomationMode) => void, onCha
     });
     onMode(mode);
   });
-  document.getElementById("cfgKeepMinimized")?.addEventListener("change", (event) => {
-    const enabled = (event.target as HTMLInputElement).checked;
-    setCheckbox("cfgAcceptMinimize", enabled);
-    setCheckbox("cfgChampSelectMinimize", enabled);
-    syncAutomationDetails();
-    onChange();
-  });
+  document.getElementById("cfgKeepMinimized")?.addEventListener("change", onChange);
+  initModeScope(page, onChange);
   for (const type of ["input", "change", "click"]) {
-    page.addEventListener(type, (event) => {
-      if ((event.target as HTMLElement).id !== "cfgKeepMinimized") syncAutomationDetails();
-    });
+    page.addEventListener(type, syncAutomationDetails);
   }
 
   return (id?: string) => {

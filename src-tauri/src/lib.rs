@@ -2072,9 +2072,9 @@ pub fn run() {
                         // Post-game automations: skip the stats screen and restart the queue
                         // as party leader once everyone is back. One automation per finished game.
                         let cfg = config_for_worker.read().await.clone();
-                        let queue_ok = modes::feature_allows(&cfg, modes::Feature::AutoQueue, kind);
-                        let honor_ok = modes::feature_allows(&cfg, modes::Feature::HonorParty, kind);
-                        let play_again_ok = modes::feature_allows(&cfg, modes::Feature::PlayAgain, kind);
+                        let queue_ok = modes::feature_allows(&cfg, modes::Feature::AutoStartQueue, kind);
+                        let honor_ok = modes::feature_allows(&cfg, modes::Feature::AutoHonorParty, kind);
+                        let play_again_ok = modes::feature_allows(&cfg, modes::Feature::AutoPlayAgain, kind);
                         match phase {
                             "Matchmaking" => {
                                 // The player is queued (by us or by hand): remember the
@@ -2648,10 +2648,10 @@ async fn try_auto_queue(
         return;
     };
     let snapshot = postgame::lobby_snapshot(&lobby);
-    let mode_ok = auto_queue_mode_ok(config_lock, snapshot.queue_id).await;
+    let queue_allowed = auto_queue_allowed(config_lock, snapshot.queue_id).await;
     let decision = {
         let mut tr = tracker_lock.lock().await;
-        let decision = postgame::decide_auto_queue(&tr, &snapshot, mode_ok);
+        let decision = postgame::decide_auto_queue(&tr, &snapshot, queue_allowed);
         if matches!(decision, postgame::AutoQueueDecision::Start) {
             // Disarm before any await: a second event must not re-enter and
             // send a second search for the same finished game.
@@ -2697,11 +2697,11 @@ async fn try_auto_queue(
                 return;
             };
             let snapshot = postgame::lobby_snapshot(&lobby);
-            let mode_ok = auto_queue_mode_ok(config_lock, snapshot.queue_id).await;
+            let queue_allowed = auto_queue_allowed(config_lock, snapshot.queue_id).await;
             let still_start = {
                 let tr = tracker_lock.lock().await;
                 matches!(
-                    postgame::decide_auto_queue(&tr, &snapshot, mode_ok),
+                    postgame::decide_auto_queue(&tr, &snapshot, queue_allowed),
                     postgame::AutoQueueDecision::Start
                 )
             };
@@ -2743,9 +2743,9 @@ async fn try_auto_queue(
 }
 
 /// The lobby has no ranked flag; the id table in `queue_kind` covers 420/440.
-async fn auto_queue_mode_ok(config_lock: &SharedConfig, queue_id: Option<i32>) -> bool {
+async fn auto_queue_allowed(config_lock: &SharedConfig, queue_id: Option<i32>) -> bool {
     let cfg = config_lock.read().await;
-    modes::feature_allows(&cfg, modes::Feature::AutoQueue, modes::queue_kind(queue_id, false))
+    modes::feature_allows(&cfg, modes::Feature::AutoStartQueue, modes::queue_kind(queue_id, false))
 }
 
 /// Handle ReadyCheck events directly in the Rust backend so minimizing to the system
