@@ -27,6 +27,44 @@ pub(super) async fn run<Wait, Check, Minimize>(
     }
 }
 
+/// Wait after the client's own `ShowMain` before minimizing it again.
+pub(super) const SHOW_MAIN_DELAY: Duration = Duration::from_millis(300);
+/// Minimizes answering `ShowMain`, per phase, so we never fight the player.
+pub(super) const SHOW_MAIN_LIMIT: u32 = 4;
+
+/// Counts the `ShowMain` answers in the current phase.
+#[derive(Debug, Default)]
+pub(super) struct ShowMainGuard {
+    phase: String,
+    count: u32,
+}
+
+impl ShowMainGuard {
+    /// Take one slot for `phase`; a new phase starts a fresh count.
+    /// Returns the attempt number, or `None` once the limit is used up.
+    pub(super) fn take(&mut self, phase: &str) -> Option<u32> {
+        if self.phase != phase {
+            self.phase = phase.to_string();
+            self.count = 0;
+        }
+        (self.count < SHOW_MAIN_LIMIT).then(|| {
+            self.count += 1;
+            self.count
+        })
+    }
+}
+
+/// Phases in which the client's `ShowMain` is answered with a minimize.
+pub(super) fn show_main_phase(phase: Option<&str>) -> bool {
+    matches!(phase, Some("ReadyCheck" | "ChampSelect"))
+}
+
+/// Gate for the minimize retries after an auto accept. It deliberately does
+/// not look at the ready-check generation: our own `Accepted` update bumps it.
+pub(super) fn after_accept_allowed(phase: Option<&str>, accepted_this_phase: bool, enabled: bool) -> bool {
+    show_main_phase(phase) && accepted_this_phase && enabled
+}
+
 #[cfg(windows)]
 pub(super) fn input_idle_time() -> Option<Duration> {
     #[repr(C)]
@@ -101,6 +139,34 @@ mod tests {
             assert_eq!(offsets.len(), 2);
             assert_eq!(attempts, [1]);
         }
+    }
+
+    #[test]
+    fn show_main_guard_caps_each_phase_at_four() {
+        let mut guard = ShowMainGuard::default();
+        let taken: Vec<_> = (0..6).map(|_| guard.take("ChampSelect")).collect();
+        assert_eq!(taken, [Some(1), Some(2), Some(3), Some(4), None, None]);
+        // A new phase resets the count.
+        assert_eq!(guard.take("ReadyCheck"), Some(1));
+        assert_eq!(guard.take("ChampSelect"), Some(1));
+    }
+
+    #[test]
+    fn show_main_only_in_ready_check_and_champ_select() {
+        assert!(show_main_phase(Some("ReadyCheck")));
+        assert!(show_main_phase(Some("ChampSelect")));
+        for phase in [None, Some("Lobby"), Some("InProgress"), Some("Matchmaking")] {
+            assert!(!show_main_phase(phase));
+        }
+    }
+
+    #[test]
+    fn after_accept_gate_ignores_generation_and_needs_accept() {
+        assert!(after_accept_allowed(Some("ReadyCheck"), true, true));
+        assert!(after_accept_allowed(Some("ChampSelect"), true, true));
+        assert!(!after_accept_allowed(Some("ReadyCheck"), false, true));
+        assert!(!after_accept_allowed(Some("ReadyCheck"), true, false));
+        assert!(!after_accept_allowed(Some("Lobby"), true, true));
     }
 
     #[tokio::test]

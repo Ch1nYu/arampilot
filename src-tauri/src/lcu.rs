@@ -464,6 +464,15 @@ pub fn resolve_queue_id_from_session_or_lobby(
     None
 }
 
+/// `gameData.queue.isRanked` from the gameflow session, or `gameConfig.isRanked`
+/// from the lobby. Missing fields count as not ranked; the id table in
+/// `modes::queue_kind` still catches 420/440.
+pub fn queue_is_ranked(session: Option<&serde_json::Value>, lobby: Option<&serde_json::Value>) -> bool {
+    let flag = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_bool()).unwrap_or(false);
+    flag(session.and_then(|s| s.pointer("/gameData/queue/isRanked")))
+        || flag(lobby.and_then(|l| l.pointer("/gameConfig/isRanked")))
+}
+
 /// Whether trade `trade_id` is still waiting for an answer in a champ select session.
 ///
 /// `AVAILABLE` means the slot is idle and a new swap can be offered (where a
@@ -1031,14 +1040,23 @@ impl LcuManager {
 
     /// Resolve the queue id of the ongoing gameflow session or lobby (450 = ARAM, 2400/3270 = Mayhem, -1 = non-ARAM custom/Practice Tool)
     pub async fn fetch_current_queue_id(&self) -> Option<i32> {
+        self.fetch_current_queue().await.id
+    }
+
+    /// Queue id plus the ranked flag, from the gameflow session (lobby as fallback).
+    pub async fn fetch_current_queue(&self) -> crate::modes::QueueInfo {
         let session_val = self.get_json_opt("/lol-gameflow/v1/session").await;
+        let session_ranked = queue_is_ranked(session_val.as_ref(), None);
         if let Some(qid) = resolve_queue_id_from_session_or_lobby(session_val.as_ref(), None) {
-            return Some(qid);
+            return crate::modes::QueueInfo { id: Some(qid), is_ranked: session_ranked };
         }
 
         // Fallback to `/lol-lobby/v2/lobby` when sitting in Lobby / Matchmaking / ReadyCheck
         let lobby_val = self.get_json_opt("/lol-lobby/v2/lobby").await;
-        resolve_queue_id_from_session_or_lobby(None, lobby_val.as_ref())
+        crate::modes::QueueInfo {
+            id: resolve_queue_id_from_session_or_lobby(None, lobby_val.as_ref()),
+            is_ranked: session_ranked || queue_is_ranked(None, lobby_val.as_ref()),
+        }
     }
 
     /// Fetch the live champ-select session snapshot
@@ -1649,8 +1667,12 @@ fn is_forwarded_event_uri(uri: &str) -> bool {
                 | "/lol-champ-select/v1/session"
                 | "/lol-summoner/v1/current-summoner"
                 | "/lol-lobby/v2/lobby"
+                | UX_STATE_REQUEST_URI
         )
 }
+
+/// The client asks itself to show or hide its window (`{"state": "ShowMain"}` …).
+pub const UX_STATE_REQUEST_URI: &str = "/riotclient/ux-state/request";
 
 fn is_league_client_process(name: &str) -> bool {
     name.eq_ignore_ascii_case("LeagueClient.exe") || name.eq_ignore_ascii_case("LeagueClientUx.exe")
@@ -1679,6 +1701,18 @@ fn scan_processes_named(sys: &mut System, matches: impl Fn(&str) -> bool) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_queue_is_ranked_reads_session_then_lobby() {
+        let ranked = serde_json::json!({ "gameData": { "queue": { "id": 420, "isRanked": true } } });
+        let normal = serde_json::json!({ "gameData": { "queue": { "id": 480, "isRanked": false } } });
+        let lobby = serde_json::json!({ "gameConfig": { "queueId": 440, "isRanked": true } });
+        assert!(queue_is_ranked(Some(&ranked), None));
+        assert!(!queue_is_ranked(Some(&normal), None));
+        assert!(queue_is_ranked(None, Some(&lobby)));
+        assert!(!queue_is_ranked(None, None));
+        assert!(is_forwarded_event_uri(UX_STATE_REQUEST_URI));
+    }
 
     #[test]
     fn test_invitation_acceptance_treats_only_404_as_unavailable() {

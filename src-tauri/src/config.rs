@@ -195,7 +195,14 @@ pub struct AppConfig {
     // Matchmaking
     pub auto_accept: bool,
     pub accept_delay_sec: f64,
-    pub accept_modes: Vec<String>, // ["ARAM", "Mayhem"]
+    /// Queue categories for auto accept (`crate::modes` ids). Loading migrates
+    /// the legacy `ARAM` / `Mayhem` / `其他` values; saving also writes them
+    /// back so an older build still reads the file.
+    #[serde(
+        deserialize_with = "crate::modes::deserialize_accept_modes",
+        serialize_with = "crate::modes::serialize_accept_modes"
+    )]
+    pub accept_modes: Vec<String>,
     pub accept_notify: String,     // "mute", "sound", "notification"
     /// Opt-in: minimize the League client again right after an auto accept.
     pub accept_minimize_client: bool,
@@ -287,7 +294,7 @@ impl Default for AppConfig {
             primary_spell_key: "D".to_string(),
             auto_accept: true,
             accept_delay_sec: 2.0,
-            accept_modes: vec!["ARAM".to_string(), "Mayhem".to_string()],
+            accept_modes: vec!["aram".to_string(), "mayhem".to_string()],
             accept_notify: "sound".to_string(),
             accept_minimize_client: false,
             champ_select_minimize_client: false,

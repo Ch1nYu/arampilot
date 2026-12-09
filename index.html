@@ -89,18 +89,16 @@
             <div class="rows" id="g-accept">
               <div class="set-row">
                 <span class="set-lab">生效模式</span>
-                <span class="chk" data-chk id="acceptModes"><button class="on" data-v="ARAM">ARAM</button><button class="on" data-v="Mayhem">Mayhem</button></span>
+                <span class="chk" data-chk id="acceptModes"><button class="on" data-v="aram">ARAM</button><button class="on" data-v="mayhem">Mayhem</button><button data-v="normal">一般</button><button data-v="arena">競技場</button><button data-v="other">其他</button></span>
               </div>
               <div class="set-row">
                 <span class="set-lab">接受時提醒</span>
                 <span class="seg" data-seg id="cfgAcceptNotify"><button data-v="mute">靜音</button><button class="on" data-v="sound">提示音</button><button data-v="notification">系統通知</button></span>
               </div>
             </div>
-            <div class="hint">配對成功時，在勾選的模式自動接受對戰。</div>
           </div>
           <div class="auto-feature">
             <div class="card-head"><h3 id="auto-minimize-title">接受與進選角時保持縮小</h3><label class="sw"><input type="checkbox" id="cfgKeepMinimized" aria-labelledby="auto-minimize-title"><i></i></label></div>
-            <div class="hint">短時間內再次縮小 LoL 用戶端。偵測到滑鼠或鍵盤操作就停止補縮。</div>
           </div>
           <div class="auto-feature">
             <div class="card-head"><h3>自動接受組隊邀請</h3><label class="sw"><input type="checkbox" data-gate="g-invite" id="cfgAutoAcceptInvites"><i></i></label></div>
@@ -138,11 +136,6 @@
               <span class="set-lab">進選角時也縮小</span>
               <label class="sw" title="用戶端進選角時會再跳出來一次，進選角後再縮回去；選卡與搶板凳照常自動進行"><input type="checkbox" id="cfgChampSelectMinimize" data-default-value="false"><i></i></label>
             </div>
-            <div class="set-row">
-              <span class="set-lab">自動接受其他模式</span>
-              <span class="chk" data-chk id="acceptOtherMode"><button type="button" data-v="其他" data-default-value="false">其他</button></span>
-            </div>
-            <div class="hint">包含峽谷等非 ARAM／Mayhem 模式。這項只影響自動接受對戰。</div>
             </div>
           </details>
         </section>

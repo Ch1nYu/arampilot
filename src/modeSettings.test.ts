@@ -48,15 +48,25 @@ describe("normalizeModeSettings", () => {
 });
 
 describe("normalizeAcceptModes", () => {
-  it("drops unknown entries and keeps the known ones", () => {
-    expect(normalizeAcceptModes(["ARAM", "TFT", "Mayhem", 7])).toEqual(["ARAM", "Mayhem"]);
-    expect(normalizeAcceptModes(["其他"])).toEqual(["其他"]);
+  it("migrates the legacy default", () => {
+    expect(normalizeAcceptModes(["ARAM", "TFT", "Mayhem", 7])).toEqual(["aram", "mayhem"]);
   });
 
-  it("falls back to ARAM and Mayhem when nothing survives", () => {
-    expect(normalizeAcceptModes([])).toEqual(["ARAM", "Mayhem"]);
-    expect(normalizeAcceptModes(["TFT"])).toEqual(["ARAM", "Mayhem"]);
-    expect(normalizeAcceptModes(undefined)).toEqual(["ARAM", "Mayhem"]);
+  it("migrates legacy 其他 to normal, arena and other", () => {
+    expect(normalizeAcceptModes(["其他"])).toEqual(["normal", "arena", "other"]);
+    expect(normalizeAcceptModes(["Mayhem", "其他", "ARAM"])).toEqual(["aram", "mayhem", "normal", "arena", "other"]);
+  });
+
+  it("falls back to aram and mayhem when nothing survives", () => {
+    expect(normalizeAcceptModes([])).toEqual(["aram", "mayhem"]);
+    expect(normalizeAcceptModes(["TFT"])).toEqual(["aram", "mayhem"]);
+    expect(normalizeAcceptModes(undefined)).toEqual(["aram", "mayhem"]);
+    expect(normalizeAcceptModes(["ranked", "custom"])).toEqual(["aram", "mayhem"]);
+  });
+
+  it("prefers new ids over the legacy mirror and drops ranked/custom", () => {
+    expect(normalizeAcceptModes(["normal", "其他"])).toEqual(["normal"]);
+    expect(normalizeAcceptModes(["other", "ranked", "aram", "custom", "ARAM"])).toEqual(["aram", "other"]);
   });
 });
 

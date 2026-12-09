@@ -386,9 +386,8 @@ document.getElementById("btnResetSpellOverrides")?.addEventListener("click", () 
   );
 });
 
-function applyAcceptModesToUI(modes: string[] = ["ARAM", "Mayhem"]) {
+function applyAcceptModesToUI(modes: string[] = ["aram", "mayhem"]) {
   setChkValues("acceptModes", modes);
-  setChkValues("acceptOtherMode", modes);
 }
 
 /* ---------- Accent Themes ---------- */
@@ -638,7 +637,7 @@ function collectConfig(): AppConfig {
     primary_spell_key: primarySpellKeyFromUI(),
     auto_accept: checkboxValue("cfgAutoAccept", true),
     accept_delay_sec: numberValue("cfgAcceptDelay", 2),
-    accept_modes: [...activeChkValues("acceptModes"), ...activeChkValues("acceptOtherMode")],
+    accept_modes: normalizeAcceptModes(activeChkValues("acceptModes")),
     accept_notify: activeSegValue("cfgAcceptNotify") || "sound",
     accept_minimize_client: checkboxValue("cfgAcceptMinimize", false),
     champ_select_minimize_client: checkboxValue("cfgChampSelectMinimize", false),

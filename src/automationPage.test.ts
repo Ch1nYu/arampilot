@@ -41,7 +41,7 @@ describe("automation compatibility", () => {
     const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
     for (const id of bindings) expect(ids.filter((found) => found === id), id).toHaveLength(1);
     for (const [, gate] of page.matchAll(/data-gate="([^"]+)"/g)) expect(ids, gate).toContain(gate);
-    expect(page).toContain('id="acceptOtherMode"');
+    expect(page).not.toContain('id="acceptOtherMode"');
     expect(page).toContain('id="cfgFfTimeMayhem"');
     expect(html).toContain('data-go="auto" data-auto-target="auto-spells"');
   });

@@ -23,7 +23,14 @@ export function defaultModeSettings(): ModeSettings {
   };
 }
 
-export const ACCEPT_MODE_OPTIONS = ["ARAM", "Mayhem", "其他"];
+/** Auto-accept queue categories (same ids as `modes.rs`), in display order. */
+export const ACCEPT_MODE_OPTIONS = ["aram", "mayhem", "normal", "arena", "other"];
+
+const LEGACY_ACCEPT_MODES: Record<string, string[]> = {
+  ARAM: ["aram"],
+  Mayhem: ["mayhem"],
+  "其他": ["normal", "arena", "other"],
+};
 
 export const REJECT_TIER_VALUES: Record<string, string[]> = {
   "本命": ["本命"],
@@ -38,11 +45,17 @@ export function rejectTiersToValue(tiers: string[]): string {
   return top ? "本命" : "";
 }
 
+/**
+ * Mirror of `modes::normalize_accept_modes`: new ids win when any are
+ * present, otherwise legacy ARAM / Mayhem / 其他 migrate. Ranked and custom
+ * are never kept; an empty result means aram + mayhem.
+ */
 export function normalizeAcceptModes(value: unknown): string[] {
-  const list = Array.isArray(value)
-    ? value.filter((x): x is string => typeof x === "string" && ACCEPT_MODE_OPTIONS.includes(x))
-    : [];
-  return list.length > 0 ? list : ["ARAM", "Mayhem"];
+  const raw = Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
+  const hasNew = raw.some((m) => ACCEPT_MODE_OPTIONS.includes(m) || m === "ranked" || m === "custom");
+  const picked = new Set(hasNew ? raw : raw.flatMap((m) => LEGACY_ACCEPT_MODES[m] ?? []));
+  const list = ACCEPT_MODE_OPTIONS.filter((m) => picked.has(m));
+  return list.length > 0 ? list : ["aram", "mayhem"];
 }
 
 export function pickBool(value: unknown, fallback: boolean): boolean {

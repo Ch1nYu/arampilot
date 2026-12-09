@@ -13,6 +13,7 @@ mod invites;
 mod health;
 mod match_history;
 mod minimize;
+pub mod modes;
 
 use config::{AppConfig, ConfigManager, SaveError};
 use engine::{
@@ -288,7 +289,7 @@ fn update_tray_status(
     connected: bool,
     port: Option<u16>,
     phase: Option<&str>,
-    queue_id: Option<i32>,
+    queue: modes::QueueInfo,
 ) {
     let Some(handles) = app.try_state::<TrayHandles>() else {
         return;
@@ -303,7 +304,7 @@ fn update_tray_status(
             format!(
                 "狀態：{} · {}",
                 tray_phase_label(phase),
-                queue_mode_name(queue_id)
+                queue.kind().label()
             ),
         )
     } else {
@@ -587,7 +588,7 @@ async fn save_app_config(
         let poller = app.state::<Arc<LiveGamePoller>>().inner().clone();
         let config = state.inner().clone();
         spawn(async move {
-            let queue = lcu.fetch_current_queue_id().await;
+            let queue = lcu.fetch_current_queue().await;
             let cfg = config.read().await;
             if last_phase().as_deref() == Some("InProgress") {
                 start_ff_poller(&lcu, &poller, &cfg, Some(queue)).await;
@@ -1843,8 +1844,8 @@ pub fn run() {
                             let last = last_phase();
                             if let Some(now) = phase.as_deref() {
                                 if resync_replay(&app_h1, &lcu_for_status, &tracker_for_status, last.as_deref(), now).await {
-                                    let queue_id = lcu_for_status.fetch_current_queue_id().await;
-                                    update_tray_status(&app_h1, true, status.port, Some(now), queue_id);
+                                    let queue = lcu_for_status.fetch_current_queue().await;
+                                    update_tray_status(&app_h1, true, status.port, Some(now), queue);
                                     continue;
                                 }
                             } else {
@@ -1858,8 +1859,8 @@ pub fn run() {
                             // A new client: its phase is the one handled from here on.
                             set_last_phase(phase.as_deref());
                         }
-                        let queue_id = lcu_for_status.fetch_current_queue_id().await;
-                        update_tray_status(&app_h1, true, status.port, phase.as_deref(), queue_id);
+                        let queue = lcu_for_status.fetch_current_queue().await;
+                        update_tray_status(&app_h1, true, status.port, phase.as_deref(), queue);
 
                         match phase.as_deref() {
                             Some("ReadyCheck") => {
@@ -1870,7 +1871,7 @@ pub fn run() {
                                         &lcu_for_status,
                                         &config_for_status,
                                         &rc_tracker_for_status,
-                                        Some(queue_id),
+                                        Some(queue),
                                     )
                                     .await;
                                 }
@@ -1878,7 +1879,7 @@ pub fn run() {
                             Some("InProgress") => {
                                 // A client that connects mid-game must still arm the reminder.
                                 let cfg = config_for_status.read().await.clone();
-                                start_ff_poller(&lcu_for_status, &live_poller_for_status, &cfg, Some(queue_id))
+                                start_ff_poller(&lcu_for_status, &live_poller_for_status, &cfg, Some(queue))
                                     .await;
                             }
                             Some("ChampSelect") => {
@@ -1906,7 +1907,7 @@ pub fn run() {
                         }
                     } else {
                         set_last_phase(None);
-                        update_tray_status(&app_h1, false, None, None, None);
+                        update_tray_status(&app_h1, false, None, None, modes::QueueInfo::default());
                         reset_champ_select_tracker(&app_h1, &tracker_for_status).await;
                         rc_tracker_for_status.lock().await.reset();
                         live_poller_for_status.stop_polling().await;
@@ -1952,6 +1953,7 @@ pub fn run() {
             // Background task: forward LCU events and run ChampSelect / ReadyCheck state machine
             let app_h2 = app_handle.clone();
             let poller_for_gameflow = Arc::clone(&live_poller_for_events);
+            let show_main_guard = Arc::new(std::sync::Mutex::new(minimize::ShowMainGuard::default()));
             spawn(async move {
                 let mut champ_minimize_session = None;
                 loop {
@@ -2005,6 +2007,15 @@ pub fn run() {
                             )
                             .await;
                         }
+                    } else if event.uri == lcu::UX_STATE_REQUEST_URI {
+                        handle_ux_state_request(
+                            &event.data,
+                            &app_h2,
+                            &lcu_for_worker,
+                            &config_for_worker,
+                            &show_main_guard,
+                        )
+                        .await;
                     } else if event.uri == lcu::RECEIVED_INVITATIONS_URI {
                         try_accept_invite(
                             &app_h2,
@@ -2033,7 +2044,8 @@ pub fn run() {
                             .await;
                         }
                         // One queue lookup per phase change, shared by auto-accept, tray and ff reminder.
-                        let queue_id = lcu_for_worker.fetch_current_queue_id().await;
+                        let queue = lcu_for_worker.fetch_current_queue().await;
+                        let kind = queue.kind();
                         if phase != "ReadyCheck" {
                             rc_tracker.lock().await.reset();
                         } else if let Some(rc_data) = lcu_for_worker.fetch_ready_check().await {
@@ -2043,15 +2055,15 @@ pub fn run() {
                                 &lcu_for_worker,
                                 &config_for_worker,
                                 &rc_tracker,
-                                Some(queue_id),
+                                Some(queue),
                             )
                             .await;
                         }
                         let port = lcu_for_worker.get_auth().await.map(|auth| auth.port);
-                        update_tray_status(&app_h2, true, port, Some(phase), queue_id);
+                        update_tray_status(&app_h2, true, port, Some(phase), queue);
                         if phase == "InProgress" {
                             let cfg = config_for_worker.read().await.clone();
-                            start_ff_poller(&lcu_for_worker, &poller_for_gameflow, &cfg, Some(queue_id)).await;
+                            start_ff_poller(&lcu_for_worker, &poller_for_gameflow, &cfg, Some(queue)).await;
                         } else {
                             // EndOfGame / PreEndOfGame / WaitingForStats / ... all end the game.
                             poller_for_gameflow.stop_polling().await;
@@ -2059,8 +2071,10 @@ pub fn run() {
 
                         // Post-game automations: skip the stats screen and restart the queue
                         // as party leader once everyone is back. One automation per finished game.
-                        let mode_ok = is_aram_queue(queue_id) || is_mayhem_queue(queue_id);
                         let cfg = config_for_worker.read().await.clone();
+                        let queue_ok = modes::feature_allows(&cfg, modes::Feature::AutoQueue, kind);
+                        let honor_ok = modes::feature_allows(&cfg, modes::Feature::HonorParty, kind);
+                        let play_again_ok = modes::feature_allows(&cfg, modes::Feature::PlayAgain, kind);
                         match phase {
                             "Matchmaking" => {
                                 // The player is queued (by us or by hand): remember the
@@ -2079,35 +2093,33 @@ pub fn run() {
                                 }
                             }
                             "WaitingForStats" | "PreEndOfGame" => {
-                                if cfg.master_enabled && cfg.auto_start_queue && mode_ok {
+                                if cfg.master_enabled && cfg.auto_start_queue && queue_ok {
                                     auto_queue_tracker.lock().await.armed = true;
                                 }
                                 if cfg.master_enabled
-                                    && (cfg.auto_honor_party || cfg.auto_start_queue)
-                                    && mode_ok
+                                    && ((cfg.auto_honor_party && honor_ok) || (cfg.auto_start_queue && queue_ok))
                                 {
                                     fill_party_from_game(&lcu_for_worker, &auto_queue_tracker).await;
                                 }
                                 // Honor before play-again resets the ballot.
-                                if cfg.master_enabled && cfg.auto_honor_party && mode_ok {
+                                if cfg.master_enabled && cfg.auto_honor_party && honor_ok {
                                     try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
                                         .await;
                                 }
                                 if phase == "PreEndOfGame"
                                     && cfg.master_enabled
-                                    && (cfg.auto_play_again || cfg.auto_honor_party)
-                                    && mode_ok
+                                    && ((cfg.auto_play_again && play_again_ok) || (cfg.auto_honor_party && honor_ok))
                                 {
                                     advance_pre_end_of_game(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
                                         .await;
                                 }
                             }
                             "EndOfGame" => {
-                                if cfg.master_enabled && cfg.auto_start_queue && mode_ok {
+                                if cfg.master_enabled && cfg.auto_start_queue && queue_ok {
                                     auto_queue_tracker.lock().await.armed = true;
                                 }
                                 // The ballot is reset by play-again, so honor first.
-                                if cfg.master_enabled && cfg.auto_honor_party && mode_ok {
+                                if cfg.master_enabled && cfg.auto_honor_party && honor_ok {
                                     try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
                                         .await;
                                 }
@@ -2115,7 +2127,7 @@ pub fn run() {
                                     let current = config_for_worker.read().await;
                                     current.master_enabled && current.auto_play_again
                                 };
-                                if play_again && mode_ok {
+                                if play_again && play_again_ok {
                                     match lcu_for_worker.play_again().await {
                                         Ok(()) => {
                                             let _ = app_h2.emit(
@@ -2164,7 +2176,7 @@ pub fn run() {
                             && champ_minimize_session.is_none()
                             && cfg.master_enabled
                             && cfg.champ_select_minimize_client
-                            && mode_ok
+                            && modes::feature_allows(&cfg, modes::Feature::ChampSelectMinimize, kind)
                         {
                             let session = Arc::new(());
                             let active = Arc::downgrade(&session);
@@ -2173,7 +2185,12 @@ pub fn run() {
                             let app_min = app_h2.clone();
                             let cfg_min = Arc::clone(&config_for_worker);
                             spawn(async move {
-                                minimize_in_phase(&app_min, &lcu_min, "ChampSelect", || async {
+                                // Give champ select a moment to finish raising its window.
+                                let delay = std::time::Duration::from_millis(800);
+                                minimize_in_phase(&app_min, &lcu_min, delay, |_retry| async {
+                                    if lcu_min.fetch_gameflow_phase().await.as_deref() != Some("ChampSelect") {
+                                        return false;
+                                    }
                                     let cfg = cfg_min.read().await;
                                     active.strong_count() > 0
                                         && cfg.master_enabled
@@ -2243,20 +2260,20 @@ async fn start_ff_poller(
     lcu: &SharedLcu,
     poller: &Arc<LiveGamePoller>,
     cfg: &AppConfig,
-    known_queue_id: Option<Option<i32>>,
+    known_queue: Option<modes::QueueInfo>,
 ) {
     if !(cfg.master_enabled && cfg.ff_reminder) {
         return;
     }
-    let queue_id = match known_queue_id {
+    let queue = match known_queue {
         Some(q) => q,
-        None => lcu.fetch_current_queue_id().await,
+        None => lcu.fetch_current_queue().await,
     };
     // Only run the 8:00 surrender reminder in ARAM or Mayhem (never in Practice Tool / Summoner's Rift).
-    if !is_mayhem_queue(queue_id) && !is_aram_queue(queue_id) {
+    if !modes::feature_allows(cfg, modes::Feature::FfReminder, queue.kind()) {
         return;
     }
-    let time = if is_mayhem_queue(queue_id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
+    let time = if is_mayhem_queue(queue.id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
     let seconds = (parse_ff_time(time) - cfg.ff_lead_sec).max(0.0);
     Arc::clone(poller).start_polling(seconds, cfg.ff_cooldown_reminder);
 }
@@ -2631,7 +2648,7 @@ async fn try_auto_queue(
         return;
     };
     let snapshot = postgame::lobby_snapshot(&lobby);
-    let mode_ok = is_aram_queue(snapshot.queue_id) || is_mayhem_queue(snapshot.queue_id);
+    let mode_ok = auto_queue_mode_ok(config_lock, snapshot.queue_id).await;
     let decision = {
         let mut tr = tracker_lock.lock().await;
         let decision = postgame::decide_auto_queue(&tr, &snapshot, mode_ok);
@@ -2680,7 +2697,7 @@ async fn try_auto_queue(
                 return;
             };
             let snapshot = postgame::lobby_snapshot(&lobby);
-            let mode_ok = is_aram_queue(snapshot.queue_id) || is_mayhem_queue(snapshot.queue_id);
+            let mode_ok = auto_queue_mode_ok(config_lock, snapshot.queue_id).await;
             let still_start = {
                 let tr = tracker_lock.lock().await;
                 matches!(
@@ -2725,14 +2742,10 @@ async fn try_auto_queue(
     }
 }
 
-fn queue_mode_name(queue_id: Option<i32>) -> &'static str {
-    if is_mayhem_queue(queue_id) {
-        "Mayhem"
-    } else if is_aram_queue(queue_id) {
-        "ARAM"
-    } else {
-        "其他"
-    }
+/// The lobby has no ranked flag; the id table in `queue_kind` covers 420/440.
+async fn auto_queue_mode_ok(config_lock: &SharedConfig, queue_id: Option<i32>) -> bool {
+    let cfg = config_lock.read().await;
+    modes::feature_allows(&cfg, modes::Feature::AutoQueue, modes::queue_kind(queue_id, false))
 }
 
 /// Handle ReadyCheck events directly in the Rust backend so minimizing to the system
@@ -2744,7 +2757,7 @@ async fn handle_ready_check_event(
     config_lock: &SharedConfig,
     rc_tracker_lock: &Arc<tokio::sync::Mutex<ReadyCheckTracker>>,
     // The caller's queue lookup for this phase; `None` fetches it here.
-    known_queue_id: Option<Option<i32>>,
+    known_queue: Option<modes::QueueInfo>,
 ) {
     let state = data.get("state").and_then(|v| v.as_str()).unwrap_or("");
     let player_response = data
@@ -2779,23 +2792,19 @@ async fn handle_ready_check_event(
 
     // Check mode eligibility up-front so Practice Tool / Summoner's Rift never logs "準備自動接受".
     let check_started = Instant::now();
-    let initial_queue_id = match known_queue_id {
+    let queue = match known_queue {
         Some(q) => q,
-        None => lcu.fetch_current_queue_id().await,
+        None => lcu.fetch_current_queue().await,
     };
-    let mode = queue_mode_name(initial_queue_id);
-    let allowed = if cfg.accept_modes.is_empty() {
-        mode == "ARAM" || mode == "Mayhem"
-    } else {
-        cfg.accept_modes.iter().any(|m| m == mode)
-    };
-    if !allowed {
+    let kind = queue.kind();
+    if !modes::feature_allows(&cfg, modes::Feature::AutoAccept, kind) {
         {
             let mut rc = rc_tracker_lock.lock().await;
             rc.accepted_this_phase = true;
             rc.timer_running = false;
         }
-        let queue_desc = initial_queue_id
+        let queue_desc = queue
+            .id
             .map(|q| {
                 if q > 0 {
                     format!("（queue {}）", q)
@@ -2809,7 +2818,7 @@ async fn handle_ready_check_event(
             serde_json::json!({
                 "kind": "skip",
                 "title": "略過自動接受對戰",
-                "reason": format!("目前模式為 {}{}，未列入生效模式", mode, queue_desc),
+                "reason": format!("目前模式為 {}{}，未列入生效模式", kind.label(), queue_desc),
             }),
         );
         return;
@@ -2833,6 +2842,16 @@ async fn handle_ready_check_event(
             "reason": format!("延遲 {:.1} 秒發送", safe_delay),
         }),
     );
+
+    // The client raises itself the moment the ready check appears: hide it
+    // right away instead of waiting for the accept delay.
+    if cfg.accept_minimize_client && modes::feature_allows(&cfg, modes::Feature::AcceptMinimize, kind) {
+        let app_min = app_handle.clone();
+        let lcu_min = Arc::clone(lcu);
+        tauri::async_runtime::spawn(async move {
+            minimize_client_logged(&app_min, &lcu_min, "縮小用戶端（偵測到對戰確認）").await;
+        });
+    }
 
     let app_h = app_handle.clone();
     let lcu_clone = Arc::clone(lcu);
@@ -2889,10 +2908,17 @@ async fn handle_ready_check_event(
                 );
                 let _ = app_h.emit("lcu-ready-accepted", ());
                 if cfg.accept_minimize_client {
-                    minimize_in_phase(&app_h, &lcu_clone, "ReadyCheck", || async {
-                        let current = rc_clone.lock().await.generation == my_gen;
+                    // No generation check here: our own `Accepted` update bumps it.
+                    // The first try follows our own successful accept; entering
+                    // champ select may already have reset the tracker by then.
+                    let (lcu_ref, rc_ref, cfg_ref) = (&lcu_clone, &rc_clone, &config_clone);
+                    minimize_in_phase(&app_h, &lcu_clone, std::time::Duration::ZERO, |retry| async move {
+                        let (lcu_clone, rc_clone, config_clone) = (lcu_ref, rc_ref, cfg_ref);
+                        let phase = lcu_clone.fetch_gameflow_phase().await;
+                        let accepted = !retry || rc_clone.lock().await.accepted_this_phase;
                         let cfg = config_clone.read().await;
-                        current && cfg.master_enabled && cfg.auto_accept && cfg.accept_minimize_client
+                        let enabled = cfg.master_enabled && cfg.auto_accept && cfg.accept_minimize_client;
+                        minimize::after_accept_allowed(phase.as_deref(), accepted, enabled)
                     })
                     .await;
                 }
@@ -2918,48 +2944,109 @@ async fn handle_ready_check_event(
     });
 }
 
+/// Minimize the client on a timer (first try plus a few retries). `can_minimize`
+/// gets `true` on retries and owns every phase / switch check.
 async fn minimize_in_phase<F: std::future::Future<Output = bool>>(
     app: &tauri::AppHandle,
     lcu: &SharedLcu,
-    phase: &str,
-    still_enabled: impl Fn() -> F,
+    initial_delay: std::time::Duration,
+    can_minimize: impl Fn(bool) -> F,
 ) {
     use tokio::time::{Duration, Instant, sleep_until, timeout};
 
-    // Give champ select a moment to finish raising its window.
-    let delay = if phase == "ChampSelect" { 800 } else { 0 };
     let start = Instant::now();
-    let still_enabled = &still_enabled;
     let _ = timeout(
         Duration::from_secs(10),
         minimize::run(
-            Duration::from_millis(delay),
+            initial_delay,
             |offset| sleep_until(start + offset),
-            |retry| async move {
-                // Accept can immediately advance into champ select. Preserve
-                // the one minimize on accept, then guard every retry by phase.
-                (!retry && phase == "ReadyCheck"
-                    || lcu.fetch_gameflow_phase().await.as_deref() == Some(phase))
-                    && still_enabled().await
-            },
+            &can_minimize,
             minimize::input_idle_time,
             |attempt| async move {
-                let (kind, title, reason) = match lcu.minimize_client().await {
-                    Ok(()) => (
-                        "act",
-                        format!("縮小用戶端（第 {attempt} 次）"),
-                        "POST /riotclient/ux-minimize".to_string(),
-                    ),
-                    Err(e) => ("err", "縮小用戶端失敗".to_string(), e),
-                };
-                let _ = app.emit(
-                    "lcu-log",
-                    serde_json::json!({ "kind": kind, "title": title, "reason": reason }),
-                );
+                minimize_client_logged(app, lcu, &format!("縮小用戶端（第 {attempt} 次）")).await;
             },
         ),
     )
     .await;
+}
+
+/// One `POST /riotclient/ux-minimize`, logged with `title` (or as a failure).
+async fn minimize_client_logged(app: &tauri::AppHandle, lcu: &SharedLcu, title: &str) {
+    let (kind, title, reason) = match lcu.minimize_client().await {
+        Ok(()) => ("act", title.to_string(), "POST /riotclient/ux-minimize".to_string()),
+        Err(e) => ("err", "縮小用戶端失敗".to_string(), e),
+    };
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({ "kind": kind, "title": title, "reason": reason }),
+    );
+}
+
+/// The client asked to show its window (`ShowMain`) during ready check or
+/// champ select: log it, and minimize again 300 ms later when that phase's
+/// minimize switch is on and the queue allows it (at most 4 per phase).
+async fn handle_ux_state_request(
+    data: &serde_json::Value,
+    app: &tauri::AppHandle,
+    lcu: &SharedLcu,
+    config_lock: &SharedConfig,
+    guard: &Arc<std::sync::Mutex<minimize::ShowMainGuard>>,
+) {
+    let phase = last_phase();
+    if !minimize::show_main_phase(phase.as_deref()) {
+        return;
+    }
+    let phase = phase.unwrap_or_default();
+    let state = data.get("state").and_then(|v| v.as_str()).unwrap_or("");
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({
+            "kind": "sys",
+            "title": "用戶端視窗請求",
+            "reason": format!("{phase} · ux-state/request {state}"),
+        }),
+    );
+    if state != "ShowMain" {
+        return;
+    }
+    let enabled = |cfg: &AppConfig, phase: &str| {
+        cfg.master_enabled
+            && if phase == "ReadyCheck" {
+                cfg.auto_accept && cfg.accept_minimize_client
+            } else {
+                cfg.champ_select_minimize_client
+            }
+    };
+    if !enabled(&*config_lock.read().await, &phase) {
+        return;
+    }
+    let Some(attempt) = guard.lock().unwrap_or_else(|e| e.into_inner()).take(&phase) else {
+        return;
+    };
+    let app = app.clone();
+    let lcu = Arc::clone(lcu);
+    let config_lock = Arc::clone(config_lock);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(minimize::SHOW_MAIN_DELAY).await;
+        // The last ready-check ShowMain often lands as champ select starts:
+        // judge by the phase we are in now.
+        let now = lcu.fetch_gameflow_phase().await;
+        if !minimize::show_main_phase(now.as_deref()) {
+            return;
+        }
+        let phase = now.unwrap_or_default();
+        let queue = lcu.fetch_current_queue().await;
+        let cfg = config_lock.read().await.clone();
+        let feature = if phase == "ReadyCheck" {
+            modes::Feature::AcceptMinimize
+        } else {
+            modes::Feature::ChampSelectMinimize
+        };
+        let allowed = enabled(&cfg, &phase) && modes::feature_allows(&cfg, feature, queue.kind());
+        if allowed {
+            minimize_client_logged(&app, &lcu, &format!("縮小用戶端（ShowMain 第 {attempt} 次）")).await;
+        }
+    });
 }
 
 /// Parse a `"MM:SS"` surrender reminder time into seconds (falls back to 8 minutes).
