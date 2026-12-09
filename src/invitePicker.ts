@@ -52,26 +52,37 @@ export function friendMatchesQuery(name: string, query: string): boolean {
  */
 export function filterInviteFriends(query: string): void {
   document.querySelectorAll<HTMLElement>("#cfgInviteFriends button").forEach((b) => {
-    b.hidden = !friendMatchesQuery(b.textContent || "", query);
+    b.hidden = !friendMatchesQuery(b.querySelector("span")?.textContent || "", query);
   });
 }
 
+/** Members per group name, from each friend's `groupName`. */
+export function groupSizes(dir: FriendDirectory): Map<string, number> {
+  const sizes = new Map<string, number>();
+  for (const f of dir.friends) sizes.set(f.groupName, (sizes.get(f.groupName) ?? 0) + 1);
+  return sizes;
+}
+
 /**
- * Fill both chip containers from the directory; a chip is pre-ticked when its
- * value is in the saved list. Friend names and puuids are user-controlled, so
- * every dynamic string goes through escapeHtml before hitting innerHTML.
+ * Fill both lists in the invite sheet from the directory: one switch row per
+ * group and per friend, pre-ticked when its value is in the saved list.
+ * Friend names and puuids are user-controlled, so every dynamic string goes
+ * through escapeHtml before hitting innerHTML.
  */
 export function renderInvitePicker(dir: FriendDirectory, savedGroups: string[], savedPuuids: string[]): void {
   const groupsEl = document.getElementById("cfgInviteGroups");
   const friendsEl = document.getElementById("cfgInviteFriends");
   if (!groupsEl || !friendsEl) return;
-  const chip = (value: string, label: string, on: boolean) =>
-    `<button${on ? ' class="on"' : ""} data-v="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
+  const sizes = groupSizes(dir);
+  const row = (value: string, label: string, meta: string, on: boolean) =>
+    `<button type="button" class="af-item${on ? " on" : ""}" data-v="${escapeHtml(value)}" aria-pressed="${on}">`
+    + `<span>${escapeHtml(label)}${meta ? `<span class="meta">${escapeHtml(meta)}</span>` : ""}</span>`
+    + `<span class="sw" aria-hidden="true"><input type="checkbox" tabindex="-1"${on ? " checked" : ""}><i></i></span></button>`;
   groupsEl.innerHTML = dir.groups
-    .map((g) => chip(g.name, groupLabel(g.name), savedGroups.includes(g.name)))
+    .map((g) => row(g.name, groupLabel(g.name), `${sizes.get(g.name) ?? 0} 人`, savedGroups.includes(g.name)))
     .join("");
   friendsEl.innerHTML = dir.friends
-    .map((f) => chip(f.puuid, f.name, savedPuuids.includes(f.puuid)))
+    .map((f) => row(f.puuid, f.name, "", savedPuuids.includes(f.puuid)))
     .join("");
   const search = document.getElementById("inviteSearch") as HTMLInputElement | null;
   if (search) filterInviteFriends(search.value);

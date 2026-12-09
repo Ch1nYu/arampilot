@@ -58,24 +58,32 @@ export function normalizeAcceptModes(value: unknown): string[] {
   return list.length > 0 ? list : ["aram", "mayhem"];
 }
 
-/** `feature_mode_overrides` keys (mirror of `modes::OVERRIDE_*`). */
-export type ModeRow = "auto_accept" | "minimize_client" | "auto_honor_party" | "auto_play_again" | "auto_start_queue";
+/** `feature_mode_overrides` keys (mirror of `modes::OVERRIDE_*`). The page never writes them. */
+export type ModeRow =
+  | "auto_accept"
+  | "minimize_client"
+  | "auto_honor_party"
+  | "auto_play_again"
+  | "auto_start_queue"
+  | "champ_select"
+  | "ff_reminder";
 
-/** Modes each row can pick (mirror of `modes::override_supported`). */
+/** Modes each legacy rule can hold (mirror of `modes::override_supported`). */
 export const ROW_SUPPORTED: Record<ModeRow, string[]> = {
   auto_accept: ACCEPT_MODE_OPTIONS,
   minimize_client: ACCEPT_MODE_OPTIONS,
   auto_play_again: ACCEPT_MODE_OPTIONS,
   auto_honor_party: ["aram", "mayhem", "normal", "arena"],
   auto_start_queue: ["aram", "mayhem", "normal", "arena"],
+  champ_select: ["aram", "mayhem"],
+  ff_reminder: ["aram", "mayhem"],
 };
-
-export const MODE_ROWS = Object.keys(ROW_SUPPORTED) as ModeRow[];
 
 export type ModeOverrides = Partial<Record<ModeRow, string[]>>;
 
 export interface ModeScopeState {
   mode_scope: string[];
+  /** Legacy per-feature rules the upgrade could not fold into the mode row. */
   feature_mode_overrides: ModeOverrides;
 }
 
@@ -89,7 +97,7 @@ export function normalizeModeList(value: unknown, supported: string[] = ACCEPT_M
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((m, i) => m === b[i]);
 
-/** Drop unknown rows and overrides that are empty or equal the global scope (mirror of `sanitize_mode_fields`). */
+/** Drop unknown rows and overrides that are empty or equal the mode row (mirror of `sanitize_mode_fields`). */
 export function normalizeOverrides(value: unknown, scope: string[]): ModeOverrides {
   const out: ModeOverrides = {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return out;
@@ -103,37 +111,21 @@ export function normalizeOverrides(value: unknown, scope: string[]): ModeOverrid
 }
 
 /**
- * Mirror of `modes::migrate_mode_fields` plus sanitize: a config without
- * `mode_scope` gets ARAM + Mayhem, and a different legacy `accept_modes`
- * becomes the auto-accept override.
+ * The mode row and any pending legacy rules from a config. The backend has
+ * already upgraded the file (startup, restore and import all go through it),
+ * so this only cleans the lists.
  */
-export function normalizeModeScope(cfg: { mode_scope?: unknown; feature_mode_overrides?: unknown; accept_modes?: unknown }): ModeScopeState {
-  if (!Array.isArray(cfg.mode_scope)) {
-    const scope = ["aram", "mayhem"];
-    const raw = cfg.feature_mode_overrides && typeof cfg.feature_mode_overrides === "object"
-      ? { ...(cfg.feature_mode_overrides as Record<string, unknown>) }
-      : {};
-    if (!("auto_accept" in raw)) raw.auto_accept = normalizeAcceptModes(cfg.accept_modes);
-    return { mode_scope: scope, feature_mode_overrides: normalizeOverrides(raw, scope) };
-  }
-  const scope = normalizeModeList(cfg.mode_scope);
+export function normalizeModeScope(cfg: { mode_scope?: unknown; feature_mode_overrides?: unknown }): ModeScopeState {
+  const scope = Array.isArray(cfg.mode_scope) ? normalizeModeList(cfg.mode_scope) : ["aram", "mayhem"];
   return { mode_scope: scope, feature_mode_overrides: normalizeOverrides(cfg.feature_mode_overrides, scope) };
 }
 
-/** Modes a row runs in: its override, else the global scope, within what the row supports. */
+/** Modes a row runs in: its legacy rule, else the mode row, within what the row supports. */
 export function rowModes(state: ModeScopeState, row: ModeRow): string[] {
   return normalizeModeList(state.feature_mode_overrides[row] ?? state.mode_scope, ROW_SUPPORTED[row]);
 }
 
-/** Toggle one chip of a row; an override that ends empty or equal to the global scope is removed. */
-export function toggleRowMode(state: ModeScopeState, row: ModeRow, mode: string): ModeOverrides {
-  if (!ROW_SUPPORTED[row].includes(mode)) return state.feature_mode_overrides;
-  const current = rowModes(state, row);
-  const next = current.includes(mode) ? current.filter((m) => m !== mode) : [...current, mode];
-  return normalizeOverrides({ ...state.feature_mode_overrides, [row]: next }, state.mode_scope);
-}
-
-/** Toggle one global chip; overrides that now equal the global scope are removed. */
+/** Toggle one mode chip; legacy rules that now equal the mode row are removed. */
 export function toggleScopeMode(state: ModeScopeState, mode: string): ModeScopeState {
   if (!ACCEPT_MODE_OPTIONS.includes(mode)) return state;
   const raw = state.mode_scope.includes(mode)

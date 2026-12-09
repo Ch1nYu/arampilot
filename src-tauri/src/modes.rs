@@ -105,15 +105,21 @@ pub enum Feature {
     /// Skip the stats screen / close the pre-end-of-game screens.
     AutoPlayAgain,
     AutoStartQueue,
+    /// Every champ select automation: spells, card, bench, trade and chat.
+    ChampSelect,
     FfReminder,
 }
 
-/// `feature_mode_overrides` keys, one per row that has its own mode chips.
+/// `feature_mode_overrides` keys. The page has one mode row only; an
+/// override is a legacy per-feature rule kept until the user confirms the
+/// unified scope (see `unify_mode_scope`).
 pub const OVERRIDE_AUTO_ACCEPT: &str = "auto_accept";
 pub const OVERRIDE_MINIMIZE: &str = "minimize_client";
 pub const OVERRIDE_HONOR: &str = "auto_honor_party";
 pub const OVERRIDE_PLAY_AGAIN: &str = "auto_play_again";
 pub const OVERRIDE_START_QUEUE: &str = "auto_start_queue";
+pub const OVERRIDE_CHAMP_SELECT: &str = "champ_select";
+pub const OVERRIDE_FF_REMINDER: &str = "ff_reminder";
 
 const ALL_FIVE: &[QueueKind] = &SELECTABLE_KINDS;
 const ARAM_MAYHEM: &[QueueKind] = &[QueueKind::Aram, QueueKind::Mayhem];
@@ -124,6 +130,7 @@ pub fn override_supported(key: &str) -> &'static [QueueKind] {
     match key {
         OVERRIDE_AUTO_ACCEPT | OVERRIDE_MINIMIZE | OVERRIDE_PLAY_AGAIN => ALL_FIVE,
         OVERRIDE_HONOR | OVERRIDE_START_QUEUE => NO_OTHER,
+        OVERRIDE_CHAMP_SELECT | OVERRIDE_FF_REMINDER => ARAM_MAYHEM,
         _ => &[],
     }
 }
@@ -136,7 +143,7 @@ impl Feature {
             Feature::AutoHonorParty | Feature::AutoStartQueue => NO_OTHER,
             // Players pick or ban by hand in normal / arena; champ select
             // automation and the surrender reminder stay ARAM / Mayhem.
-            Feature::ChampSelectMinimize | Feature::FfReminder => ARAM_MAYHEM,
+            Feature::ChampSelectMinimize | Feature::ChampSelect | Feature::FfReminder => ARAM_MAYHEM,
         }
     }
 }
@@ -171,8 +178,126 @@ pub fn feature_allows(cfg: &AppConfig, feature: Feature, kind: QueueKind) -> boo
         Feature::AutoHonorParty => row_has(cfg, OVERRIDE_HONOR, kind),
         Feature::AutoPlayAgain => row_has(cfg, OVERRIDE_PLAY_AGAIN, kind),
         Feature::AutoStartQueue => row_has(cfg, OVERRIDE_START_QUEUE, kind),
-        Feature::FfReminder => true,
+        Feature::ChampSelect => row_has(cfg, OVERRIDE_CHAMP_SELECT, kind),
+        Feature::FfReminder => row_has(cfg, OVERRIDE_FF_REMINDER, kind),
     }
+}
+
+/// Mode model written by this build: one mode row governs every feature.
+/// Files without it (or with an older value) ran champ select and the
+/// surrender reminder in ARAM / Mayhem whatever the mode row said.
+pub const MODE_MODEL: u32 = 2;
+
+const ALL_FEATURES: [Feature; 8] = [
+    Feature::AutoAccept,
+    Feature::AcceptMinimize,
+    Feature::ChampSelectMinimize,
+    Feature::AutoHonorParty,
+    Feature::AutoPlayAgain,
+    Feature::AutoStartQueue,
+    Feature::ChampSelect,
+    Feature::FfReminder,
+];
+
+/// Whether the feature's own switches are on (the master switch aside).
+fn feature_enabled(cfg: &AppConfig, feature: Feature) -> bool {
+    let champ_select = |s: &crate::config::ModeSettings| s.auto_card_select || s.auto_bench_swap || s.auto_trade;
+    match feature {
+        Feature::AutoAccept => cfg.auto_accept,
+        Feature::AcceptMinimize => cfg.auto_accept && cfg.accept_minimize_client,
+        Feature::ChampSelectMinimize => cfg.champ_select_minimize_client,
+        Feature::AutoHonorParty => cfg.auto_honor_party,
+        Feature::AutoPlayAgain => cfg.auto_play_again,
+        Feature::AutoStartQueue => cfg.auto_start_queue,
+        Feature::ChampSelect => {
+            cfg.auto_summoner_spells
+                || cfg.auto_chat_on_swap
+                || champ_select(&cfg.aram_settings)
+                || champ_select(&cfg.mayhem_settings)
+        }
+        Feature::FfReminder => cfg.ff_reminder,
+    }
+}
+
+/// Categories `feature` runs in under `cfg`.
+pub fn effective_modes(cfg: &AppConfig, feature: Feature) -> Vec<QueueKind> {
+    SELECTABLE_KINDS.iter().copied().filter(|k| feature_allows(cfg, feature, *k)).collect()
+}
+
+/// Upgrade a file written before `MODE_MODEL` without widening any enabled
+/// automation. The old rules are first written as overrides (champ select and
+/// the reminder were always ARAM / Mayhem), which reproduces the old
+/// behaviour exactly. Then, if one mode row gives every enabled feature the
+/// same modes as before, that row replaces the overrides; otherwise the
+/// overrides stay until the user confirms a row in the app.
+pub fn unify_mode_scope(cfg: &mut AppConfig) {
+    if cfg.mode_model >= MODE_MODEL {
+        return;
+    }
+    cfg.mode_model = MODE_MODEL;
+    cfg.mode_scope = normalize_mode_list(&cfg.mode_scope);
+    for key in [OVERRIDE_CHAMP_SELECT, OVERRIDE_FF_REMINDER] {
+        cfg.feature_mode_overrides
+            .entry(key.to_string())
+            .or_insert_with(|| ARAM_MAYHEM.iter().map(|k| k.id().to_string()).collect());
+    }
+    let enabled: Vec<(Feature, Vec<QueueKind>)> = ALL_FEATURES
+        .iter()
+        .filter(|f| feature_enabled(cfg, **f))
+        .map(|f| (*f, effective_modes(cfg, *f)))
+        .collect();
+    let union: Vec<String> = SELECTABLE_KINDS
+        .iter()
+        .filter(|k| enabled.iter().any(|(_, modes)| modes.contains(k)))
+        .map(|k| k.id().to_string())
+        .collect();
+    for candidate in [cfg.mode_scope.clone(), union] {
+        let trial = AppConfig {
+            mode_scope: candidate.clone(),
+            feature_mode_overrides: Default::default(),
+            ..cfg.clone()
+        };
+        if enabled.iter().all(|(f, modes)| effective_modes(&trial, *f) == *modes) {
+            cfg.mode_scope = candidate;
+            cfg.feature_mode_overrides.clear();
+            return;
+        }
+    }
+}
+
+/// Delayed champ select jobs that re-check their switches before acting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChampJob {
+    CardPick,
+    BenchSwap,
+}
+
+/// Why a delayed champ select job must not act now, or `None` when it may.
+/// Called after every wait and before every retry, so turning a switch or a
+/// mode off stops a job that was already scheduled.
+pub fn champ_job_block(cfg: &AppConfig, queue_id: Option<i32>, job: ChampJob) -> Option<&'static str> {
+    if !cfg.master_enabled {
+        return Some("自動化總開關已關閉");
+    }
+    let kind = queue_kind(queue_id, false);
+    if !feature_allows(cfg, Feature::ChampSelect, kind) {
+        return Some("這個模式已不在自動化範圍");
+    }
+    let settings = if kind == QueueKind::Mayhem { &cfg.mayhem_settings } else { &cfg.aram_settings };
+    match job {
+        ChampJob::CardPick if !(settings.auto_card_select && settings.auto_card_execute) => {
+            Some("自動選卡已關閉")
+        }
+        ChampJob::BenchSwap if !(settings.auto_bench_swap && settings.auto_bench_execute) => {
+            Some("自動換角已關閉")
+        }
+        _ => None,
+    }
+}
+
+/// Whether the surrender reminder may run for a game in `queue`.
+pub fn ff_reminder_allowed(cfg: &AppConfig, queue: QueueInfo) -> bool {
+    cfg.master_enabled && cfg.ff_reminder && feature_allows(cfg, Feature::FfReminder, queue.kind())
 }
 
 /// Category ids in display order, deduped; anything else (ranked, custom,
@@ -402,15 +527,7 @@ mod tests {
         QueueKind::Ranked,
         QueueKind::Custom,
     ];
-    const FEATURES: [Feature; 7] = [
-        Feature::AutoAccept,
-        Feature::AcceptMinimize,
-        Feature::ChampSelectMinimize,
-        Feature::AutoHonorParty,
-        Feature::AutoPlayAgain,
-        Feature::AutoStartQueue,
-        Feature::FfReminder,
-    ];
+    const FEATURES: [Feature; 8] = ALL_FEATURES;
 
     fn cfg_with(scope: &[&str], overrides: &[(&str, &[&str])]) -> AppConfig {
         AppConfig {
@@ -431,7 +548,7 @@ mod tests {
                     (Feature::AutoAccept | Feature::AcceptMinimize | Feature::AutoPlayAgain, _) => true,
                     (Feature::AutoHonorParty | Feature::AutoStartQueue, Other) => false,
                     (Feature::AutoHonorParty | Feature::AutoStartQueue, _) => true,
-                    (Feature::ChampSelectMinimize | Feature::FfReminder, Aram | Mayhem) => true,
+                    (Feature::ChampSelectMinimize | Feature::ChampSelect | Feature::FfReminder, Aram | Mayhem) => true,
                     _ => false,
                 };
                 assert_eq!(feature_allows(&cfg, feature, kind), want, "{feature:?} × {kind:?}");
@@ -564,8 +681,36 @@ mod tests {
     }
 
     #[test]
-    fn migrate_legacy_other_into_auto_accept_override_only() {
+    fn migrate_legacy_other_merges_when_post_game_is_off() {
+        // 0.6.1 file: auto accept everywhere, post-game features off.
         let cfg = load(serde_json::json!({ "accept_modes": ["ARAM", "Mayhem", "其他"] }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem", "normal", "arena", "other"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        assert_eq!(cfg.mode_model, MODE_MODEL);
+        let normal = queue_kind(Some(480), false);
+        assert!(feature_allows(&cfg, Feature::AutoAccept, normal));
+        // Champ select and the reminder still only run in ARAM / Mayhem.
+        assert!(!feature_allows(&cfg, Feature::ChampSelect, normal));
+        assert!(feature_allows(&cfg, Feature::ChampSelect, QueueKind::Aram));
+    }
+
+    #[test]
+    fn migrate_never_widens_post_game_queue() {
+        // Auto accept everywhere, but auto start-queue only ever ran in ARAM / Mayhem.
+        let cfg = load(serde_json::json!({
+            "accept_modes": ["ARAM", "Mayhem", "其他"],
+            "auto_start_queue": true,
+            "auto_honor_party": true,
+        }));
+        let normal = queue_kind(Some(480), false);
+        assert!(feature_allows(&cfg, Feature::AutoAccept, normal));
+        assert!(feature_allows(&cfg, Feature::AutoAccept, QueueKind::Arena));
+        for feature in [Feature::AutoStartQueue, Feature::AutoHonorParty, Feature::AutoPlayAgain, Feature::ChampSelect] {
+            assert!(!feature_allows(&cfg, feature, normal), "{feature:?}");
+            assert!(!feature_allows(&cfg, feature, QueueKind::Arena), "{feature:?}");
+            assert!(feature_allows(&cfg, feature, QueueKind::Aram), "{feature:?}");
+        }
+        // The old rule is kept as a pending override until the user confirms.
         assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
         assert_eq!(
             cfg.feature_mode_overrides,
@@ -573,14 +718,125 @@ mod tests {
                 .into_iter()
                 .collect()
         );
-        let normal = queue_kind(Some(480), false);
-        assert!(feature_allows(&cfg, Feature::AutoAccept, normal));
-        assert!(feature_allows(&cfg, Feature::AcceptMinimize, normal));
-        // Post-game and queue features keep their old ARAM / Mayhem range.
-        for feature in [Feature::AutoHonorParty, Feature::AutoPlayAgain, Feature::AutoStartQueue, Feature::ChampSelectMinimize] {
-            assert!(!feature_allows(&cfg, feature, normal), "{feature:?}");
-            assert!(feature_allows(&cfg, feature, QueueKind::Aram), "{feature:?}");
-        }
+    }
+
+    #[test]
+    fn migrate_ee9bd86_scope_keeps_champ_select_in_aram_mayhem() {
+        // The lolafk preview's own file: a wide scope, no overrides, no model.
+        let cfg = load(serde_json::json!({
+            "mode_scope": ["aram", "mayhem", "normal", "other"],
+            "ff_reminder": true,
+            "auto_play_again": true,
+        }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem", "normal", "other"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        assert!(feature_allows(&cfg, Feature::FfReminder, QueueKind::Mayhem));
+        assert!(!feature_allows(&cfg, Feature::FfReminder, QueueKind::Normal));
+        assert!(feature_allows(&cfg, Feature::AutoPlayAgain, QueueKind::Normal));
+    }
+
+    #[test]
+    fn migrate_keeps_old_champ_select_rule_when_scope_dropped_aram() {
+        // ee9bd86 ignored the mode row for champ select and the reminder.
+        let cfg = load(serde_json::json!({ "mode_scope": ["mayhem"], "ff_reminder": true }));
+        assert_eq!(cfg.mode_scope, strs(&["mayhem"]));
+        assert!(feature_allows(&cfg, Feature::ChampSelect, QueueKind::Aram));
+        assert!(feature_allows(&cfg, Feature::FfReminder, QueueKind::Aram));
+        assert!(!feature_allows(&cfg, Feature::AutoAccept, QueueKind::Aram));
+        assert_eq!(cfg.feature_mode_overrides.len(), 2);
+    }
+
+    #[test]
+    fn migrate_overrides_merge_when_equivalent() {
+        // ee9bd86 override that one row can express: accept also in normal,
+        // and nothing else enabled that would widen.
+        let cfg = load(serde_json::json!({
+            "mode_scope": ["aram", "mayhem"],
+            "feature_mode_overrides": { "auto_accept": ["aram", "mayhem", "normal"] },
+        }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem", "normal"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+    }
+
+    #[test]
+    fn migrate_runs_once_and_round_trips() {
+        let cfg = load(serde_json::json!({
+            "accept_modes": ["ARAM", "Mayhem", "其他"],
+            "auto_start_queue": true,
+        }));
+        let json = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(json["mode_model"], serde_json::json!(MODE_MODEL));
+        // Older builds still read the auto-accept modes.
+        assert_eq!(json["accept_modes"], serde_json::json!(["aram", "mayhem", "normal", "arena", "other", "ARAM", "Mayhem", "其他"]));
+        let again = load(json);
+        assert_eq!(again.mode_scope, cfg.mode_scope);
+        assert_eq!(again.feature_mode_overrides, cfg.feature_mode_overrides);
+        // Once confirmed (overrides cleared by the app), the row governs all.
+        let mut confirmed = again.clone();
+        confirmed.feature_mode_overrides.clear();
+        confirmed.mode_scope = strs(&["aram", "normal"]);
+        let reloaded = load(serde_json::to_value(&confirmed).unwrap());
+        assert!(reloaded.feature_mode_overrides.is_empty());
+        assert!(!feature_allows(&reloaded, Feature::ChampSelect, QueueKind::Mayhem));
+        assert!(feature_allows(&reloaded, Feature::AutoStartQueue, QueueKind::Normal));
+    }
+
+    #[test]
+    fn current_model_files_follow_the_mode_row() {
+        let cfg = load(serde_json::json!({ "mode_scope": ["mayhem"], "mode_model": MODE_MODEL }));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        assert!(!feature_allows(&cfg, Feature::ChampSelect, QueueKind::Aram));
+        assert!(!feature_allows(&cfg, Feature::FfReminder, QueueKind::Aram));
+        assert!(feature_allows(&cfg, Feature::ChampSelect, QueueKind::Mayhem));
+        // Fresh installs start on the current model.
+        assert_eq!(AppConfig::default().mode_model, MODE_MODEL);
+    }
+
+    #[test]
+    fn delayed_champ_jobs_recheck_switches_and_modes() {
+        let mut cfg = AppConfig::default();
+        cfg.aram_settings.auto_card_execute = true;
+        cfg.aram_settings.auto_bench_execute = true;
+        let aram = Some(450);
+        assert_eq!(champ_job_block(&cfg, aram, ChampJob::CardPick), None);
+        assert_eq!(champ_job_block(&cfg, aram, ChampJob::BenchSwap), None);
+        // Mayhem reads its own settings, where auto execute is still off.
+        assert!(champ_job_block(&cfg, Some(2400), ChampJob::CardPick).is_some());
+        // Mode unticked while the job waited.
+        cfg.mode_scope = strs(&["mayhem"]);
+        assert!(champ_job_block(&cfg, aram, ChampJob::CardPick).is_some());
+        assert!(champ_job_block(&cfg, aram, ChampJob::BenchSwap).is_some());
+        cfg.mode_scope = strs(&["aram", "mayhem"]);
+        // Feature or its auto step switched off.
+        cfg.aram_settings.auto_card_execute = false;
+        assert!(champ_job_block(&cfg, aram, ChampJob::CardPick).is_some());
+        cfg.aram_settings.auto_bench_swap = false;
+        assert!(champ_job_block(&cfg, aram, ChampJob::BenchSwap).is_some());
+        // Master switch.
+        cfg.aram_settings.auto_bench_swap = true;
+        cfg.master_enabled = false;
+        assert_eq!(champ_job_block(&cfg, aram, ChampJob::BenchSwap), Some("自動化總開關已關閉"));
+        // Never outside ARAM / Mayhem.
+        cfg.master_enabled = true;
+        cfg.mode_scope = strs(&["aram", "mayhem", "normal"]);
+        assert!(champ_job_block(&cfg, Some(480), ChampJob::BenchSwap).is_some());
+    }
+
+    #[test]
+    fn ff_reminder_follows_switch_and_modes() {
+        let mut cfg = AppConfig { ff_reminder: true, ..AppConfig::default() };
+        let aram = QueueInfo { id: Some(450), is_ranked: false };
+        assert!(ff_reminder_allowed(&cfg, aram));
+        cfg.mode_scope = strs(&["mayhem"]);
+        assert!(!ff_reminder_allowed(&cfg, aram));
+        cfg.mode_scope = strs(&["aram"]);
+        cfg.ff_reminder = false;
+        assert!(!ff_reminder_allowed(&cfg, aram));
+        cfg.ff_reminder = true;
+        cfg.master_enabled = false;
+        assert!(!ff_reminder_allowed(&cfg, aram));
+        cfg.master_enabled = true;
+        assert!(!ff_reminder_allowed(&cfg, QueueInfo { id: Some(480), is_ranked: false }));
     }
 
     #[test]
@@ -595,6 +851,7 @@ mod tests {
         let cfg = load(serde_json::json!({
             "accept_modes": ["其他"],
             "mode_scope": ["normal"],
+            "mode_model": MODE_MODEL,
         }));
         assert_eq!(cfg.mode_scope, strs(&["normal"]));
         assert!(cfg.feature_mode_overrides.is_empty());

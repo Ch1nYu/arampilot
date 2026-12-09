@@ -126,10 +126,51 @@ pub(crate) fn parse_config(content: &str) -> Result<AppConfig, serde_json::Error
         }
         crate::modes::migrate_mode_fields(fields);
     }
-    serde_json::from_value(value)
+    let mut cfg: AppConfig = serde_json::from_value(value)?;
+    crate::modes::unify_mode_scope(&mut cfg);
+    merge_ff_lead(&mut cfg);
+    Ok(cfg)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Fold the old "remind N seconds early" setting into the reminder times, once.
+/// Uses the poller's own parse and floor rules, keeps sub-second precision and
+/// writes `ff_lead_sec = 0`, so a reload never subtracts it again.
+pub fn merge_ff_lead(cfg: &mut AppConfig) {
+    let lead = if cfg.ff_lead_sec.is_finite() { cfg.ff_lead_sec.clamp(0.0, 15.0) } else { 0.0 };
+    cfg.ff_lead_sec = 0.0;
+    if lead <= 0.0 {
+        return;
+    }
+    for time in [&mut cfg.ff_time_aram, &mut cfg.ff_time_mayhem] {
+        *time = format_ff_time((parse_ff_time(time) - lead).max(0.0));
+    }
+}
+
+/// Parse a `"MM:SS"` surrender reminder time into seconds (falls back to 8 minutes).
+pub fn parse_ff_time(raw: &str) -> f64 {
+    let mut parts = raw.split(':');
+    let minutes = parts.next().and_then(|v| v.trim().parse::<f64>().ok());
+    let seconds = parts.next().and_then(|v| v.trim().parse::<f64>().ok());
+    match (minutes, seconds) {
+        (Some(m), Some(s)) if m >= 0.0 && s >= 0.0 && parts.next().is_none() => m * 60.0 + s,
+        _ => 480.0,
+    }
+}
+
+/// `"MM:SS"`, with up to three decimals on the seconds when they are fractional.
+pub fn format_ff_time(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    let (minutes, rest) = (ms / 60_000, ms % 60_000);
+    let (secs, frac) = (rest / 1000, rest % 1000);
+    if frac == 0 {
+        format!("{minutes:02}:{secs:02}")
+    } else {
+        let digits = format!("{frac:03}");
+        format!("{minutes:02}:{secs:02}.{}", digits.trim_end_matches('0'))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModeSettings {
     pub auto_card_select: bool,
@@ -207,10 +248,15 @@ pub struct AppConfig {
     /// Global modes (`crate::modes` ids) the matchmaking, minimize and
     /// post-game automations run in.
     pub mode_scope: Vec<String>,
-    /// Per-row exceptions to `mode_scope`, keyed by `crate::modes::OVERRIDE_*`.
-    /// Only rows that differ from the global scope are stored.
+    /// Legacy per-feature rules, keyed by `crate::modes::OVERRIDE_*`. The page
+    /// never writes them; an upgrade keeps them only when one mode row could
+    /// not reproduce the old behaviour, until the user confirms a row.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub feature_mode_overrides: std::collections::BTreeMap<String, Vec<String>>,
+    /// `crate::modes::MODE_MODEL` once the file was upgraded; missing means an
+    /// older build wrote it and `unify_mode_scope` runs on load.
+    #[serde(default)]
+    pub mode_model: u32,
     pub accept_notify: String,     // "mute", "sound", "notification"
     /// Opt-in: minimize the League client again right after an auto accept.
     pub accept_minimize_client: bool,
@@ -251,7 +297,8 @@ pub struct AppConfig {
     pub ff_copy_clipboard: bool,
     pub ff_play_sound: bool,
     pub ff_desktop_notify: bool,
-    /// Seconds before the configured surrender time the reminder fires.
+    /// Legacy "remind N seconds early". Folded into `ff_time_*` on load and
+    /// always written as 0, so older builds still read the same trigger time.
     pub ff_lead_sec: f64,
 
     // Retry spacing for automation loops
@@ -305,6 +352,7 @@ impl Default for AppConfig {
             accept_modes: vec!["aram".to_string(), "mayhem".to_string()],
             mode_scope: vec!["aram".to_string(), "mayhem".to_string()],
             feature_mode_overrides: std::collections::BTreeMap::new(),
+            mode_model: crate::modes::MODE_MODEL,
             accept_notify: "sound".to_string(),
             accept_minimize_client: false,
             champ_select_minimize_client: false,
@@ -384,10 +432,7 @@ impl AppConfig {
     /// unify ARAM and Mayhem into one shared ranking so both modes use the same champion order.
     pub fn sanitize(&mut self) {
         self.ui_scale = clamp_ui_scale(self.ui_scale);
-        if !self.ff_lead_sec.is_finite() {
-            self.ff_lead_sec = 0.0;
-        }
-        self.ff_lead_sec = self.ff_lead_sec.clamp(0.0, 15.0);
+        merge_ff_lead(self);
         // Hand-edited huge or NaN delays would panic `Duration::from_secs_f64`.
         self.accept_delay_sec = clamp_secs(self.accept_delay_sec, 10.0);
         self.chat_delay_sec = clamp_secs(self.chat_delay_sec, 10.0);
@@ -1994,7 +2039,10 @@ mod tests {
 
         cfg.sanitize();
 
-        assert_eq!(cfg.ff_lead_sec, 15.0);
+        // The lead is clamped to 15 s, folded into the times and cleared.
+        assert_eq!(cfg.ff_lead_sec, 0.0);
+        assert_eq!(cfg.ff_time_aram, "07:45");
+        assert_eq!(cfg.ff_time_mayhem, "07:45");
         assert_eq!(cfg.bench_retry_interval_ms, 50);
         assert_eq!(cfg.manual_snipe_interval_ms, 500);
 
@@ -2005,6 +2053,65 @@ mod tests {
         };
         broken.sanitize();
         assert_eq!(broken.ff_lead_sec, 0.0);
+        assert_eq!(broken.ff_time_aram, "08:00");
+    }
+
+    #[test]
+    fn test_ff_lead_merges_into_times_once() {
+        let json = serde_json::json!({
+            "ff_time_aram": "08:00",
+            "ff_time_mayhem": "10:00.5",
+            "ff_lead_sec": 1.25,
+        });
+        let cfg = parse_config(&json.to_string()).unwrap();
+        assert_eq!(cfg.ff_time_aram, "07:58.75");
+        assert_eq!(cfg.ff_time_mayhem, "09:59.25");
+        assert_eq!(cfg.ff_lead_sec, 0.0);
+        // Written with lead 0: a reload keeps the same trigger time.
+        let again = parse_config(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(again.ff_time_aram, "07:58.75");
+        assert_eq!(again.ff_time_mayhem, "09:59.25");
+        let mut saved = again.clone();
+        saved.sanitize();
+        assert_eq!(saved.ff_time_aram, "07:58.75");
+    }
+
+    #[test]
+    fn test_ff_lead_merge_crosses_minutes_and_floors_at_zero() {
+        let mut cfg = AppConfig {
+            ff_time_aram: "03:00".to_string(),
+            ff_time_mayhem: "00:05".to_string(),
+            ff_lead_sec: 10.0,
+            ..AppConfig::default()
+        };
+        cfg.sanitize();
+        assert_eq!(cfg.ff_time_aram, "02:50");
+        assert_eq!(cfg.ff_time_mayhem, "00:00");
+        // Unparseable times use the poller's 8:00 fallback, as before.
+        let mut cfg = AppConfig {
+            ff_time_aram: "soon".to_string(),
+            ff_time_mayhem: "45:00".to_string(),
+            ff_lead_sec: 1.0,
+            ..AppConfig::default()
+        };
+        cfg.sanitize();
+        assert_eq!(cfg.ff_time_aram, "07:59");
+        // Out-of-range legacy values stay as they were, minus the lead.
+        assert_eq!(cfg.ff_time_mayhem, "44:59");
+        // No lead: the stored text is never rewritten.
+        let mut cfg = AppConfig { ff_time_aram: "8:0".to_string(), ..AppConfig::default() };
+        cfg.sanitize();
+        assert_eq!(cfg.ff_time_aram, "8:0");
+    }
+
+    #[test]
+    fn test_format_ff_time() {
+        assert_eq!(format_ff_time(480.0), "08:00");
+        assert_eq!(format_ff_time(479.0), "07:59");
+        assert_eq!(format_ff_time(478.5), "07:58.5");
+        assert_eq!(format_ff_time(3600.0), "60:00");
+        assert_eq!(format_ff_time(0.0), "00:00");
+        assert_eq!(parse_ff_time(&format_ff_time(478.7)), 478.7);
     }
 
     #[test]

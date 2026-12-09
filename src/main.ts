@@ -7,9 +7,12 @@ import {
   keepMinimizedFromConfig,
   modeScopeFromUI,
   modeSettingsPair,
-  syncAutomationDetails,
-  type AutomationMode,
+  modeNames,
+  legacyModeLines,
+  refreshAutomationPage,
+  splitValueLines,
 } from "./automationPage";
+import { choiceDialog } from "./dialogs";
 import { classifySaveError, type SaveResult } from "./saveResult";
 import { clampUiScalePercent, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
 import type { AssistPayload } from "./assist";
@@ -48,18 +51,18 @@ import {
   activeChkValues,
   activeSegValue,
   checkboxValue,
+  formatClock,
   initFormControls,
   initSaveFeedback,
   numberValue,
+  parseClock,
   queueSaveFeedback,
   setCheckbox,
-  setChkValues,
-  setRangeValue,
   setSegValue,
-  setTextInput,
+  setStepperValue,
   showSaved,
+  stepperValue,
   takeSaveFeedback,
-  textValue,
 } from "./formControls";
 import {
   normalizeModeScope,
@@ -163,43 +166,117 @@ document.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest("[data-go]") as HTMLElement | null;
   if (!g?.dataset.go) return;
   go(g.dataset.go);
-  if (g.dataset.go === "auto") enterAutomation?.(g.dataset.autoTarget);
+  if (g.dataset.go === "auto") {
+    enterAutomation(g.dataset.autoTarget);
+    void askUpgradeChoices();
+  }
 });
 
 /* ---------- Generic Controls ---------- */
 initFormControls(debouncedSaveConfig, saveConfigImmediate);
 initSaveFeedback();
 
-/* ---------- Automation Mode Editor ---------- */
-let editMode: AutomationMode = "aram";
-const enterAutomation = initAutomationPage((mode) => {
-  if (mode === editMode) return;
-  state.modeSettings[editMode] = readModeSettingsFromUI();
-  editMode = mode;
-  writeModeSettingsToUI(state.modeSettings[editMode]);
+/* ---------- Automation Page ---------- */
+const enterAutomation = initAutomationPage(() => {
+  const groups = activeChkValues("cfgInviteGroups").length;
+  const people = activeChkValues("cfgInviteFriends").length;
+  const savedHidden = (saved: string[], shown: string[]) => saved.filter((v) => !shown.includes(v)).length;
+  return {
+    acceptDelay: stepperValue("cfgAcceptDelay", 2),
+    acceptNotify: activeSegValue("cfgAcceptNotify") || "sound",
+    inviteGroups: groups + savedHidden(savedInviteGroups, shownInviteGroups),
+    invitePeople: people + savedHidden(savedInvitePuuids, shownInvitePuuids),
+    primaryKey: primarySpellKeyFromUI(),
+    secondaryName: spellName(currentDefaultSecondarySpell()),
+    cardStrategy: activeSegValue("cardStrategy") || "highest_score",
+    cardAuto: activeSegValue("cardExec") === "auto",
+    benchDiff: stepperValue("cfgBenchDiff", 10),
+    benchAuto: activeSegValue("benchExec") === "auto",
+    tradeDiff: stepperValue("thAccept", 10),
+    friendPolicy: activeSegValue("friendTradePolicy") || "manual",
+    chatCount: chatMessages.length,
+    ffSeconds: stepperValue("cfgFfTime", 480),
+    ffSound: checkboxValue("cfgFfSound", true),
+    ffToast: checkboxValue("cfgFfToast", false),
+    ffClip: checkboxValue("cfgFfClip", false),
+  };
 }, debouncedSaveConfig);
 
-function advancedNumberValue(id: string, fallback: number): number {
-  const input = document.getElementById(id) as HTMLInputElement | null;
-  if (!input || !Number.isFinite(input.valueAsNumber)) return fallback;
-  const value = input.step === "1" ? Math.round(input.valueAsNumber) : input.valueAsNumber;
-  return Math.max(Number(input.min), Math.min(Number(input.max), value));
+// Every switch on the page saves; steppers and segmented buttons save through initFormControls.
+for (const id of ["p-auto", "advancedTiming"]) {
+  document.getElementById(id)?.addEventListener("change", (e) => {
+    const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement && t.type === "checkbox" && t.id !== "cfgMasterEnabled") debouncedSaveConfig();
+  });
+}
+
+/**
+ * ARAM and Mayhem values that differ in an upgraded file stay as they were
+ * (each mode reads its own) until the user picks one set here. Meanwhile the
+ * page edits the ARAM set and leaves the Mayhem set untouched.
+ */
+let modeValuesSplit = false;
+let storedFfTimeMayhem = "08:00";
+let upgradeAskedOnEntry = false;
+
+async function askUpgradeChoices() {
+  if (upgradeAskedOnEntry) return;
+  upgradeAskedOnEntry = true;
+  try {
+    if (modeValuesSplit) {
+      const lines = splitValueLines(
+        readModeSettingsFromUI(),
+        state.modeSettings.mayhem,
+        formatClock(stepperValue("cfgFfTime", 480)),
+        storedFfTimeMayhem,
+        spellName,
+      );
+      const pick = await choiceDialog("ARAM 與 Mayhem 的設定不同", lines.join("\n"), [
+        { label: "稍後", value: "later" },
+        { label: "沿用 Mayhem", value: "mayhem" },
+        { label: "沿用 ARAM", value: "aram" },
+      ]);
+      if (pick === "aram" || pick === "mayhem") {
+        const kept = pick === "aram" ? readModeSettingsFromUI() : { ...state.modeSettings.mayhem };
+        const ff = pick === "aram" ? formatClock(stepperValue("cfgFfTime", 480)) : storedFfTimeMayhem;
+        modeValuesSplit = false;
+        state.modeSettings = { aram: { ...kept }, mayhem: { ...kept } };
+        writeModeSettingsToUI(kept);
+        setStepperValue("cfgFfTime", parseClock(ff) ?? 480);
+        if (await saveConfigImmediate()) addLog("act", "已統一 ARAM 與 Mayhem 設定", `沿用 ${pick === "aram" ? "ARAM" : "Mayhem"}`);
+      }
+    }
+    const scope = modeScopeFromUI();
+    if (Object.keys(scope.feature_mode_overrides).length > 0) {
+      const pick = await choiceDialog("統一自動化模式", legacyModeLines(scope).join("\n"), [
+        { label: "稍後", value: "later" },
+        { label: `全部改用 ${modeNames(scope.mode_scope)}`, value: "apply" },
+      ]);
+      if (pick === "apply") {
+        applyModeScopeToUI({ mode_scope: scope.mode_scope, feature_mode_overrides: {} });
+        if (await saveConfigImmediate()) addLog("act", "已統一自動化模式", modeNames(scope.mode_scope));
+      }
+    }
+  } finally {
+    // Ask again the next time the page is opened, until both are settled.
+    setTimeout(() => { upgradeAskedOnEntry = false; }, 0);
+  }
 }
 
 function readModeSettingsFromUI(): ModeSettings {
   const reject = activeSegValue("rejTier");
   return {
     auto_card_select: checkboxValue("cfgAutoCard", true),
-    card_select_delay_sec: numberValue("cfgCardDelay", 1.5),
+    card_select_delay_sec: stepperValue("cfgCardDelay", 1.5),
     card_select_strategy: activeSegValue("cardStrategy") || "highest_score",
-    auto_card_execute: checkboxValue("cfgAutoCardExecute", false),
+    auto_card_execute: activeSegValue("cardExec") === "auto",
     auto_bench_swap: checkboxValue("cfgAutoBench", true),
-    auto_bench_execute: checkboxValue("cfgAutoBenchExecute", false),
-    bench_diff_threshold: numberValue("cfgBenchDiff", 10),
+    auto_bench_execute: activeSegValue("benchExec") === "auto",
+    bench_diff_threshold: stepperValue("cfgBenchDiff", 10),
     lock_stop_bench: checkboxValue("cfgLockStopBench", true),
-    stop_bench_remaining_sec: advancedNumberValue("cfgStopBenchRemaining", 5),
+    stop_bench_remaining_sec: stepperValue("cfgStopBenchRemaining", 5),
     auto_trade: checkboxValue("cfgAutoTrade", true),
-    trade_accept_diff: numberValue("thAccept", 10),
+    trade_accept_diff: stepperValue("thAccept", 10),
     trade_reject_tiers: REJECT_TIER_VALUES[reject] ?? ["本命"],
     friend_trade_policy: activeSegValue("friendTradePolicy") || "manual",
     default_secondary_spell: currentDefaultSecondarySpell(),
@@ -208,29 +285,29 @@ function readModeSettingsFromUI(): ModeSettings {
 
 function writeModeSettingsToUI(s: ModeSettings) {
   setCheckbox("cfgAutoCard", s.auto_card_select);
-  setRangeValue("cfgCardDelay", s.card_select_delay_sec);
+  setStepperValue("cfgCardDelay", s.card_select_delay_sec);
   setSegValue("cardStrategy", s.card_select_strategy);
-  setCheckbox("cfgAutoCardExecute", s.auto_card_execute);
+  setSegValue("cardExec", s.auto_card_execute ? "auto" : "suggest");
   setCheckbox("cfgAutoBench", s.auto_bench_swap);
-  setCheckbox("cfgAutoBenchExecute", s.auto_bench_execute);
-  setRangeValue("cfgBenchDiff", s.bench_diff_threshold);
+  setSegValue("benchExec", s.auto_bench_execute ? "auto" : "suggest");
+  setStepperValue("cfgBenchDiff", s.bench_diff_threshold);
   setCheckbox("cfgLockStopBench", s.lock_stop_bench);
-  setTextInput("cfgStopBenchRemaining", String(s.stop_bench_remaining_sec));
+  setStepperValue("cfgStopBenchRemaining", s.stop_bench_remaining_sec);
   setCheckbox("cfgAutoTrade", s.auto_trade);
-  setRangeValue("thAccept", s.trade_accept_diff);
+  setStepperValue("thAccept", s.trade_accept_diff);
   setSegValue("rejTier", rejectTiersToValue(s.trade_reject_tiers));
   setSegValue("friendTradePolicy", s.friend_trade_policy || "manual");
   renderDefaultSpellPicker();
   fillTradeOptions();
   renderTradeSim();
-  syncAutomationDetails();
+  refreshAutomationPage();
 }
 
 /* ---------- Summoner Spell Pickers ---------- */
 let defaultSpellTrayOpen = false;
 
 function currentDefaultSecondarySpell(): number {
-  const id = state.modeSettings[editMode].default_secondary_spell;
+  const id = state.modeSettings.aram.default_secondary_spell;
   return isSupportedSecondarySpell(id) ? id : DEFAULT_SECONDARY_SPELL_ID;
 }
 
@@ -266,8 +343,6 @@ function renderDefaultSpellPicker() {
     `<div class="spell-tray${defaultSpellTrayOpen ? " open" : ""}">${tray}</div>`;
 }
 
-let spellMemListOpen = false;
-
 /** Count line, expandable list of remembered champions, and the clear-all button state. */
 function renderSpellOverrideCount() {
   const el = document.getElementById("spellOverrideCountText");
@@ -275,17 +350,11 @@ function renderSpellOverrideCount() {
   const remembered = state.profileList
     .filter((c) => isSupportedSecondarySpell(c.secSpell))
     .sort((a, b) => a.n.localeCompare(b.n, "zh-Hant"));
-  el.textContent =
-    remembered.length > 0 ? `已記住 ${remembered.length} 位英雄` : "還沒有記住任何英雄（選角時在總覽或 LoL 用戶端改副技能就會記住）";
-  const toggle = document.getElementById("btnToggleSpellMemList");
+  el.textContent = `${remembered.length} 位`;
   const reset = document.getElementById("btnResetSpellOverrides") as HTMLButtonElement | null;
   const listEl = document.getElementById("spellMemList");
-  if (remembered.length === 0) spellMemListOpen = false;
-  toggle?.classList.toggle("empty", remembered.length === 0);
-  toggle?.setAttribute("aria-expanded", String(spellMemListOpen));
   if (reset) reset.disabled = remembered.length === 0;
   if (!listEl) return;
-  listEl.hidden = !spellMemListOpen;
   listEl.innerHTML = remembered
     .map(
       (c) => `<div class="spell-mem-row">${img(c.id, c.n)}<span class="nm">${escapeHtml(c.n)}</span>${spellIconHtml(
@@ -296,12 +365,6 @@ function renderSpellOverrideCount() {
     )
     .join("");
 }
-
-document.getElementById("btnToggleSpellMemList")?.addEventListener("click", () => {
-  if (!state.profileList.some((c) => isSupportedSecondarySpell(c.secSpell))) return;
-  spellMemListOpen = !spellMemListOpen;
-  renderSpellOverrideCount();
-});
 
 document.getElementById("spellMemList")?.addEventListener("click", (e) => {
   const btn = (e.target as HTMLElement).closest("[data-forget-spell]") as HTMLElement | null;
@@ -327,10 +390,12 @@ document.getElementById("cfgDefaultSpellPicker")?.addEventListener("click", (e) 
   if (!pick) return;
   const id = Number(pick.dataset.pickDefaultSpell);
   if (!isSupportedSecondarySpell(id)) return;
-  const changedMode = editMode;
-  state.modeSettings[changedMode].default_secondary_spell = id;
+  state.modeSettings.aram.default_secondary_spell = id;
+  if (!modeValuesSplit) state.modeSettings.mayhem.default_secondary_spell = id;
+  const changedMode = modeValuesSplit ? "aram" : state.liveMode;
   defaultSpellTrayOpen = false;
   renderDefaultSpellPicker();
+  refreshAutomationPage();
   renderOverviewColumns();
   void (async () => {
     await saveConfigImmediate();
@@ -480,34 +545,9 @@ initMatchHistory(renderTiers);
 // settings pages). The toggle settings themselves are unaffected.
 
 /* ---------- Config Persistence Triggers ---------- */
-const SAVE_ON_CHANGE_IDS = [
-  "cfgAutoCardExecute",
-  "cfgLockStopBench",
-  "cfgAutoBenchExecute",
-  "cfgFfTime",
-  "cfgFfTimeMayhem",
-  "cfgFfKillDiffThreshold",
-  "cfgStopBenchRemaining",
-  "cfgBenchRetryInterval",
-  "cfgChatDelay",
-  "cfgFfCooldownReminder",
-  "cfgCloseToTray",
-  "cfgAutoStart",
-  "cfgRememberSpells",
-  "cfgAcceptDelay",
-  "cfgAutoPlayAgain",
-  "cfgAutoStartQueue",
-  "cfgAutoHonorParty",
-  "cfgAutoAcceptInvites",
-];
+const SAVE_ON_CHANGE_IDS = ["cfgCloseToTray", "cfgAutoStart"];
 SAVE_ON_CHANGE_IDS.forEach((id) => {
-  const el = document.getElementById(id) as HTMLInputElement | null;
-  if (!el) return;
-  const handler = () => {
-    debouncedSaveConfig();
-  };
-  el.addEventListener("change", handler);
-  el.addEventListener("input", handler);
+  document.getElementById(id)?.addEventListener("change", () => debouncedSaveConfig());
 });
 document.getElementById("cfgMasterEnabled")?.addEventListener("change", () => {
   void saveConfigImmediate();
@@ -537,13 +577,7 @@ function renderChatMessages() {
     )
     .join("");
 
-  const sample = (chatMessages[0] || "").replace("{old}", "伊澤瑞爾").replace("{new}", "阿璃");
-  const preview = document.getElementById("msgPreview");
-  if (preview) {
-    preview.innerHTML = chatMessages.length
-      ? `預覽（伊澤瑞爾 → 阿璃）：<b>${escapeHtml(sample)}</b>`
-      : "沒有自訂訊息時將不會發話。";
-  }
+  refreshAutomationPage();
 }
 document.getElementById("msgs")?.addEventListener("click", (e) => {
   const d = (e.target as HTMLElement).closest("[data-del]") as HTMLElement | null;
@@ -602,15 +636,19 @@ async function loadInviteDirectory() {
     shownInviteGroups = dir.groups.map((g) => g.name);
     shownInvitePuuids = dir.friends.map((f) => f.puuid);
     renderInvitePicker(dir, savedInviteGroups, savedInvitePuuids);
-    setInviteStatus(`共 ${dir.friends.length} 位好友`);
+    setInviteStatus("");
   } catch (e) {
     // The backend rejects with a message string when LoL is not connected.
     const msg = String(e);
-    setInviteStatus(msg.includes("未連線") ? "LoL 用戶端未連線，連線後按「重新讀取好友」" : msg);
+    setInviteStatus(msg.includes("未連線") ? "LoL 用戶端未連線" : msg);
   }
 }
 document.getElementById("inviteReload")?.addEventListener("click", () => {
   void loadInviteDirectory();
+});
+// The sheet is where the list is used: fill it on open if no connect event did yet.
+document.querySelector('[data-sheet="invites"]')?.addEventListener("click", () => {
+  if (!inviteDirectory) void loadInviteDirectory();
 });
 document.getElementById("inviteSearch")?.addEventListener("input", (e) => {
   filterInviteFriends((e.target as HTMLInputElement).value);
@@ -618,7 +656,11 @@ document.getElementById("inviteSearch")?.addEventListener("input", (e) => {
 
 /* ---------- Config Persistence (Debounced) ---------- */
 function collectConfig(): AppConfig {
-  state.modeSettings[editMode] = readModeSettingsFromUI();
+  // One set of values for both modes, unless an upgraded file still holds
+  // two different sets the user has not chosen between (then Mayhem keeps its own).
+  state.modeSettings.aram = readModeSettingsFromUI();
+  if (!modeValuesSplit) state.modeSettings.mayhem = { ...state.modeSettings.aram };
+  const ffTime = formatClock(stepperValue("cfgFfTime", 480));
 
   // One shared ranking: both modes are written from the same list.
   const serializedProfile: ProfileItemConfig[] = state.profileList.map((c) => ({
@@ -641,11 +683,12 @@ function collectConfig(): AppConfig {
     remember_champion_spells: checkboxValue("cfgRememberSpells", true),
     primary_spell_key: primarySpellKeyFromUI(),
     auto_accept: checkboxValue("cfgAutoAccept", true),
-    accept_delay_sec: advancedNumberValue("cfgAcceptDelay", 2),
+    accept_delay_sec: stepperValue("cfgAcceptDelay", 2),
     // Rust rewrites accept_modes from the auto-accept row on save.
     accept_modes: rowModes(scope, "auto_accept"),
     mode_scope: scope.mode_scope,
     feature_mode_overrides: scope.feature_mode_overrides,
+    mode_model: loadedModeModel,
     accept_notify: activeSegValue("cfgAcceptNotify") || "sound",
     accept_minimize_client: checkboxValue("cfgKeepMinimized", false),
     champ_select_minimize_client: checkboxValue("cfgKeepMinimized", false),
@@ -658,21 +701,23 @@ function collectConfig(): AppConfig {
     aram_settings: { ...state.modeSettings.aram },
     mayhem_settings: { ...state.modeSettings.mayhem },
     auto_chat_on_swap: checkboxValue("cfgAutoChat", true),
-    chat_delay_sec: advancedNumberValue("cfgChatDelay", 1),
+    chat_delay_sec: stepperValue("cfgChatDelay", 1),
     chat_messages: [...chatMessages],
-    chat_on_accept_teammate: activeChkValues("cfgChatTriggers").includes("accept_teammate"),
-    chat_on_teammate_accept_mine: activeChkValues("cfgChatTriggers").includes("teammate_accept_mine"),
+    chat_on_accept_teammate: checkboxValue("cfgChatOnAccept", true),
+    chat_on_teammate_accept_mine: checkboxValue("cfgChatOnMine", true),
     ff_reminder: checkboxValue("cfgAutoFf", false),
-    ff_time_aram: textValue("cfgFfTime", "08:00"),
-    ff_time_mayhem: textValue("cfgFfTimeMayhem", "08:00"),
-    ff_kill_diff_threshold: advancedNumberValue("cfgFfKillDiffThreshold", 0),
+    ff_time_aram: ffTime,
+    ff_time_mayhem: modeValuesSplit ? storedFfTimeMayhem : ffTime,
+    // No longer shown; carried through unchanged so older builds read the same value.
+    ff_kill_diff_threshold: loadedFfKillDiff,
     ff_cooldown_reminder: checkboxValue("cfgFfCooldownReminder", false),
-    ff_copy_clipboard: activeChkValues("cfgFfMethods").includes("clipboard"),
-    ff_play_sound: activeChkValues("cfgFfMethods").includes("sound"),
-    ff_desktop_notify: activeChkValues("cfgFfMethods").includes("notification"),
-    ff_lead_sec: numberValue("cfgFfLead", 0),
-    bench_retry_interval_ms: advancedNumberValue("cfgBenchRetryInterval", 80),
-    manual_snipe_interval_ms: numberValue("cfgManualSnipeMs", 120),
+    ff_copy_clipboard: checkboxValue("cfgFfClip", false),
+    ff_play_sound: checkboxValue("cfgFfSound", true),
+    ff_desktop_notify: checkboxValue("cfgFfToast", false),
+    // Folded into the reminder time by the backend on load.
+    ff_lead_sec: 0,
+    bench_retry_interval_ms: stepperValue("cfgBenchRetryInterval", 80),
+    manual_snipe_interval_ms: stepperValue("cfgManualSnipeMs", 120),
     client_close_action: activeSegValue("cfgClientCloseAction") || "wait",
     close_to_tray: checkboxValue("cfgCloseToTray", true),
     auto_start: checkboxValue("cfgAutoStart", false),
@@ -687,6 +732,10 @@ function collectConfig(): AppConfig {
     active_ranking_save: state.activeRankingSave,
   };
 }
+
+/** Values the page no longer shows, written back as loaded. */
+let loadedFfKillDiff = 0;
+let loadedModeModel = 0;
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveQueue = Promise.resolve();
@@ -768,9 +817,8 @@ async function initLcuBackend() {
 
   await listen<string>("lcu-ff-alert", (event) => {
     if (!checkboxValue("cfgAutoFf", false)) return;
-    const methods = activeChkValues("cfgFfMethods");
-    if (methods.includes("sound")) playBeepAlert();
-    if (methods.includes("notification")) showDesktopNotification("⏰ 投降安全提醒", event.payload);
+    if (checkboxValue("cfgFfSound", true)) playBeepAlert();
+    if (checkboxValue("cfgFfToast", false)) showDesktopNotification("⏰ 投降安全提醒", event.payload);
     addLog("act", "⏰ 投降安全提醒", event.payload);
   });
 
@@ -876,7 +924,8 @@ function applyConfigToUI(cfg: AppConfig) {
   setCheckbox("cfgRememberSpells", cfg.remember_champion_spells ?? true);
   setSegValue("cfgPrimarySpellKey", (cfg.primary_spell_key || "D").toUpperCase() === "F" ? "F" : "D");
   setCheckbox("cfgAutoAccept", cfg.auto_accept ?? true);
-  setTextInput("cfgAcceptDelay", String(cfg.accept_delay_sec ?? 2));
+  setStepperValue("cfgAcceptDelay", cfg.accept_delay_sec ?? 2);
+  loadedModeModel = typeof cfg.mode_model === "number" ? cfg.mode_model : 0;
   applyModeScopeToUI(normalizeModeScope(cfg));
   setSegValue("cfgAcceptNotify", cfg.accept_notify || "sound");
   setCheckbox("cfgKeepMinimized", keepMinimizedFromConfig(cfg.accept_minimize_client, cfg.champ_select_minimize_client));
@@ -890,38 +939,29 @@ function applyConfigToUI(cfg: AppConfig) {
   if (inviteDirectory) renderInvitePicker(inviteDirectory, savedInviteGroups, savedInvitePuuids);
 
   state.modeSettings = modeSettingsPair(cfg.aram_settings, cfg.mayhem_settings);
-  writeModeSettingsToUI(state.modeSettings[editMode]);
+  const ffAram = cfg.ff_time_aram || cfg.ff_time_mayhem || "08:00";
+  storedFfTimeMayhem = cfg.ff_time_mayhem || ffAram;
+  modeValuesSplit = splitValueLines(state.modeSettings.aram, state.modeSettings.mayhem, ffAram, storedFfTimeMayhem).length > 0;
+  writeModeSettingsToUI(state.modeSettings.aram);
 
   setCheckbox("cfgAutoChat", cfg.auto_chat_on_swap ?? true);
-  setTextInput("cfgChatDelay", String(cfg.chat_delay_sec ?? 1));
+  setStepperValue("cfgChatDelay", cfg.chat_delay_sec ?? 1);
   if (Array.isArray(cfg.chat_messages)) {
     chatMessages = cfg.chat_messages;
     renderChatMessages();
   }
-  setChkValues(
-    "cfgChatTriggers",
-    [
-      (cfg.chat_on_accept_teammate ?? true) ? "accept_teammate" : "",
-      (cfg.chat_on_teammate_accept_mine ?? true) ? "teammate_accept_mine" : "",
-    ].filter(Boolean)
-  );
+  setCheckbox("cfgChatOnAccept", cfg.chat_on_accept_teammate ?? true);
+  setCheckbox("cfgChatOnMine", cfg.chat_on_teammate_accept_mine ?? true);
 
   setCheckbox("cfgAutoFf", cfg.ff_reminder ?? false);
-  setTextInput("cfgFfTime", cfg.ff_time_aram || cfg.ff_time_mayhem || "08:00");
-  setTextInput("cfgFfTimeMayhem", cfg.ff_time_mayhem || cfg.ff_time_aram || "08:00");
-  setTextInput("cfgFfKillDiffThreshold", String(cfg.ff_kill_diff_threshold ?? 0));
-  setRangeValue("cfgFfLead", cfg.ff_lead_sec ?? 0);
-  setTextInput("cfgBenchRetryInterval", String(cfg.bench_retry_interval_ms ?? 80));
-  setRangeValue("cfgManualSnipeMs", cfg.manual_snipe_interval_ms ?? 120);
+  setStepperValue("cfgFfTime", parseClock(ffAram) ?? 480);
+  loadedFfKillDiff = Number.isFinite(cfg.ff_kill_diff_threshold) ? cfg.ff_kill_diff_threshold : 0;
+  setStepperValue("cfgBenchRetryInterval", cfg.bench_retry_interval_ms ?? 80);
+  setStepperValue("cfgManualSnipeMs", cfg.manual_snipe_interval_ms ?? 120);
   setCheckbox("cfgFfCooldownReminder", cfg.ff_cooldown_reminder ?? false);
-  setChkValues(
-    "cfgFfMethods",
-    [
-      (cfg.ff_copy_clipboard ?? false) ? "clipboard" : "",
-      (cfg.ff_play_sound ?? true) ? "sound" : "",
-      (cfg.ff_desktop_notify ?? false) ? "notification" : "",
-    ].filter(Boolean)
-  );
+  setCheckbox("cfgFfClip", cfg.ff_copy_clipboard ?? false);
+  setCheckbox("cfgFfSound", cfg.ff_play_sound ?? true);
+  setCheckbox("cfgFfToast", cfg.ff_desktop_notify ?? false);
   setSegValue("cfgClientCloseAction", cfg.client_close_action || "wait");
   setCheckbox("cfgCloseToTray", cfg.close_to_tray ?? true);
   setCheckbox("cfgAutoStart", cfg.auto_start ?? false);
@@ -974,7 +1014,7 @@ function applyConfigToUI(cfg: AppConfig) {
   syncFlashPool();
   syncBattlePool();
   renderRankingSaveBar();
-  syncAutomationDetails();
+  refreshAutomationPage();
 }
 
 function updateConnectionUI(connected: boolean, port?: number) {
@@ -1179,7 +1219,7 @@ function notifyAccept() {
 fillTradeOptions();
 renderTiers();
 renderChatMessages();
-writeModeSettingsToUI(state.modeSettings[editMode]);
+writeModeSettingsToUI(state.modeSettings.aram);
 renderSpellOverrideCount();
 syncFlashPool();
 syncBattlePool();

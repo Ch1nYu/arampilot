@@ -340,11 +340,16 @@ pub(crate) async fn run_auto_bench_swap(
             tokio::time::sleep(std::time::Duration::from_millis(retry_ms)).await;
         }
 
-        if !app.state::<SharedConfig>().read().await.master_enabled {
-            abort_auto_bench_swap(
-                &app, &tracker, champion_id, token, "skip", "自動換角已停止", "自動化總開關已關閉",
-            )
-            .await;
+        // Before every send and retry: the switches or the modes may have
+        // changed while this job waited out the bench lock.
+        let queue_id = tracker.lock().await.current_queue_id;
+        let blocked = crate::modes::champ_job_block(
+            &*app.state::<SharedConfig>().read().await,
+            queue_id,
+            crate::modes::ChampJob::BenchSwap,
+        );
+        if let Some(why) = blocked {
+            abort_auto_bench_swap(&app, &tracker, champion_id, token, "skip", "自動換角已停止", why).await;
             return;
         }
 

@@ -37,11 +37,15 @@ export function initFormControls(onChange: () => void, onCommit: () => void = on
     c.addEventListener("click", (e) => {
       const b = (e.target as HTMLElement).closest("button");
       if (b) {
-        b.classList.toggle("on");
+        const on = b.classList.toggle("on");
+        b.setAttribute("aria-pressed", String(on));
+        const input = b.querySelector<HTMLInputElement>(".sw input");
+        if (input) input.checked = on;
         onChange();
       }
     })
   );
+  initSteppers(onChange);
   document.querySelectorAll("input[type=range]").forEach((r) => {
     const input = r as HTMLInputElement;
     const numBuddy =
@@ -164,8 +168,9 @@ export function initSaveFeedback() {
   const rememberHeading = (event: Event) => {
     if (!(event.target instanceof HTMLElement)) return;
     const page = event.target.closest("#p-auto, #p-settings");
-    if (!page || event.target.closest("#autoEditMode, .auto-nav, [data-go]")) return;
-    recentHeading = event.target.closest(".auto-feature, .auto-section, .card")?.querySelector("h2, h3")
+    if (!page || event.target.closest(".af-chev, [data-sheet], .af-sheet header, [data-go]")) return;
+    recentHeading = event.target.closest(".af-feat")?.querySelector<HTMLElement>(".af-ftitle")
+      ?? event.target.closest(".card")?.querySelector("h2, h3")
       ?? page.querySelector("h1");
     setTimeout(() => { recentHeading = null; }, 0);
   };
@@ -251,4 +256,131 @@ export function textValue(id: string, fallback: string): string {
   const el = document.getElementById(id) as HTMLInputElement | null;
   const v = el?.value.trim() || "";
   return v || fallback;
+}
+
+/* ---------- Stepper: [− value unit +] ---------- */
+
+export interface StepperSpec {
+  min: number;
+  max: number;
+  step: number;
+  /** Decimals shown for plain numbers. */
+  dp?: number;
+  /** Value is seconds shown as MM:SS. */
+  time?: boolean;
+}
+
+const roundNoise = (v: number) => Math.round(v * 1e6) / 1e6;
+
+/** `MM:SS` with the fractional seconds a legacy value may carry (mirror of `config::format_ff_time`). */
+export function formatClock(seconds: number): string {
+  const ms = Math.round(Math.max(0, seconds) * 1000);
+  const minutes = Math.floor(ms / 60000);
+  const rest = ms % 60000;
+  const secs = Math.floor(rest / 1000);
+  const frac = rest % 1000;
+  const base = `${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  return frac === 0 ? base : `${base}.${String(frac).padStart(3, "0").replace(/0+$/, "")}`;
+}
+
+/** Seconds from `MM:SS` (mirror of `config::parse_ff_time`), or null when it does not parse. */
+export function parseClock(raw: string): number | null {
+  const parts = raw.trim().split(":");
+  if (parts.length !== 2 || parts.some((p) => p.trim() === "")) return null;
+  const m = Number(parts[0]);
+  const s = Number(parts[1]);
+  return Number.isFinite(m) && Number.isFinite(s) && m >= 0 && s >= 0 ? m * 60 + s : null;
+}
+
+/** Text shown in a stepper; the exact value stays in `data-value`. */
+export function formatStepper(value: number, spec: StepperSpec): string {
+  if (spec.time) return formatClock(value);
+  return spec.dp ? value.toFixed(spec.dp) : String(Math.round(value));
+}
+
+/**
+ * One − / + press. A value outside the range (a legacy setting) is kept when
+ * the press would move it further out, and otherwise moves one step toward
+ * the range; it never snaps to the far end.
+ */
+export function stepStepper(value: number, dir: 1 | -1, spec: StepperSpec): number {
+  if (dir > 0 && value >= spec.max) return value;
+  if (dir < 0 && value <= spec.min) return value;
+  const next = roundNoise(value + dir * spec.step);
+  if (dir > 0 && value < spec.max) return Math.min(next, Math.max(spec.max, value));
+  return Math.max(next, Math.min(spec.min, value));
+}
+
+/** Typed entry: parsed and clamped into the range, or null to restore the old text. */
+export function parseStepperInput(raw: string, spec: StepperSpec): number | null {
+  const n = spec.time ? parseClock(raw) : Number(raw.trim());
+  if (n === null || !Number.isFinite(n) || raw.trim() === "") return null;
+  const clamped = Math.min(spec.max, Math.max(spec.min, n));
+  return spec.time ? roundNoise(clamped) : spec.dp ? clamped : Math.round(clamped);
+}
+
+function stepperSpec(el: HTMLElement): StepperSpec {
+  return {
+    min: Number(el.dataset.min ?? 0),
+    max: Number(el.dataset.max ?? 100),
+    step: Number(el.dataset.step ?? 1),
+    dp: el.dataset.dp ? Number(el.dataset.dp) : undefined,
+    time: el.dataset.time === "1",
+  };
+}
+
+function paintStepper(el: HTMLElement) {
+  const input = el.querySelector("input");
+  if (input) input.value = formatStepper(Number(el.dataset.value ?? 0), stepperSpec(el));
+}
+
+function commitStepper(el: HTMLElement, value: number, onChange: () => void) {
+  const changed = Number(el.dataset.value) !== value;
+  el.dataset.value = String(value);
+  paintStepper(el);
+  if (!changed) return;
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  onChange();
+}
+
+function initSteppers(onChange: () => void) {
+  document.querySelectorAll<HTMLElement>(".stepper").forEach((el) => {
+    const label = el.dataset.label ?? "";
+    const unit = el.dataset.unit ? `<small>${el.dataset.unit}</small>` : "";
+    el.innerHTML = `<button type="button" data-d="-1" tabindex="-1" aria-label="減少 ${label}">−</button>`
+      + `<label><input inputmode="decimal" aria-label="${label}">${unit}</label>`
+      + `<button type="button" data-d="1" tabindex="-1" aria-label="增加 ${label}">+</button>`;
+    const input = el.querySelector("input")!;
+    paintStepper(el);
+    const step = (dir: 1 | -1) => commitStepper(el, stepStepper(Number(el.dataset.value ?? 0), dir, stepperSpec(el)), onChange);
+    el.querySelectorAll<HTMLButtonElement>("button[data-d]").forEach((b) =>
+      b.addEventListener("click", () => step(b.dataset.d === "1" ? 1 : -1))
+    );
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        step(e.key === "ArrowUp" ? 1 : -1);
+      } else if (e.key === "Enter") {
+        input.blur();
+      }
+    });
+    input.addEventListener("change", (e) => {
+      e.stopPropagation();
+      const parsed = parseStepperInput(input.value, stepperSpec(el));
+      if (parsed === null) paintStepper(el);
+      else commitStepper(el, parsed, onChange);
+    });
+  });
+}
+
+export function setStepperValue(id: string, value: number) {
+  const el = document.getElementById(id);
+  if (!el || !Number.isFinite(value)) return;
+  el.dataset.value = String(value);
+  paintStepper(el);
+}
+
+export function stepperValue(id: string, fallback: number): number {
+  const v = Number(document.getElementById(id)?.dataset.value);
+  return Number.isFinite(v) ? v : fallback;
 }

@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { keepMinimizedFromConfig, modeSettingsPair } from "./automationPage";
+import {
+  featureSummaries,
+  keepMinimizedFromConfig,
+  legacyModeLines,
+  modeSettingsPair,
+  splitValueLines,
+  type SummaryInput,
+} from "./automationPage";
 import { defaultModeSettings } from "./modeSettings";
 // @ts-expect-error Vite supplies the HTML source for the binding checks below.
 import html from "../index.html?raw";
+
+const page = (html as string).split('id="p-auto"')[1].split("<!-- 英雄 -->")[0];
+const mainList = page.split('id="autoSheet"')[0];
 
 describe("automation compatibility", () => {
   it("keeps distinct ARAM and Mayhem settings and copies a legacy single mode", () => {
@@ -24,58 +34,150 @@ describe("automation compatibility", () => {
     expect(keepMinimizedFromConfig(false, true)).toBe(true);
   });
 
-  it("retains a unique control for every existing automation and summoner spell binding", () => {
+  it("has exactly one control for every automation binding", () => {
     const bindings = [
-      "cfgAutoAccept", "cfgAcceptDelay", "cfgModeScope", "cfgAcceptNotify", "cfgKeepMinimized",
-      "autoEditMode", "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoHonorParty",
-      "cfgAutoAcceptInvites", "cfgInviteGroups", "cfgInviteFriends", "inviteSearch",
-      "inviteStatus", "inviteReload", "cfgAutoCard", "cardStrategy", "cfgAutoCardExecute",
-      "cfgCardDelay", "cfgAutoBench", "cfgBenchDiff", "cfgLockStopBench", "cfgAutoBenchExecute",
-      "cfgManualSnipeMs", "cfgAutoTrade", "thAccept", "rejTier", "friendTradePolicy",
-      "cfgAutoChat", "cfgChatTriggers", "msgs", "msgIn", "msgAdd", "msgPreview", "cfgAutoFf",
-      "cfgFfTime", "cfgFfLead", "cfgFfMethods", "cfgFfCooldownReminder", "simMine",
-      "simOffer", "simIsFriend", "verdict", "cfgAutoSpells", "cfgPrimarySpellKey",
-      "cfgDefaultSpellPicker", "cfgRememberSpells", "btnToggleSpellMemList",
+      "cfgMasterEnabled", "cfgModeScope", "cfgAutoAccept", "cfgAcceptDelay", "cfgAcceptNotify", "cfgKeepMinimized",
+      "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoHonorParty", "cfgAutoAcceptInvites", "cfgInviteGroups",
+      "cfgInviteFriends", "inviteSearch", "inviteStatus", "inviteReload", "cfgAutoCard", "cardStrategy", "cardExec",
+      "cfgCardDelay", "cfgAutoBench", "cfgBenchDiff", "cfgLockStopBench", "benchExec", "cfgAutoTrade", "thAccept",
+      "rejTier", "friendTradePolicy", "cfgAutoChat", "cfgChatOnAccept", "cfgChatOnMine", "msgs", "msgIn", "msgAdd",
+      "cfgAutoFf", "cfgFfTime", "cfgFfSound", "cfgFfToast", "cfgFfClip", "cfgFfCooldownReminder", "cfgAutoSpells",
+      "cfgPrimarySpellKey", "cfgDefaultSpellPicker", "cfgRememberSpells", "btnToggleSpellMemList",
       "spellOverrideCountText", "btnResetSpellOverrides", "spellMemList",
     ];
-    const page = (html as string).split('id="p-auto"')[1].split("<!-- 英雄 -->")[0];
-    const ids = [...page.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
-    for (const id of bindings) expect(ids.filter((found) => found === id), id).toHaveLength(1);
-    for (const [, gate] of page.matchAll(/data-gate="([^"]+)"/g)) expect(ids, gate).toContain(gate);
-    expect(page).not.toContain('id="acceptOtherMode"');
-    expect(page).toContain('id="cfgFfTimeMayhem"');
+    const ids = [...(html as string).matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+    const pageIds = [...page.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+    for (const id of bindings) {
+      expect(ids.filter((found) => found === id), id).toHaveLength(1);
+      expect(pageIds, id).toContain(id);
+    }
+    // Timing knobs live on the settings page; the trade check on the hero page.
+    for (const id of ["cfgManualSnipeMs", "cfgBenchRetryInterval", "cfgStopBenchRemaining", "cfgChatDelay"]) {
+      expect(pageIds, id).not.toContain(id);
+      expect(ids.filter((found) => found === id), id).toHaveLength(1);
+    }
+    for (const id of ["simMine", "simOffer", "simIsFriend", "verdict"]) {
+      expect(pageIds, id).not.toContain(id);
+      expect(ids, id).toContain(id);
+    }
     expect(html).toContain('data-go="auto" data-auto-target="auto-spells"');
   });
 
-  const page = (html as string).split('id="p-auto"')[1].split("<!-- 英雄 -->")[0];
-  const section = (id: string) => page.split(`id="${id}"`)[1].split('<section class="auto-section')[0];
-
-  it("puts the global mode row in the header and the edit mode in champ select", () => {
-    const head = page.split('<nav class="auto-nav"')[0];
-    expect(head).toContain('id="cfgModeScope"');
-    expect(head).not.toContain('id="autoEditMode"');
-    expect(section("auto-select")).toContain('id="autoEditMode"');
-    const chips = [...head.split('id="cfgModeScope"')[1].split("</span>")[0].matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
+  it("has one mode control, five chips, and none of the removed controls", () => {
+    expect(page.match(/id="cfgModeScope"/g)).toHaveLength(1);
+    const chips = [...page.split('id="cfgModeScope"')[1].split("</div>")[0].matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
     expect(chips).toEqual(["aram", "mayhem", "normal", "arena", "other"]);
+    for (const gone of ["autoEditMode", "data-scope-row", "data-scope-toggle", "cfgFfTimeMayhem", "cfgFfLead",
+      "cfgFfKillDiffThreshold", "auto-advanced", "auto-nav", 'type="range"']) {
+      expect(html, gone).not.toContain(gone);
+    }
   });
 
-  it("keeps pre-match and post-game free of hint text, ranked chips and the timing fold", () => {
-    for (const id of ["auto-before", "auto-after"]) {
-      const body = section(id);
-      expect(body, id).not.toContain('class="hint"');
-      expect(body, id).not.toContain("auto-advanced");
-      expect(body, id).not.toMatch(/僅 ?ARAM|只在 ARAM|積分|ranked/);
+  it("puts party invites above the mode chips and every mode-governed group below", () => {
+    const [aboveChips, belowChips] = mainList.split('id="cfgModeScope"');
+    expect(aboveChips).toContain('id="cfgAutoAcceptInvites"');
+    for (const id of ["auto-before", "auto-select", "auto-game", "auto-after"]) {
+      expect(aboveChips, id).not.toContain(`id="${id}"`);
+      expect(belowChips, id).toContain(`id="${id}"`);
     }
-    expect(page.split('<nav class="auto-nav"')[0]).not.toMatch(/積分|class="hint"/);
   });
 
-  it("gives every override toggle its own collapsed chip panel", () => {
-    const rows = [...page.matchAll(/data-scope-toggle="([^"]+)"/g)].map((m) => m[1]);
-    expect(rows).toEqual(["auto_accept", "minimize_client", "auto_honor_party", "auto_play_again", "auto_start_queue"]);
-    for (const row of rows) {
-      expect(page, row).toContain(`aria-controls="scope-${row}"`);
-      expect(page, row).toMatch(new RegExp(`id="scope-${row}" hidden><span class="chk scope-chips" data-scope-row="${row}"`));
+  it("has no helper text, effective-mode tags or ranked anywhere on the page", () => {
+    expect(page).not.toMatch(/class="(hint|note|card-desc)"/);
+    expect(page).not.toMatch(/積分|ranked|僅 ?ARAM|ARAM · Mayhem/);
+    expect(page).not.toMatch(/\stitle="/);
+    const labels = [...mainList.matchAll(/class="af-glabel">([^<]+)</g)].map((m) => m[1]);
+    expect(labels).toEqual(["組隊", "配對前", "選角", "遊戲中", "賽後"]);
+  });
+
+  it("gives every feature row a switch, and rows with parameters a chevron bound to them", () => {
+    const feats = mainList.split('<div class="af-feat"').slice(1);
+    expect(feats).toHaveLength(12);
+    for (const feat of feats) {
+      const id = feat.match(/^ id="([^"]+)"/)?.[1] ?? "";
+      expect(feat, id).toMatch(/class="sw"><input type="checkbox"/);
+      const chev = feat.match(/aria-controls="(pp-[^"]+)"/)?.[1];
+      if (feat.includes("data-toggle")) {
+        expect(chev, id).toBeDefined();
+        expect(feat, id).toContain(`id="${chev}" hidden`);
+        expect(feat, id).toContain('aria-expanded="false"');
+      } else {
+        expect(chev, id).toBeUndefined();
+        expect(feat, id).toContain("af-chev-sp");
+      }
     }
-    expect(page).toMatch(/id="g-invite-panel" hidden/);
+  });
+});
+
+const input: SummaryInput = {
+  acceptDelay: 0.6,
+  acceptNotify: "sound",
+  inviteGroups: 2,
+  invitePeople: 5,
+  primaryKey: "D",
+  secondaryName: "雪球",
+  cardStrategy: "highest_score",
+  cardAuto: true,
+  benchDiff: 2,
+  benchAuto: true,
+  tradeDiff: 5,
+  friendPolicy: "auto_accept",
+  chatCount: 3,
+  ffSeconds: 479,
+  ffSound: true,
+  ffToast: false,
+  ffClip: false,
+};
+
+describe("feature summaries", () => {
+  it("shows the current values instead of helper text", () => {
+    expect(featureSummaries(input)).toEqual({
+      accept: "0.6 秒 · 提示音",
+      invite: "2 組 · 5 人",
+      spells: "D 閃現 · 雪球",
+      card: "最高分 · 自動選",
+      bench: "2 分 · 自動換",
+      trade: "5 分 · 好友同意",
+      chat: "3 則",
+      ff: "07:59 · 提示音",
+    });
+  });
+
+  it("covers empty choices and legacy fractional reminder times", () => {
+    const sums = featureSummaries({
+      ...input,
+      inviteGroups: 0,
+      invitePeople: 0,
+      cardAuto: false,
+      ffSound: false,
+      ffSeconds: 478.75,
+      acceptDelay: 2,
+    });
+    expect(sums.invite).toBe("未選好友");
+    expect(sums.card).toBe("最高分 · 只建議");
+    expect(sums.ff).toBe("07:58.75 · 無提示");
+    expect(sums.accept).toBe("2 秒 · 提示音");
+  });
+});
+
+describe("upgrade dialogs", () => {
+  it("lists only the ARAM / Mayhem values that differ", () => {
+    const aram = defaultModeSettings();
+    expect(splitValueLines(aram, { ...aram }, "08:00", "08:00")).toEqual([]);
+    const mayhem = { ...aram, auto_card_execute: true, trade_reject_tiers: [] };
+    expect(splitValueLines(aram, mayhem, "08:00", "07:30")).toEqual([
+      "選卡執行：ARAM 只建議 ／ Mayhem 自動",
+      "絕不換出：ARAM 本命 ／ Mayhem 不限",
+      "投降提醒時間：ARAM 08:00 ／ Mayhem 07:30",
+    ]);
+  });
+
+  it("names each legacy per-feature rule and the mode row", () => {
+    expect(
+      legacyModeLines({
+        mode_scope: ["aram", "mayhem"],
+        feature_mode_overrides: { auto_accept: ["aram", "mayhem", "normal", "arena", "other"] },
+      }),
+    ).toEqual(["自動接受對戰：ARAM、Mayhem、一般、競技場、其他", "其他功能：ARAM、Mayhem"]);
   });
 });

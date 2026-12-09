@@ -1,14 +1,10 @@
-import { isImeKey } from "./keyboard";
+// Automation page: one feature list with a value summary per row, a chevron
+// that expands one row's parameters at a time, and a side sheet for the
+// collections (friends, remembered spells, chat lines).
+
 import type { ModeSettings } from "./types";
-import {
-  ROW_SUPPORTED,
-  normalizeModeSettings,
-  rowModes,
-  toggleRowMode,
-  toggleScopeMode,
-  type ModeRow,
-  type ModeScopeState,
-} from "./modeSettings";
+import { ROW_SUPPORTED, normalizeModeSettings, toggleScopeMode, type ModeRow, type ModeScopeState } from "./modeSettings";
+import { formatClock } from "./formControls";
 
 export type AutomationMode = "aram" | "mayhem";
 
@@ -23,6 +19,126 @@ export function modeSettingsPair(aram?: ModeSettings, mayhem?: ModeSettings): Re
 export function keepMinimizedFromConfig(afterAccept?: boolean, inChampSelect?: boolean): boolean {
   return Boolean(afterAccept) || Boolean(inChampSelect);
 }
+
+/* ---------- Summaries (pure) ---------- */
+
+const NOTIFY_LABEL: Record<string, string> = { mute: "靜音", sound: "提示音", notification: "系統通知" };
+const STRATEGY_LABEL: Record<string, string> = { highest_score: "最高分", only_top_tiers: "本命 / 愛角" };
+const FRIEND_LABEL: Record<string, string> = { manual: "好友手動", auto_accept: "好友同意", same_as_stranger: "好友同路人規則" };
+
+const trimNumber = (v: number, dp = 1) => String(Math.round(v * 10 ** dp) / 10 ** dp);
+
+export interface SummaryInput {
+  acceptDelay: number;
+  acceptNotify: string;
+  inviteGroups: number;
+  invitePeople: number;
+  primaryKey: string;
+  secondaryName: string;
+  cardStrategy: string;
+  cardAuto: boolean;
+  benchDiff: number;
+  benchAuto: boolean;
+  tradeDiff: number;
+  friendPolicy: string;
+  chatCount: number;
+  ffSeconds: number;
+  ffSound: boolean;
+  ffToast: boolean;
+  ffClip: boolean;
+}
+
+/** The value line shown at the right of each feature row. */
+export function featureSummaries(v: SummaryInput): Record<string, string> {
+  const ffWays = [v.ffSound && "提示音", v.ffToast && "通知", v.ffClip && "複製"].filter(Boolean).join("、");
+  const invite = [v.inviteGroups > 0 && `${v.inviteGroups} 組`, v.invitePeople > 0 && `${v.invitePeople} 人`]
+    .filter(Boolean)
+    .join(" · ");
+  return {
+    accept: `${trimNumber(v.acceptDelay)} 秒 · ${NOTIFY_LABEL[v.acceptNotify] ?? NOTIFY_LABEL.sound}`,
+    invite: invite || "未選好友",
+    spells: `${v.primaryKey} 閃現 · ${v.secondaryName}`,
+    card: `${STRATEGY_LABEL[v.cardStrategy] ?? STRATEGY_LABEL.highest_score} · ${v.cardAuto ? "自動選" : "只建議"}`,
+    bench: `${v.benchDiff} 分 · ${v.benchAuto ? "自動換" : "只建議"}`,
+    trade: `${v.tradeDiff} 分 · ${FRIEND_LABEL[v.friendPolicy] ?? FRIEND_LABEL.manual}`,
+    chat: `${v.chatCount} 則`,
+    ff: `${formatClock(v.ffSeconds)} · ${ffWays || "無提示"}`,
+  };
+}
+
+/* ---------- Upgrade checks (pure) ---------- */
+
+const MODE_NAMES: Record<string, string> = { aram: "ARAM", mayhem: "Mayhem", normal: "一般", arena: "競技場", other: "其他" };
+export const modeNames = (list: string[]) => (list.length ? list.map((m) => MODE_NAMES[m] ?? m).join("、") : "無");
+
+const ROW_LABEL: Record<ModeRow, string> = {
+  auto_accept: "自動接受對戰",
+  minimize_client: "保持 LoL 縮小",
+  auto_honor_party: "按讚組排隊友",
+  auto_play_again: "跳過結算回大廳",
+  auto_start_queue: "房主自動開始配對",
+  champ_select: "選角",
+  ff_reminder: "投降提醒",
+};
+
+/** Lines for the one-time "unify modes" dialog: each legacy per-feature rule, then the mode row. */
+export function legacyModeLines(state: ModeScopeState): string[] {
+  const rows = (Object.keys(ROW_SUPPORTED) as ModeRow[]).filter((row) => state.feature_mode_overrides[row]);
+  return [
+    ...rows.map((row) => `${ROW_LABEL[row]}：${modeNames(state.feature_mode_overrides[row] ?? [])}`),
+    `其他功能：${modeNames(state.mode_scope)}`,
+  ];
+}
+
+const SPLIT_FIELDS: [keyof ModeSettings, string][] = [
+  ["auto_card_select", "開局選卡"],
+  ["card_select_strategy", "選卡策略"],
+  ["auto_card_execute", "選卡執行"],
+  ["card_select_delay_sec", "選卡等待"],
+  ["auto_bench_swap", "板凳換角"],
+  ["auto_bench_execute", "板凳執行"],
+  ["bench_diff_threshold", "板凳分差門檻"],
+  ["lock_stop_bench", "鎖定的英雄不換出"],
+  ["stop_bench_remaining_sec", "最後幾秒停止搶角"],
+  ["auto_trade", "隊友換角"],
+  ["trade_accept_diff", "接受分差"],
+  ["trade_reject_tiers", "絕不換出"],
+  ["friend_trade_policy", "好友發起時"],
+  ["default_secondary_spell", "預設副技能"],
+];
+
+function showSplitValue(key: keyof ModeSettings, value: unknown, spellName: (id: number) => string): string {
+  if (typeof value === "boolean") {
+    if (key === "auto_card_execute" || key === "auto_bench_execute") return value ? "自動" : "只建議";
+    return value ? "開" : "關";
+  }
+  if (key === "card_select_strategy") return STRATEGY_LABEL[String(value)] ?? String(value);
+  if (key === "friend_trade_policy") return (FRIEND_LABEL[String(value)] ?? String(value)).replace("好友", "");
+  if (key === "trade_reject_tiers") return Array.isArray(value) && value.length ? value.join("、") : "不限";
+  if (key === "default_secondary_spell") return spellName(Number(value));
+  return String(value);
+}
+
+/**
+ * Differences between the stored ARAM and Mayhem values (and reminder
+ * times), as `label：ARAM a ／ Mayhem b` lines. Empty when one set fits both.
+ */
+export function splitValueLines(
+  aram: ModeSettings,
+  mayhem: ModeSettings,
+  ffAram: string,
+  ffMayhem: string,
+  spellName: (id: number) => string = String,
+): string[] {
+  const lines = SPLIT_FIELDS.filter(([key]) => JSON.stringify(aram[key]) !== JSON.stringify(mayhem[key])).map(
+    ([key, label]) =>
+      `${label}：ARAM ${showSplitValue(key, aram[key], spellName)} ／ Mayhem ${showSplitValue(key, mayhem[key], spellName)}`,
+  );
+  if (ffAram !== ffMayhem) lines.push(`投降提醒時間：ARAM ${ffAram} ／ Mayhem ${ffMayhem}`);
+  return lines;
+}
+
+/* ---------- Mode chips ---------- */
 
 let scopeState: ModeScopeState = { mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} };
 
@@ -40,174 +156,156 @@ export function applyModeScopeToUI(state: ModeScopeState) {
   renderModeScope();
 }
 
-function paintChip(button: HTMLElement, on: boolean, disabled = false) {
-  button.classList.toggle("on", on);
-  button.setAttribute("aria-pressed", String(on));
-  if (button instanceof HTMLButtonElement) button.disabled = disabled;
-}
-
 function renderModeScope() {
   document.querySelectorAll<HTMLElement>("#cfgModeScope button").forEach((button) => {
-    paintChip(button, scopeState.mode_scope.includes(button.dataset.v ?? ""));
-  });
-  document.querySelectorAll<HTMLElement>("[data-scope-row]").forEach((group) => {
-    const row = group.dataset.scopeRow as ModeRow;
-    const supported = ROW_SUPPORTED[row] ?? [];
-    const modes = rowModes(scopeState, row);
-    group.querySelectorAll<HTMLElement>("button").forEach((button) => {
-      const mode = button.dataset.v ?? "";
-      paintChip(button, modes.includes(mode), !supported.includes(mode));
-    });
-  });
-  document.querySelectorAll<HTMLElement>("[data-scope-toggle]").forEach((toggle) => {
-    const row = toggle.dataset.scopeToggle as ModeRow;
-    const dot = toggle.querySelector<HTMLElement>(".advanced-dot");
-    if (dot) dot.hidden = !scopeState.feature_mode_overrides[row];
+    const on = scopeState.mode_scope.includes(button.dataset.v ?? "");
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
   });
 }
 
-export function syncAutomationDetails() {
-  document.querySelectorAll(".auto-advanced").forEach((details) => {
-    const dot = details.querySelector<HTMLElement>(".advanced-dot");
-    if (!dot) return;
-    dot.hidden = ![...details.querySelectorAll<HTMLElement>("[data-default-value]")].some((control) => {
-      const value = control instanceof HTMLInputElement
-        ? control.type === "checkbox" ? String(control.checked) : control.value
-        : String(control.classList.contains("on"));
-      return value !== control.dataset.defaultValue;
-    });
+/* ---------- Rows, summaries and sheets ---------- */
+
+let openFeature: string | null = null;
+let summaryInput: () => SummaryInput = () => {
+  throw new Error("automation page not initialised");
+};
+
+function setOpen(id: string | null) {
+  openFeature = id;
+  document.querySelectorAll<HTMLElement>("#p-auto .af-feat").forEach((feat) => {
+    const chev = feat.querySelector<HTMLElement>(".af-chev");
+    const params = feat.querySelector<HTMLElement>(".af-params");
+    if (!chev || !params) return;
+    const open = feat.id === id;
+    feat.classList.toggle("open", open);
+    chev.setAttribute("aria-expanded", String(open));
+    params.hidden = !open;
   });
 }
 
-function initModeScope(page: HTMLElement, onChange: () => void) {
+function segValue(id: string): string {
+  return document.querySelector<HTMLElement>(`#${id} .on`)?.dataset.v ?? "";
+}
+
+function checked(id: string): boolean {
+  return (document.getElementById(id) as HTMLInputElement | null)?.checked ?? false;
+}
+
+/** Repaint everything derived from the controls: summaries, off rows, conditional rows, master dim. */
+export function refreshAutomationPage() {
+  const page = document.getElementById("p-auto");
+  if (!page) return;
+  const sums = featureSummaries(summaryInput());
+  page.querySelectorAll<HTMLElement>("[data-sum]").forEach((el) => {
+    el.textContent = sums[el.dataset.sum ?? ""] ?? "";
+  });
+  page.querySelectorAll<HTMLElement>(".af-feat").forEach((feat) => {
+    const sw = feat.querySelector<HTMLInputElement>(".af-fhead .sw input");
+    feat.classList.toggle("off", !!sw && !sw.checked);
+  });
+  page.querySelectorAll<HTMLElement>("[data-when]").forEach((row) => {
+    const [id, value] = (row.dataset.when ?? "").split(":");
+    row.hidden = value === undefined ? !checked(id) : segValue(id) !== value;
+  });
+  document.getElementById("autoBody")?.classList.toggle("off-all", !checked("cfgMasterEnabled"));
+}
+
+let sheetReturnFocus: HTMLElement | null = null;
+
+function openSheet(name: string, from: HTMLElement | null) {
+  const sheet = document.getElementById("autoSheet");
+  const title = document.getElementById("autoSheetTitle");
+  if (!sheet || !title) return;
+  sheet.querySelectorAll<HTMLElement>(".af-sheet-panel").forEach((panel) => {
+    panel.hidden = panel.dataset.panel !== name;
+    if (!panel.hidden) title.textContent = panel.dataset.title ?? "";
+  });
+  sheetReturnFocus = from;
+  sheet.hidden = false;
+  const scrim = document.getElementById("autoScrim");
+  if (scrim) scrim.hidden = false;
+  document.getElementById("autoSheetClose")?.focus();
+}
+
+export function closeAutomationSheet() {
+  const sheet = document.getElementById("autoSheet");
+  if (!sheet || sheet.hidden) return;
+  sheet.hidden = true;
+  const scrim = document.getElementById("autoScrim");
+  if (scrim) scrim.hidden = true;
+  sheetReturnFocus?.focus();
+  sheetReturnFocus = null;
+}
+
+function trapSheetTab(e: KeyboardEvent, sheet: HTMLElement) {
+  const focusables = [...sheet.querySelectorAll<HTMLElement>("button, input, [tabindex]:not([tabindex='-1'])")].filter(
+    (el) => el.offsetParent !== null && !(el as HTMLButtonElement).disabled,
+  );
+  if (focusables.length === 0) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+/**
+ * Wire the page. `input` reads the current control values for the summaries;
+ * `onChange` saves. Returns `enterAutomation(id?)`, which collapses every row
+ * or, given a feature id, opens that row and scrolls it into view.
+ */
+export function initAutomationPage(input: () => SummaryInput, onChange: () => void) {
+  summaryInput = input;
+  const page = document.getElementById("p-auto");
+  if (!page) return () => {};
+
   page.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-    const toggle = target.closest<HTMLButtonElement>(".scope-toggle");
-    if (toggle) {
-      const panel = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
-      const open = toggle.getAttribute("aria-expanded") !== "true";
-      toggle.setAttribute("aria-expanded", String(open));
-      if (panel) panel.hidden = !open;
+    const chip = target.closest<HTMLButtonElement>("#cfgModeScope button[data-v]");
+    if (chip) {
+      scopeState = toggleScopeMode(scopeState, chip.dataset.v ?? "");
+      renderModeScope();
+      onChange();
       return;
     }
-    const chip = target.closest<HTMLButtonElement>("button[data-v]");
-    if (!chip || chip.disabled) return;
-    const mode = chip.dataset.v ?? "";
-    if (chip.closest("#cfgModeScope")) {
-      scopeState = toggleScopeMode(scopeState, mode);
-    } else {
-      const row = chip.closest<HTMLElement>("[data-scope-row]")?.dataset.scopeRow as ModeRow | undefined;
-      if (!row) return;
-      scopeState = { ...scopeState, feature_mode_overrides: toggleRowMode(scopeState, row, mode) };
+    const sheetLink = target.closest<HTMLElement>("[data-sheet]");
+    if (sheetLink) {
+      openSheet(sheetLink.dataset.sheet ?? "", sheetLink);
+      return;
     }
-    renderModeScope();
-    onChange();
+    if (target.closest("#autoSheetClose") || target.id === "autoScrim") {
+      closeAutomationSheet();
+      return;
+    }
+    if (target.closest(".sw, .af-params")) return;
+    const head = target.closest<HTMLElement>(".af-fhead[data-toggle]");
+    const feat = head?.closest<HTMLElement>(".af-feat");
+    if (feat) setOpen(openFeature === feat.id ? null : feat.id);
   });
+  page.addEventListener("keydown", (event) => {
+    const sheet = document.getElementById("autoSheet");
+    if (!sheet || sheet.hidden) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeAutomationSheet();
+    } else if (event.key === "Tab") {
+      trapSheetTab(event, sheet);
+    }
+  });
+  for (const type of ["change", "click", "input"]) page.addEventListener(type, () => refreshAutomationPage());
+  document.getElementById("advancedTiming")?.addEventListener("change", () => refreshAutomationPage());
+  // The first paint waits for main.ts to load the config (applyConfigToUI).
   renderModeScope();
-}
-
-export function initAutomationPage(onMode: (mode: AutomationMode) => void, onChange: () => void) {
-  const page = document.getElementById("p-auto");
-  const nav = page?.querySelector("nav");
-  const scroll = page?.closest<HTMLElement>(".content");
-  if (!page || !nav || !scroll) return;
-  const links = [...nav.querySelectorAll<HTMLAnchorElement>("a[href^='#']")];
-  const sections = links.map((link) => document.getElementById(link.hash.slice(1)));
-  let highlighted = links.findIndex((link) => link.hasAttribute("aria-current"));
-  let navigation: { top: number; arrived: boolean } | undefined;
-  let scrollFrame: number | undefined;
-  const selectSection = (index: number) => {
-    if (highlighted === index) return;
-    links[highlighted]?.removeAttribute("aria-current");
-    links[index]?.setAttribute("aria-current", "location");
-    highlighted = index;
-  };
-  const highlightSection = () => {
-    scrollFrame = undefined;
-    if (!page.classList.contains("on")) return;
-    if (navigation) {
-      // A short final section can make multiple anchors share the same scroll destination.
-      if (Math.abs(scroll.scrollTop - navigation.top) <= 1) {
-        navigation.arrived = true;
-        return;
-      }
-      if (!navigation.arrived) return;
-      // A scrollbar drag can scroll without sending wheel or keyboard events to the page.
-      navigation = undefined;
-    }
-    const top = nav.getBoundingClientRect().bottom + 28;
-    let current = 0;
-    sections.forEach((section, index) => {
-      if (section && section.getBoundingClientRect().top <= top) current = index;
-    });
-    if (scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1) {
-      current = links.length - 1;
-    }
-    selectSection(current);
-  };
-  const scheduleHighlight = () => {
-    if (scrollFrame === undefined && page.classList.contains("on")) {
-      scrollFrame = requestAnimationFrame(highlightSection);
-    }
-  };
-  const releaseSelection = () => {
-    if (!navigation || !page.classList.contains("on")) return;
-    navigation = undefined;
-    scheduleHighlight();
-  };
-  scroll.addEventListener("scroll", scheduleHighlight, { passive: true });
-  scroll.addEventListener("wheel", (event) => {
-    if (event.deltaY !== 0 && !event.ctrlKey) releaseSelection();
-  }, { passive: true });
-  scroll.addEventListener("touchmove", releaseSelection, { passive: true });
-  document.addEventListener("keydown", (event) => {
-    if (event.defaultPrevented || isImeKey(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (!(event.target instanceof Element) || event.target.closest("input, textarea, select, [contenteditable]")) return;
-    if (event.key === " " && event.target.closest("button, summary")) return;
-    if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) releaseSelection();
-  });
-
-  const jump = (target: HTMLElement, index: number, smooth: boolean) => {
-    const margin = parseFloat(getComputedStyle(target).scrollMarginBlockStart) || 0;
-    const offset = target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientTop;
-    const top = Math.max(0, Math.min(scroll.scrollTop + offset - margin, scroll.scrollHeight - scroll.clientHeight));
-    navigation = { top, arrived: Math.abs(scroll.scrollTop - top) <= 1 };
-    selectSection(index);
-    target.focus({ preventScroll: true });
-    const animate = smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scroll.scrollTo({ top, behavior: animate ? "smooth" : "instant" });
-  };
-  links.forEach((link, index) => link.addEventListener("click", (event) => {
-    const section = sections[index];
-    if (!section) return;
-    event.preventDefault();
-    jump(section, index, true);
-  }));
-
-  document.getElementById("autoEditMode")?.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest("button");
-    const mode = button?.dataset.v;
-    if (!button || (mode !== "aram" && mode !== "mayhem")) return;
-    button.parentElement?.querySelectorAll("button").forEach((choice) => {
-      choice.classList.toggle("on", choice === button);
-      choice.setAttribute("aria-pressed", String(choice === button));
-    });
-    onMode(mode);
-  });
-  document.getElementById("cfgKeepMinimized")?.addEventListener("change", onChange);
-  initModeScope(page, onChange);
-  for (const type of ["input", "change", "click"]) {
-    page.addEventListener(type, syncAutomationDetails);
-  }
 
   return (id?: string) => {
+    closeAutomationSheet();
     const target = id ? document.getElementById(id) : null;
-    const section = target?.closest(".auto-section");
-    const index = sections.findIndex((item) => item !== null && item === section);
-    if (target && index >= 0) jump(target, index, false);
-    else {
-      navigation = undefined;
-      selectSection(0);
-    }
+    setOpen(target?.classList.contains("af-feat") ? target.id : null);
+    if (target) target.scrollIntoView({ block: "center" });
   };
 }

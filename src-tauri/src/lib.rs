@@ -530,6 +530,16 @@ async fn get_app_config(state: State<'_, SharedConfig>) -> Result<AppConfig, Str
     Ok(state.read().await.clone())
 }
 
+/// Run an imported JSON file through the same upgrade as a file loaded at
+/// startup (mode rows, ARAM / Mayhem fill-in, reminder lead), so an import
+/// can never widen an automation that the old file kept narrow.
+#[tauri::command]
+fn normalize_config_json(json: String) -> Result<AppConfig, String> {
+    let mut cfg = config::parse_config(&json).map_err(|e| e.to_string())?;
+    cfg.sanitize();
+    Ok(cfg)
+}
+
 /// `save_app_config` error. `kind` lets the frontend tell the outcomes apart
 /// without matching on text; `message` is exactly what it logs.
 #[derive(Debug, serde::Serialize)]
@@ -548,6 +558,8 @@ async fn save_app_config(
     new_config: AppConfig,
 ) -> Result<(), SaveConfigError> {
     let mut sanitized = new_config;
+    // The page edits the current mode model; a save is never an old file.
+    sanitized.mode_model = modes::MODE_MODEL;
     sanitized.sanitize();
     sanitized.automation_paused = !sanitized.master_enabled;
     // Hold the config write lock through the file write, so a tray toggle
@@ -560,8 +572,10 @@ async fn save_app_config(
         sanitized.master_enabled = false;
     }
     let auto_start_changed = live.auto_start != sanitized.auto_start;
-    let start_reminder = !(live.master_enabled && live.ff_reminder)
-        && sanitized.master_enabled && sanitized.ff_reminder;
+    let reminder_changed = live.master_enabled != sanitized.master_enabled
+        || live.ff_reminder != sanitized.ff_reminder
+        || live.mode_scope != sanitized.mode_scope
+        || live.feature_mode_overrides != sanitized.feature_mode_overrides;
     *live = sanitized.clone();
     // Saves fire every few hundred ms while dragging; only touch the Run key
     // when the switch itself flips. Requested under the lock so requests keep
@@ -583,17 +597,11 @@ async fn save_app_config(
         );
     }
     sync_tray_checks(&app, &sanitized);
-    if start_reminder && last_phase().as_deref() == Some("InProgress") {
+    if reminder_changed && last_phase().as_deref() == Some("InProgress") {
         let lcu = app.state::<SharedLcu>().inner().clone();
         let poller = app.state::<Arc<LiveGamePoller>>().inner().clone();
         let config = state.inner().clone();
-        spawn(async move {
-            let queue = lcu.fetch_current_queue().await;
-            let cfg = config.read().await;
-            if last_phase().as_deref() == Some("InProgress") {
-                start_ff_poller(&lcu, &poller, &cfg, Some(queue)).await;
-            }
-        });
+        spawn(async move { sync_ff_poller(&lcu, &poller, &config).await });
     }
     saved.map_err(|err| match err {
         SaveError::LoadRefused => SaveConfigError::LoadRefused {
@@ -1929,7 +1937,9 @@ pub fn run() {
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
                     let cfg = config_for_alert.read().await.clone();
-                    if !(cfg.master_enabled && cfg.ff_reminder) {
+                    // Re-check at fire time: the switch or the modes may have
+                    // changed since the poller was armed.
+                    if !ff_game_queue().is_some_and(|queue| modes::ff_reminder_allowed(&cfg, queue)) {
                         continue;
                     }
                     if cfg.ff_copy_clipboard
@@ -2216,6 +2226,7 @@ pub fn run() {
             get_friend_directory,
             apply_summoner_spells,
             get_app_config,
+            normalize_config_json,
             save_app_config,
             get_active_account,
             backup_config_snapshot,
@@ -2254,6 +2265,38 @@ pub fn run() {
         });
 }
 
+/// Queue of the game the surrender reminder was last armed for, so an alert
+/// that fires later can re-check the modes the user has selected by then.
+static FF_GAME_QUEUE: std::sync::Mutex<Option<modes::QueueInfo>> = std::sync::Mutex::new(None);
+
+fn set_ff_game_queue(queue: Option<modes::QueueInfo>) {
+    *FF_GAME_QUEUE.lock().unwrap_or_else(|e| e.into_inner()) = queue;
+}
+
+fn ff_game_queue() -> Option<modes::QueueInfo> {
+    *FF_GAME_QUEUE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Start or stop the current game's reminder after a save changed its switch
+/// or modes. Stopping keeps the poller's per-game dedup, so turning a mode
+/// off and on again never repeats an alert this game already had.
+async fn sync_ff_poller(lcu: &SharedLcu, poller: &Arc<LiveGamePoller>, config: &SharedConfig) {
+    if last_phase().as_deref() != Some("InProgress") {
+        return;
+    }
+    let queue = lcu.fetch_current_queue().await;
+    let cfg = config.read().await.clone();
+    if last_phase().as_deref() != Some("InProgress") {
+        return;
+    }
+    if modes::ff_reminder_allowed(&cfg, queue) {
+        start_ff_poller(lcu, poller, &cfg, Some(queue)).await;
+    } else if poller.is_polling() {
+        set_ff_game_queue(Some(queue));
+        poller.stop_polling().await;
+    }
+}
+
 /// Arm the live-game poller when the reminder is enabled for the current queue.
 /// `known_queue_id` is the caller's lookup for this phase; `None` fetches it here.
 async fn start_ff_poller(
@@ -2269,12 +2312,14 @@ async fn start_ff_poller(
         Some(q) => q,
         None => lcu.fetch_current_queue().await,
     };
-    // Only run the 8:00 surrender reminder in ARAM or Mayhem (never in Practice Tool / Summoner's Rift).
-    if !modes::feature_allows(cfg, modes::Feature::FfReminder, queue.kind()) {
+    set_ff_game_queue(Some(queue));
+    // Only in the selected modes, and never outside ARAM / Mayhem.
+    if !modes::ff_reminder_allowed(cfg, queue) {
         return;
     }
     let time = if is_mayhem_queue(queue.id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
-    let seconds = (parse_ff_time(time) - cfg.ff_lead_sec).max(0.0);
+    // `ff_lead_sec` is folded into the times on load and on every save.
+    let seconds = config::parse_ff_time(time);
     Arc::clone(poller).start_polling(seconds, cfg.ff_cooldown_reminder);
 }
 
@@ -3049,16 +3094,6 @@ async fn handle_ux_state_request(
     });
 }
 
-/// Parse a `"MM:SS"` surrender reminder time into seconds (falls back to 8 minutes).
-fn parse_ff_time(raw: &str) -> f64 {
-    let mut parts = raw.split(':');
-    let minutes = parts.next().and_then(|v| v.trim().parse::<f64>().ok());
-    let seconds = parts.next().and_then(|v| v.trim().parse::<f64>().ok());
-    match (minutes, seconds) {
-        (Some(m), Some(s)) if m >= 0.0 && s >= 0.0 && parts.next().is_none() => m * 60.0 + s,
-        _ => 480.0,
-    }
-}
 
 /// Milliseconds since the Unix epoch, or `0` if the system clock is before it.
 fn now_epoch_ms() -> i64 {
@@ -3271,6 +3306,11 @@ async fn handle_champ_select_event(
         tr.last_bench_verdict = Some(
             "非 ARAM／Mayhem 模式（如練習工具／召喚峽谷），已停用選角與技能自動化".to_string(),
         );
+        emit_champ_select_state(app_handle, &tr);
+        return;
+    }
+    if !modes::feature_allows(&config, modes::Feature::ChampSelect, modes::queue_kind(queue_id, false)) {
+        tr.last_bench_verdict = Some("這個模式不在自動化範圍，已停用選角與技能自動化".to_string());
         emit_champ_select_state(app_handle, &tr);
         return;
     }
@@ -3500,7 +3540,20 @@ async fn handle_champ_select_event(
                                 }
                             }
 
-                            if !config_auto.read().await.master_enabled {
+                            // The switches or the modes may have changed during the wait.
+                            if let Some(why) = modes::champ_job_block(
+                                &*config_auto.read().await,
+                                queue_id,
+                                modes::ChampJob::CardPick,
+                            ) {
+                                let _ = app_auto.emit(
+                                    "lcu-log",
+                                    serde_json::json!({
+                                        "kind": "skip",
+                                        "title": "略過自動選卡",
+                                        "reason": why
+                                    }),
+                                );
                                 return;
                             }
                             {
@@ -3988,7 +4041,7 @@ fn publish_chat_suggestion(app: &tauri::AppHandle, chat_id: &str, formatted: &st
 mod tests {
     use super::{
         SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
-        parse_ff_time, phase_elapsed_ms, remaining_phase_secs,
+        phase_elapsed_ms, remaining_phase_secs,
         validate_trade_chat_text, resync_plan, ResyncPlan, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
     };
     use crate::config;
@@ -4198,11 +4251,11 @@ mod tests {
 
     #[test]
     fn test_parse_ff_time_mm_ss() {
-        assert_eq!(parse_ff_time("08:00"), 480.0);
-        assert_eq!(parse_ff_time("05:30"), 330.0);
-        assert_eq!(parse_ff_time(""), 480.0);
-        assert_eq!(parse_ff_time("not-a-time"), 480.0);
-        assert_eq!(parse_ff_time("08:00:00"), 480.0);
+        assert_eq!(crate::config::parse_ff_time("08:00"), 480.0);
+        assert_eq!(crate::config::parse_ff_time("05:30"), 330.0);
+        assert_eq!(crate::config::parse_ff_time(""), 480.0);
+        assert_eq!(crate::config::parse_ff_time("not-a-time"), 480.0);
+        assert_eq!(crate::config::parse_ff_time("08:00:00"), 480.0);
     }
 
     #[test]

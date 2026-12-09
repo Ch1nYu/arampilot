@@ -88,6 +88,8 @@ export interface AppConfig {
   accept_modes: string[];
   mode_scope?: string[];
   feature_mode_overrides?: Partial<Record<string, string[]>>;
+  /** Mode model the backend upgraded the file to (`modes::MODE_MODEL`). */
+  mode_model?: number;
   accept_notify: string; // "mute", "sound", "notification"
   accept_minimize_client?: boolean;
   champ_select_minimize_client?: boolean;

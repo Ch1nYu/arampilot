@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { backupBeforeBulkEdit } from "./backup";
 import { validateImportedConfig } from "./importValidation";
 import { addLog } from "./logs";
@@ -61,14 +62,18 @@ export function initConfigTransfer(d: ConfigTransferDeps) {
     const file = input.files?.[0];
     if (!file) return;
     try {
-      const parsed: unknown = JSON.parse((await file.text()).replace(/^﻿/, ""));
+      const text = (await file.text()).replace(/^﻿/, "");
+      const parsed: unknown = JSON.parse(text);
       const problem = validateImportedConfig(parsed, TIER_NAMES, FLAGS);
       if (problem) {
         addLog("err", "匯入設定檔失敗", `${file.name}：${problem}；目前設定未變動`);
         return;
       }
       if (!(await backupBeforeBulkEdit("import", "匯入"))) return;
-      deps.applyConfigToUI(parsed as AppConfig);
+      // Same upgrade as a file loaded at startup: an old file never widens
+      // an automation it kept narrow (mode rows, ARAM / Mayhem values, lead).
+      const upgraded = await invoke<AppConfig>("normalize_config_json", { json: text });
+      deps.applyConfigToUI(upgraded);
       if (await deps.saveConfigImmediate()) addLog("act", "已匯入設定檔", `${file.name}（匯入前設定已備份到 backups/）`);
     } catch (err) {
       addLog("err", "匯入設定檔失敗", String(err));

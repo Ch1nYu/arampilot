@@ -10,7 +10,7 @@ import {
   syncFlashPool,
 } from "./battle";
 import { confirmDialog } from "./dialogs";
-import { activeSegValue, numberValue } from "./formControls";
+import { activeSegValue, stepperValue } from "./formControls";
 import { escapeHtml, img } from "./html";
 import { addLog } from "./logs";
 import { state } from "./state";
@@ -166,7 +166,7 @@ export function renderTradeSim() {
   const offerChamp = list.find((c) => c.id === +offer.value);
   if (!myChamp || !offerChamp) return;
 
-  const th = numberValue("thAccept", 10);
+  const th = stepperValue("thAccept", 10);
   const rejTier = (document.querySelector("#rejTier .on") as HTMLElement)?.dataset.v || "";
   const friendPolicy = activeSegValue("friendTradePolicy") || "manual";
   const isFriend = simIsFriend?.value === "1";
@@ -243,7 +243,6 @@ export function initTradeSim() {
   simMine?.addEventListener("change", renderTradeSim);
   simOffer?.addEventListener("change", renderTradeSim);
   simIsFriend?.addEventListener("change", renderTradeSim);
-  document.getElementById("thAccept")?.addEventListener("input", renderTradeSim);
   document.getElementById("thAccept")?.addEventListener("change", renderTradeSim);
   document.getElementById("rejTier")?.addEventListener("change", renderTradeSim);
   document.getElementById("friendTradePolicy")?.addEventListener("change", renderTradeSim);

@@ -1,0 +1,45 @@
+import { describe, expect, it } from "vitest";
+import { formatClock, formatStepper, parseClock, parseStepperInput, stepStepper, type StepperSpec } from "./formControls";
+
+const time: StepperSpec = { min: 0, max: 3600, step: 15, time: true };
+const secs: StepperSpec = { min: 0, max: 10, step: 0.1, dp: 1 };
+
+describe("stepper", () => {
+  it("steps within the range without float noise", () => {
+    expect(stepStepper(0.6, 1, secs)).toBe(0.7);
+    expect(stepStepper(0.1, -1, secs)).toBe(0);
+    expect(stepStepper(9.95, 1, secs)).toBe(10);
+    expect(stepStepper(0, -1, secs)).toBe(0);
+  });
+
+  it("keeps out-of-range legacy values instead of snapping to the far end", () => {
+    const narrow: StepperSpec = { min: 180, max: 1200, step: 60, time: true };
+    // 25:00 with a 20:00 maximum: + keeps it, − moves one step toward the range.
+    expect(stepStepper(1500, 1, narrow)).toBe(1500);
+    expect(stepStepper(1500, -1, narrow)).toBe(1440);
+    expect(stepStepper(60, -1, narrow)).toBe(60);
+    expect(stepStepper(60, 1, narrow)).toBe(120);
+  });
+
+  it("formats and parses MM:SS, keeping fractional legacy seconds", () => {
+    expect(formatClock(479)).toBe("07:59");
+    expect(formatClock(478.75)).toBe("07:58.75");
+    expect(formatClock(3600)).toBe("60:00");
+    expect(parseClock("07:58.75")).toBe(478.75);
+    expect(parseClock("8:00")).toBe(480);
+    expect(parseClock("soon")).toBeNull();
+    expect(parseClock("08:00:00")).toBeNull();
+    expect(stepStepper(478.75, 1, time)).toBe(493.75);
+    expect(formatStepper(478.75, time)).toBe("07:58.75");
+    expect(formatStepper(2, secs)).toBe("2.0");
+  });
+
+  it("clamps typed values and rejects text that does not parse", () => {
+    expect(parseStepperInput("99:00", time)).toBe(3600);
+    expect(parseStepperInput("07:30", time)).toBe(450);
+    expect(parseStepperInput("abc", secs)).toBeNull();
+    expect(parseStepperInput("", secs)).toBeNull();
+    expect(parseStepperInput("12", secs)).toBe(10);
+    expect(parseStepperInput("4.7", { min: 0, max: 40, step: 1 })).toBe(5);
+  });
+});

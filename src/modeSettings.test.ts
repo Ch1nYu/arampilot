@@ -6,7 +6,6 @@ import {
   normalizeModeSettings,
   normalizeOverrides,
   rowModes,
-  toggleRowMode,
   toggleScopeMode,
   rejectTiersToValue,
   richerProfile,
@@ -107,58 +106,37 @@ describe("richerProfile", () => {
 });
 
 describe("mode scope", () => {
-  it("migrates configs without mode_scope to ARAM + Mayhem", () => {
-    expect(normalizeModeScope({ accept_modes: ["ARAM", "Mayhem"] })).toEqual({
-      mode_scope: ["aram", "mayhem"],
-      feature_mode_overrides: {},
-    });
+  it("defaults a config without mode_scope to ARAM + Mayhem", () => {
     expect(normalizeModeScope({})).toEqual({ mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} });
-    expect(normalizeModeScope({ accept_modes: [] })).toEqual({ mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} });
   });
 
-  it("keeps a wider legacy auto-accept as an override only for auto accept", () => {
-    const state = normalizeModeScope({ accept_modes: ["ARAM", "Mayhem", "其他"] });
-    expect(state).toEqual({
-      mode_scope: ["aram", "mayhem"],
-      feature_mode_overrides: { auto_accept: ["aram", "mayhem", "normal", "arena", "other"] },
-    });
-    expect(rowModes(state, "auto_play_again")).toEqual(["aram", "mayhem"]);
-    expect(rowModes(state, "auto_start_queue")).toEqual(["aram", "mayhem"]);
-  });
-
-  it("ignores accept_modes once mode_scope exists and drops ranked / custom", () => {
+  it("keeps pending legacy rules and drops ranked / custom and unknown rows", () => {
     const state = normalizeModeScope({
-      accept_modes: ["其他"],
       mode_scope: ["other", "ranked", "aram", "custom", "aram"],
-      feature_mode_overrides: { auto_accept: ["ranked"], bogus: ["aram"], auto_start_queue: ["normal", "other"] },
+      feature_mode_overrides: {
+        auto_accept: ["ranked"],
+        bogus: ["aram"],
+        auto_start_queue: ["normal", "other"],
+        champ_select: ["aram", "mayhem", "normal"],
+      },
     });
-    expect(state).toEqual({ mode_scope: ["aram", "other"], feature_mode_overrides: { auto_start_queue: ["normal"] } });
+    expect(state).toEqual({
+      mode_scope: ["aram", "other"],
+      feature_mode_overrides: { auto_start_queue: ["normal"], champ_select: ["aram", "mayhem"] },
+    });
+    expect(rowModes(state, "champ_select")).toEqual(["aram", "mayhem"]);
+    expect(rowModes(state, "ff_reminder")).toEqual(["aram"]);
+    expect(rowModes(state, "auto_play_again")).toEqual(["aram", "other"]);
   });
 
-  it("drops overrides equal to the global scope within what the row supports", () => {
+  it("drops overrides equal to the mode row within what the row supports", () => {
     const scope = ["aram", "mayhem", "normal", "arena", "other"];
     expect(normalizeOverrides({ auto_honor_party: ["aram", "mayhem", "normal", "arena"] }, scope)).toEqual({});
+    expect(normalizeOverrides({ ff_reminder: ["aram", "mayhem"] }, scope)).toEqual({});
     expect(normalizeOverrides({ auto_play_again: [] }, scope)).toEqual({});
   });
 
-  it("toggling a row chip creates, edits and clears its override", () => {
-    let state = { mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} };
-    state = { ...state, feature_mode_overrides: toggleRowMode(state, "auto_play_again", "normal") };
-    expect(state.feature_mode_overrides).toEqual({ auto_play_again: ["aram", "mayhem", "normal"] });
-    // Back to the global scope: the override goes away.
-    state = { ...state, feature_mode_overrides: toggleRowMode(state, "auto_play_again", "normal") };
-    expect(state.feature_mode_overrides).toEqual({});
-    // Clearing every chip also removes the override instead of storing "none".
-    state = { ...state, feature_mode_overrides: toggleRowMode(state, "auto_accept", "aram") };
-    expect(state.feature_mode_overrides).toEqual({ auto_accept: ["mayhem"] });
-    state = { ...state, feature_mode_overrides: toggleRowMode(state, "auto_accept", "mayhem") };
-    expect(state.feature_mode_overrides).toEqual({});
-    // Unsupported chips do nothing.
-    expect(toggleRowMode(state, "auto_honor_party", "other")).toEqual({});
-    expect(toggleRowMode(state, "auto_start_queue", "ranked")).toEqual({});
-  });
-
-  it("toggling a global chip removes overrides that now match it", () => {
+  it("toggling a mode chip removes legacy rules that now match it", () => {
     let state = normalizeModeScope({ mode_scope: ["aram", "mayhem"], feature_mode_overrides: { auto_accept: ["aram", "mayhem", "normal"] } });
     state = toggleScopeMode(state, "normal");
     expect(state).toEqual({ mode_scope: ["aram", "mayhem", "normal"], feature_mode_overrides: {} });
