@@ -68,7 +68,7 @@ export function featureSummaries(v: SummaryInput): Record<string, string> {
 
 /* ---------- Upgrade checks (pure) ---------- */
 
-const MODE_NAMES: Record<string, string> = { aram: "ARAM", mayhem: "Mayhem", normal: "一般", arena: "競技場", other: "其他" };
+const MODE_NAMES: Record<string, string> = { aram: "ARAM", mayhem: "Mayhem", normal: "一般", arena: "競技場", other: "其他", ranked: "積分" };
 export const modeNames = (list: string[]) => (list.length ? list.map((m) => MODE_NAMES[m] ?? m).join("、") : "無");
 
 const ROW_LABEL: Record<ModeRow, string> = {

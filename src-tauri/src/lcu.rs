@@ -1539,6 +1539,7 @@ fn postgame_log_uri(uri: &str) -> Option<String> {
         "/riotclient/ux-state",
     ];
     let path = uri.split(['?', '#']).next()?;
+    if path == UX_STATE_REQUEST_URI { return None; }
     let (prefix, suffix) = PREFIXES.iter().find_map(|prefix| {
         let suffix = path.strip_prefix(prefix)?;
         (suffix.is_empty() || suffix.starts_with('/')).then_some((*prefix, suffix))
@@ -1607,8 +1608,8 @@ mod postgame_event_tests {
             Some("/lol-player-messaging/v1/notification/{redacted}")
         );
         assert_eq!(
-            postgame_log_uri("/riotclient/ux-state/request").as_deref(),
-            Some("/riotclient/ux-state/request")
+            postgame_log_uri(UX_STATE_REQUEST_URI),
+            None
         );
     }
 }

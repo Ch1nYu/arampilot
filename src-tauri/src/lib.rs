@@ -805,10 +805,13 @@ fn toggle_maximize_window(window: tauri::Window) -> Result<bool, String> {
 /// `exec-log.jsonl` rolls over to `exec-log.1.jsonl` past this size (one old file kept).
 const EXEC_LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
+static EXEC_LOG_SEQUENCE: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
 /// Append one line to `path`, first rotating it to `<stem>.1.jsonl` once it
 /// exceeds `max_bytes`, so the log never grows without bound.
-fn append_line_rotating(path: &std::path::Path, line: &str, max_bytes: u64) -> std::io::Result<()> {
+fn append_line_rotating(path: &std::path::Path, line: &str, max_bytes: u64) -> std::io::Result<u64> {
     use std::io::Write;
+    let mut sequence = EXEC_LOG_SEQUENCE.lock().unwrap_or_else(|e| e.into_inner());
     if std::fs::metadata(path).is_ok_and(|m| m.len() >= max_bytes) {
         let rotated = path.with_extension("1.jsonl");
         let _ = std::fs::remove_file(&rotated);
@@ -818,7 +821,9 @@ fn append_line_rotating(path: &std::path::Path, line: &str, max_bytes: u64) -> s
         .create(true)
         .append(true)
         .open(path)?;
-    writeln!(f, "{}", line)
+    f.write_all(format!("{line}\n").as_bytes())?;
+    *sequence += 1;
+    Ok(*sequence)
 }
 
 /// Local wall-clock date (`YYYY-MM-DD`) and time (`HH:MM:SS`).
@@ -854,37 +859,26 @@ fn local_date_time() -> (String, String) {
     (String::new(), String::new())
 }
 
-/// One `exec-log.jsonl` line.
-fn exec_log_line(date: &str, time: &str, kind: &str, title: &str, reason: &str) -> String {
-    serde_json::json!({
-        "date": date,
-        "time": time,
-        "kind": kind,
-        "title": title,
-        "reason": reason,
-    })
-    .to_string()
-}
-
 fn exec_log_path() -> std::path::PathBuf {
     config::app_data_dir().join("exec-log.jsonl")
 }
 
-fn write_exec_log(path: &std::path::Path, date: &str, time: &str, kind: &str, title: &str, reason: &str) {
+fn write_exec_log(path: &std::path::Path, date: &str, time: &str, kind: &str, title: &str, reason: &str) -> std::io::Result<u64> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let line = exec_log_line(date, time, kind, title, reason);
-    let _ = append_line_rotating(path, &line, EXEC_LOG_MAX_BYTES);
+    let row = match_history::LogLine {
+        date: date.to_owned(),
+        time: time.to_owned(),
+        kind: kind.to_owned(),
+        title: title.to_owned(),
+        reason: reason.to_owned(),
+    };
+    let sequence = append_line_rotating(path, &serde_json::to_string(&row)?, EXEC_LOG_MAX_BYTES);
     if let Ok(mut matches) = MATCHES.lock() {
-        matches.record_log(match_history::LogLine {
-            date: date.to_string(),
-            time: time.to_string(),
-            kind: kind.to_string(),
-            title: title.to_string(),
-            reason: reason.to_string(),
-        });
+        matches.record_log(row);
     }
+    sequence
 }
 
 /// The game being collected for the match history page.
@@ -1035,8 +1029,20 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 })
             }
         }
-        MatchStep::Started if open => {
-            let game_id = lcu.fetch_gameflow_session().await.as_ref().and_then(session_game_id);
+        MatchStep::Started => {
+            let session = lcu.fetch_gameflow_session().await;
+            let game_id = session.as_ref().and_then(session_game_id);
+            if !open {
+                let queue = lcu::resolve_queue_id_from_session_or_lobby(session.as_ref(), None);
+                if !(is_aram_queue(queue) || is_mayhem_queue(queue)) { return; }
+                let puuid = lcu.fetch_current_summoner().await
+                    .and_then(|s| Some(s.get("puuid")?.as_str()?.to_owned()));
+                if let Ok(mut m) = MATCHES.lock() {
+                    let (date, time) = local_date_time();
+                    m.start(&date, &time, queue);
+                    m.set_puuid(puuid);
+                }
+            }
             if let Ok(mut m) = MATCHES.lock() {
                 m.mark_game_started(game_id);
             }
@@ -1485,22 +1491,52 @@ fn lcu_log_fields(payload: &str) -> Option<(String, String, String)> {
     Some((field("kind")?, field("title")?, field("reason").unwrap_or_default()))
 }
 
+fn publish_exec_log<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>, path: &std::path::Path, date_time: (String, String),
+    kind: &str, title: &str, reason: &str,
+) {
+    let (date, time) = date_time;
+    if let Ok(seq) = write_exec_log(path, &date, &time, kind, title, reason) {
+        let _ = app.emit("exec-log-row", serde_json::json!({
+            "seq": seq, "time": time, "kind": kind, "title": title, "reason": reason
+        }));
+    }
+}
+
 /// Backend log lines are written here, not by the frontend: the main WebView is
 /// destroyed while the app sits in the tray, and its lines would be lost.
 fn persist_backend_logs<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: std::path::PathBuf) {
+    let handle = app.clone();
     app.listen("lcu-log", move |event| {
         if let Some((kind, title, reason)) = lcu_log_fields(event.payload()) {
-            let (date, time) = local_date_time();
-            write_exec_log(&path, &date, &time, &kind, &title, &reason);
+            publish_exec_log(&handle, &path, local_date_time(), &kind, &title, &reason);
         }
     });
 }
 
+/// Sequence watermark and newest-first rows, from the same locked snapshot.
+#[tauri::command]
+fn read_exec_log_tail() -> Result<(u64, Vec<match_history::LogLine>), String> {
+    let seq = EXEC_LOG_SEQUENCE.lock().unwrap_or_else(|e| e.into_inner());
+    let path = exec_log_path();
+    let mut rows = Vec::new();
+    for file in [&path, &path.with_extension("1.jsonl")] {
+        let text = match std::fs::read_to_string(file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        rows.extend(text.lines().rev().filter_map(|line| serde_json::from_str::<match_history::LogLine>(line).ok()).take(80 - rows.len()));
+        if rows.len() == 80 { break; }
+    }
+    Ok((*seq, rows))
+}
+
 /// Frontend-originated log lines (the backend's own are written by `persist_backend_logs`).
 #[tauri::command]
-fn append_exec_log(time: String, kind: String, title: String, reason: String) {
+fn append_exec_log(app: tauri::AppHandle, time: String, kind: String, title: String, reason: String) {
     let (date, _) = local_date_time();
-    write_exec_log(&exec_log_path(), &date, &time, &kind, &title, &reason);
+    publish_exec_log(&app, &exec_log_path(), (date, time), &kind, &title, &reason);
 }
 
 #[tauri::command]
@@ -1790,6 +1826,11 @@ pub fn run() {
                     }
                 }
             });
+            minimize::start(
+                app_handle.clone(),
+                Arc::clone(&lcu_for_events),
+                Arc::clone(&config_for_worker),
+            );
             lcu_for_watcher.start_watcher();
             let tracker = Arc::new(tokio::sync::Mutex::new(ChampSelectSessionTracker::default()));
             // Shared with the `swap_bench_champion` / `get_champ_select_ui_state` commands.
@@ -1866,6 +1907,14 @@ pub fn run() {
                         } else {
                             // A new client: its phase is the one handled from here on.
                             set_last_phase(phase.as_deref());
+                            if phase.as_deref().is_some_and(|p| match_step(p) == MatchStep::Started) {
+                                lcu_for_status.inject_event(lcu::LcuEvent {
+                                    uri: "/lol-gameflow/v1/gameflow-phase".into(),
+                                    event_type: "Update".into(),
+                                    data: serde_json::json!(phase),
+                                });
+                                continue;
+                            }
                         }
                         let queue = lcu_for_status.fetch_current_queue().await;
                         update_tray_status(&app_h1, true, status.port, phase.as_deref(), queue);
@@ -1963,9 +2012,7 @@ pub fn run() {
             // Background task: forward LCU events and run ChampSelect / ReadyCheck state machine
             let app_h2 = app_handle.clone();
             let poller_for_gameflow = Arc::clone(&live_poller_for_events);
-            let show_main_guard = Arc::new(std::sync::Mutex::new(minimize::ShowMainGuard::default()));
             spawn(async move {
-                let mut champ_minimize_session = None;
                 loop {
                     let event = match event_rx.recv().await {
                         Ok(ev) => ev,
@@ -2017,15 +2064,6 @@ pub fn run() {
                             )
                             .await;
                         }
-                    } else if event.uri == lcu::UX_STATE_REQUEST_URI {
-                        handle_ux_state_request(
-                            &event.data,
-                            &app_h2,
-                            &lcu_for_worker,
-                            &config_for_worker,
-                            &show_main_guard,
-                        )
-                        .await;
                     } else if event.uri == lcu::RECEIVED_INVITATIONS_URI {
                         try_accept_invite(
                             &app_h2,
@@ -2036,9 +2074,6 @@ pub fn run() {
                         .await;
                     } else if event.uri == "/lol-gameflow/v1/gameflow-phase" {
                         let phase = event.data.as_str().unwrap_or("");
-                        if phase != "ChampSelect" {
-                            champ_minimize_session = None;
-                        }
                         set_last_phase(Some(phase));
                         track_match_phase(&app_h2, &lcu_for_worker, &tracker, phase).await;
                         if phase == "None" || phase == "Lobby" {
@@ -2113,14 +2148,14 @@ pub fn run() {
                                 }
                                 // Honor before play-again resets the ballot.
                                 if cfg.master_enabled && cfg.auto_honor_party && honor_ok {
-                                    try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
+                                    try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker, kind)
                                         .await;
                                 }
                                 if phase == "PreEndOfGame"
                                     && cfg.master_enabled
                                     && ((cfg.auto_play_again && play_again_ok) || (cfg.auto_honor_party && honor_ok))
                                 {
-                                    advance_pre_end_of_game(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
+                                    advance_pre_end_of_game(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker, kind)
                                         .await;
                                 }
                             }
@@ -2130,14 +2165,15 @@ pub fn run() {
                                 }
                                 // The ballot is reset by play-again, so honor first.
                                 if cfg.master_enabled && cfg.auto_honor_party && honor_ok {
-                                    try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker)
+                                    try_auto_honor(&app_h2, &lcu_for_worker, &config_for_worker, &auto_queue_tracker, kind)
                                         .await;
                                 }
                                 let play_again = {
                                     let current = config_for_worker.read().await;
                                     current.master_enabled && current.auto_play_again
+                                        && modes::feature_allows(&current, modes::Feature::AutoPlayAgain, kind)
                                 };
-                                if play_again && play_again_ok {
+                                if play_again {
                                     match lcu_for_worker.play_again().await {
                                         Ok(()) => {
                                             let _ = app_h2.emit(
@@ -2180,35 +2216,6 @@ pub fn run() {
                             }
                             _ => {}
                         }
-
-                        // The client pops itself up again when champ select starts.
-                        if phase == "ChampSelect"
-                            && champ_minimize_session.is_none()
-                            && cfg.master_enabled
-                            && cfg.champ_select_minimize_client
-                            && modes::feature_allows(&cfg, modes::Feature::ChampSelectMinimize, kind)
-                        {
-                            let session = Arc::new(());
-                            let active = Arc::downgrade(&session);
-                            champ_minimize_session = Some(session);
-                            let lcu_min = Arc::clone(&lcu_for_worker);
-                            let app_min = app_h2.clone();
-                            let cfg_min = Arc::clone(&config_for_worker);
-                            spawn(async move {
-                                // Give champ select a moment to finish raising its window.
-                                let delay = std::time::Duration::from_millis(800);
-                                minimize_in_phase(&app_min, &lcu_min, delay, |_retry| async {
-                                    if lcu_min.fetch_gameflow_phase().await.as_deref() != Some("ChampSelect") {
-                                        return false;
-                                    }
-                                    let cfg = cfg_min.read().await;
-                                    active.strong_count() > 0
-                                        && cfg.master_enabled
-                                        && cfg.champ_select_minimize_client
-                                })
-                                .await;
-                            });
-                        }
                     }
                 }
             });
@@ -2242,6 +2249,7 @@ pub fn run() {
             set_ui_scale,
             toggle_maximize_window,
             append_exec_log,
+            read_exec_log_tail,
             get_match_history,
             get_match_item_names,
             get_connection_health,
@@ -2485,6 +2493,7 @@ async fn try_auto_honor(
     lcu: &SharedLcu,
     config_lock: &SharedConfig,
     tracker_lock: &Arc<tokio::sync::Mutex<postgame::AutoQueueTracker>>,
+    kind: modes::QueueKind,
 ) {
     // Fetch before taking the tracker lock: the caller is on the game-flow
     // thread, and this await must not extend a lock guard.
@@ -2519,7 +2528,8 @@ async fn try_auto_honor(
         for (summoner_id, puuid) in pending.iter().filter(|t| wanted.contains(t)) {
             {
                 let cfg = config_lock.read().await;
-                if !(cfg.master_enabled && cfg.auto_honor_party) {
+                if !(cfg.master_enabled && cfg.auto_honor_party
+                    && modes::feature_allows(&cfg, modes::Feature::AutoHonorParty, kind)) {
                     return;
                 }
             }
@@ -2585,6 +2595,7 @@ async fn advance_pre_end_of_game(
     lcu: &SharedLcu,
     config_lock: &SharedConfig,
     tracker_lock: &Arc<tokio::sync::Mutex<postgame::AutoQueueTracker>>,
+    kind: modes::QueueKind,
 ) {
     const POLL: std::time::Duration = std::time::Duration::from_millis(500);
     const MAX_POLLS: u32 = 30;
@@ -2627,7 +2638,11 @@ async fn advance_pre_end_of_game(
             postgame::PreEndAction::Complete => {
                 {
                     let cfg = config_lock.read().await;
-                    if !(cfg.master_enabled && (cfg.auto_play_again || cfg.auto_honor_party)) {
+                    let play_again = cfg.auto_play_again
+                        && modes::feature_allows(&cfg, modes::Feature::AutoPlayAgain, kind);
+                    let honor = cfg.auto_honor_party
+                        && modes::feature_allows(&cfg, modes::Feature::AutoHonorParty, kind);
+                    if !(cfg.master_enabled && (play_again || honor)) {
                         return;
                     }
                 }
@@ -2693,7 +2708,7 @@ async fn try_auto_queue(
         return;
     };
     let snapshot = postgame::lobby_snapshot(&lobby);
-    let queue_allowed = auto_queue_allowed(config_lock, snapshot.queue_id).await;
+    let queue_allowed = auto_queue_allowed(&*config_lock.read().await, &lobby);
     let decision = {
         let mut tr = tracker_lock.lock().await;
         let decision = postgame::decide_auto_queue(&tr, &snapshot, queue_allowed);
@@ -2742,7 +2757,7 @@ async fn try_auto_queue(
                 return;
             };
             let snapshot = postgame::lobby_snapshot(&lobby);
-            let queue_allowed = auto_queue_allowed(config_lock, snapshot.queue_id).await;
+            let queue_allowed = auto_queue_allowed(&*config_lock.read().await, &lobby);
             let still_start = {
                 let tr = tracker_lock.lock().await;
                 matches!(
@@ -2757,7 +2772,7 @@ async fn try_auto_queue(
             let needed = tracker_lock.lock().await.last_party_size.max(1);
             {
                 let cfg = config_lock.read().await;
-                if !(cfg.master_enabled && cfg.auto_start_queue) {
+                if !(cfg.master_enabled && cfg.auto_start_queue && auto_queue_allowed(&cfg, &lobby)) {
                     return;
                 }
             }
@@ -2787,10 +2802,10 @@ async fn try_auto_queue(
     }
 }
 
-/// The lobby has no ranked flag; the id table in `queue_kind` covers 420/440.
-async fn auto_queue_allowed(config_lock: &SharedConfig, queue_id: Option<i32>) -> bool {
-    let cfg = config_lock.read().await;
-    modes::feature_allows(&cfg, modes::Feature::AutoStartQueue, modes::queue_kind(queue_id, false))
+fn auto_queue_allowed(cfg: &AppConfig, lobby: &serde_json::Value) -> bool {
+    let queue_id = lcu::resolve_queue_id_from_session_or_lobby(None, Some(lobby));
+    let is_ranked = lcu::queue_is_ranked(None, Some(lobby));
+    modes::feature_allows(cfg, modes::Feature::AutoStartQueue, modes::queue_kind(queue_id, is_ranked))
 }
 
 /// Handle ReadyCheck events directly in the Rust backend so minimizing to the system
@@ -2842,10 +2857,22 @@ async fn handle_ready_check_event(
         None => lcu.fetch_current_queue().await,
     };
     let kind = queue.kind();
+    let cfg = config_lock.read().await.clone();
+    if !(cfg.master_enabled && cfg.auto_accept) {
+        let mut rc = rc_tracker_lock.lock().await;
+        if rc.generation == my_gen {
+            rc.timer_running = false;
+        }
+        return;
+    }
     if !modes::feature_allows(&cfg, modes::Feature::AutoAccept, kind) {
         {
             let mut rc = rc_tracker_lock.lock().await;
-            rc.accepted_this_phase = true;
+            if rc.generation != my_gen {
+                return;
+            }
+            // An incomplete queue snapshot can become usable on the next ready-check event.
+            rc.accepted_this_phase = kind != modes::QueueKind::Unknown;
             rc.timer_running = false;
         }
         let queue_desc = queue
@@ -2857,7 +2884,7 @@ async fn handle_ready_check_event(
                     "（非大亂鬥／自訂或練習工具）".to_string()
                 }
             })
-            .unwrap_or_else(|| "（無法判定）".to_string());
+            .unwrap_or_default();
         let _ = app_handle.emit(
             "lcu-log",
             serde_json::json!({
@@ -2888,16 +2915,6 @@ async fn handle_ready_check_event(
         }),
     );
 
-    // The client raises itself the moment the ready check appears: hide it
-    // right away instead of waiting for the accept delay.
-    if cfg.accept_minimize_client && modes::feature_allows(&cfg, modes::Feature::AcceptMinimize, kind) {
-        let app_min = app_handle.clone();
-        let lcu_min = Arc::clone(lcu);
-        tauri::async_runtime::spawn(async move {
-            minimize_client_logged(&app_min, &lcu_min, "縮小用戶端（偵測到對戰確認）").await;
-        });
-    }
-
     let app_h = app_handle.clone();
     let lcu_clone = Arc::clone(lcu);
     let config_clone = Arc::clone(config_lock);
@@ -2915,30 +2932,36 @@ async fn handle_ready_check_event(
             }
         }
 
-        let cfg = config_clone.read().await.clone();
-        if !(cfg.master_enabled && cfg.auto_accept) {
-            rc_clone.lock().await.timer_running = false;
-            return;
-        }
-
         // If the client already moved past ReadyCheck (e.g. instant 1-player custom lobby transition),
         // silently stop instead of firing a stale POST that returns HTTP 500.
         if remaining_sleep > 0.0
             && lcu_clone.fetch_gameflow_phase().await.as_deref() != Some("ReadyCheck")
         {
             let mut rc = rc_clone.lock().await;
-            rc.timer_running = false;
+            if rc.generation == my_gen {
+                rc.timer_running = false;
+            }
             return;
         }
 
+        let queue = if remaining_sleep > 0.0 {
+            lcu_clone.fetch_current_queue().await
+        } else {
+            queue
+        };
+        let kind = queue.kind();
         {
+            let cfg = config_clone.read().await;
             let mut rc = rc_clone.lock().await;
             if rc.generation != my_gen || rc.accepted_this_phase {
-                rc.timer_running = false;
+                return;
+            }
+            rc.timer_running = false;
+            if !(cfg.master_enabled && cfg.auto_accept
+                && modes::feature_allows(&cfg, modes::Feature::AutoAccept, kind)) {
                 return;
             }
             rc.accepted_this_phase = true;
-            rc.timer_running = false;
         }
 
         match lcu_clone.accept_ready_check().await {
@@ -2952,21 +2975,6 @@ async fn handle_ready_check_event(
                     }),
                 );
                 let _ = app_h.emit("lcu-ready-accepted", ());
-                if cfg.accept_minimize_client {
-                    // No generation check here: our own `Accepted` update bumps it.
-                    // The first try follows our own successful accept; entering
-                    // champ select may already have reset the tracker by then.
-                    let (lcu_ref, rc_ref, cfg_ref) = (&lcu_clone, &rc_clone, &config_clone);
-                    minimize_in_phase(&app_h, &lcu_clone, std::time::Duration::ZERO, |retry| async move {
-                        let (lcu_clone, rc_clone, config_clone) = (lcu_ref, rc_ref, cfg_ref);
-                        let phase = lcu_clone.fetch_gameflow_phase().await;
-                        let accepted = !retry || rc_clone.lock().await.accepted_this_phase;
-                        let cfg = config_clone.read().await;
-                        let enabled = cfg.master_enabled && cfg.auto_accept && cfg.accept_minimize_client;
-                        minimize::after_accept_allowed(phase.as_deref(), accepted, enabled)
-                    })
-                    .await;
-                }
             }
             Err(e) => {
                 // If ReadyCheck already transitioned to ChampSelect while our POST was in flight,
@@ -2988,112 +2996,6 @@ async fn handle_ready_check_event(
         }
     });
 }
-
-/// Minimize the client on a timer (first try plus a few retries). `can_minimize`
-/// gets `true` on retries and owns every phase / switch check.
-async fn minimize_in_phase<F: std::future::Future<Output = bool>>(
-    app: &tauri::AppHandle,
-    lcu: &SharedLcu,
-    initial_delay: std::time::Duration,
-    can_minimize: impl Fn(bool) -> F,
-) {
-    use tokio::time::{Duration, Instant, sleep_until, timeout};
-
-    let start = Instant::now();
-    let _ = timeout(
-        Duration::from_secs(10),
-        minimize::run(
-            initial_delay,
-            |offset| sleep_until(start + offset),
-            &can_minimize,
-            minimize::input_idle_time,
-            |attempt| async move {
-                minimize_client_logged(app, lcu, &format!("縮小用戶端（第 {attempt} 次）")).await;
-            },
-        ),
-    )
-    .await;
-}
-
-/// One `POST /riotclient/ux-minimize`, logged with `title` (or as a failure).
-async fn minimize_client_logged(app: &tauri::AppHandle, lcu: &SharedLcu, title: &str) {
-    let (kind, title, reason) = match lcu.minimize_client().await {
-        Ok(()) => ("act", title.to_string(), "POST /riotclient/ux-minimize".to_string()),
-        Err(e) => ("err", "縮小用戶端失敗".to_string(), e),
-    };
-    let _ = app.emit(
-        "lcu-log",
-        serde_json::json!({ "kind": kind, "title": title, "reason": reason }),
-    );
-}
-
-/// The client asked to show its window (`ShowMain`) during ready check or
-/// champ select: log it, and minimize again 300 ms later when that phase's
-/// minimize switch is on and the queue allows it (at most 4 per phase).
-async fn handle_ux_state_request(
-    data: &serde_json::Value,
-    app: &tauri::AppHandle,
-    lcu: &SharedLcu,
-    config_lock: &SharedConfig,
-    guard: &Arc<std::sync::Mutex<minimize::ShowMainGuard>>,
-) {
-    let phase = last_phase();
-    if !minimize::show_main_phase(phase.as_deref()) {
-        return;
-    }
-    let phase = phase.unwrap_or_default();
-    let state = data.get("state").and_then(|v| v.as_str()).unwrap_or("");
-    let _ = app.emit(
-        "lcu-log",
-        serde_json::json!({
-            "kind": "sys",
-            "title": "用戶端視窗請求",
-            "reason": format!("{phase} · ux-state/request {state}"),
-        }),
-    );
-    if state != "ShowMain" {
-        return;
-    }
-    let enabled = |cfg: &AppConfig, phase: &str| {
-        cfg.master_enabled
-            && if phase == "ReadyCheck" {
-                cfg.auto_accept && cfg.accept_minimize_client
-            } else {
-                cfg.champ_select_minimize_client
-            }
-    };
-    if !enabled(&*config_lock.read().await, &phase) {
-        return;
-    }
-    let Some(attempt) = guard.lock().unwrap_or_else(|e| e.into_inner()).take(&phase) else {
-        return;
-    };
-    let app = app.clone();
-    let lcu = Arc::clone(lcu);
-    let config_lock = Arc::clone(config_lock);
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(minimize::SHOW_MAIN_DELAY).await;
-        // The last ready-check ShowMain often lands as champ select starts:
-        // judge by the phase we are in now.
-        let now = lcu.fetch_gameflow_phase().await;
-        if !minimize::show_main_phase(now.as_deref()) {
-            return;
-        }
-        let phase = now.unwrap_or_default();
-        let queue = lcu.fetch_current_queue().await;
-        let cfg = config_lock.read().await.clone();
-        let feature = if phase == "ReadyCheck" {
-            modes::Feature::AcceptMinimize
-        } else {
-            modes::Feature::ChampSelectMinimize
-        };
-        let allowed = enabled(&cfg, &phase) && modes::feature_allows(&cfg, feature, queue.kind());
-        if allowed {
-            minimize_client_logged(&app, &lcu, &format!("縮小用戶端（ShowMain 第 {attempt} 次）")).await;
-        }
-    });
-}
-
 
 /// Milliseconds since the Unix epoch, or `0` if the system clock is before it.
 fn now_epoch_ms() -> i64 {
@@ -4124,7 +4026,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("exec-log.jsonl");
         let (date, time) = local_date_time();
-        write_exec_log(&path, &date, &time, "act", "已自動換成板凳英雄", "測試");
+        write_exec_log(&path, &date, &time, "act", "已自動換成板凳英雄", "測試").unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let line: serde_json::Value = serde_json::from_str(text.trim()).unwrap();
         assert_eq!(line["kind"], "act");
@@ -4199,6 +4101,27 @@ mod tests {
         );
         assert_eq!(lcu_log_fields(r#"{"title":"t"}"#), None);
         assert_eq!(lcu_log_fields("not json"), None);
+    }
+
+    #[test]
+    fn concurrent_exec_log_appends_keep_every_row_intact() {
+        let path = std::env::temp_dir().join(format!("arampilot-concurrent-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        std::thread::scope(|scope| {
+            for worker in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    for i in 0..50 {
+                        append_line_rotating(path, &format!("[{worker},{i}]"), u64::MAX).unwrap();
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let rows: std::collections::HashSet<[u32; 2]> = text.lines()
+            .map(|line| serde_json::from_str(line).unwrap()).collect();
+        assert_eq!(rows.len(), 400);
     }
 
     #[test]

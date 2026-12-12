@@ -63,10 +63,10 @@ describe("automation compatibility", () => {
     expect(html).toContain('data-go="auto" data-auto-target="auto-spells"');
   });
 
-  it("has one mode control, five chips, and none of the removed controls", () => {
+  it("has one mode control, six chips, and none of the removed controls", () => {
     expect(page.match(/id="cfgModeScope"/g)).toHaveLength(1);
     const chips = [...page.split('id="cfgModeScope"')[1].split("</div>")[0].matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
-    expect(chips).toEqual(["aram", "mayhem", "normal", "arena", "other"]);
+    expect(chips).toEqual(["aram", "mayhem", "normal", "arena", "other", "ranked"]);
     for (const gone of ["autoEditMode", "data-scope-row", "data-scope-toggle", "cfgFfTimeMayhem", "cfgFfLead",
       "cfgFfKillDiffThreshold", "auto-advanced", "auto-nav", 'type="range"']) {
       expect(html, gone).not.toContain(gone);
@@ -82,9 +82,10 @@ describe("automation compatibility", () => {
     }
   });
 
-  it("has no helper text, effective-mode tags or ranked anywhere on the page", () => {
+  it("has no helper text or effective-mode tags, and 積分 only as a chip", () => {
     expect(page).not.toMatch(/class="(hint|note|card-desc)"/);
-    expect(page).not.toMatch(/積分|ranked|僅 ?ARAM|ARAM · Mayhem/);
+    expect(page).not.toMatch(/僅 ?ARAM|ARAM · Mayhem/);
+    expect(page.match(/積分|ranked/g)).toEqual(["ranked", "積分"]);
     expect(page).not.toMatch(/\stitle="/);
     const labels = [...mainList.matchAll(/class="af-glabel">([^<]+)</g)].map((m) => m[1]);
     expect(labels).toEqual(["組隊", "配對前", "選角", "遊戲中", "賽後"]);

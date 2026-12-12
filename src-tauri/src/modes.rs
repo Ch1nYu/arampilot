@@ -2,7 +2,8 @@
 //!
 //! `queue_kind` is the only place that maps a queue id to a category; the UI
 //! only shows the ids. `feature_allows` is the only place that decides whether
-//! an automation may run in a category, and ranked / custom are always off.
+//! an automation may run in a category. Custom is always off; ranked is an
+//! opt-in chip that only ever covers the ready-check accept (and its minimize).
 
 use crate::config::AppConfig;
 use serde::{Deserialize, Deserializer, Serializer};
@@ -28,12 +29,13 @@ pub enum QueueKind {
     Normal,
     Arena,
     Other,
+    Unknown,
     Ranked,
     Custom,
 }
 
 impl QueueKind {
-    /// Id stored in `accept_modes`; ranked and custom are never stored.
+    /// Id stored in `mode_scope` / `accept_modes`; custom is never stored.
     pub fn id(self) -> &'static str {
         match self {
             QueueKind::Aram => "aram",
@@ -41,6 +43,7 @@ impl QueueKind {
             QueueKind::Normal => "normal",
             QueueKind::Arena => "arena",
             QueueKind::Other => "other",
+            QueueKind::Unknown => "unknown",
             QueueKind::Ranked => "ranked",
             QueueKind::Custom => "custom",
         }
@@ -54,29 +57,32 @@ impl QueueKind {
             QueueKind::Normal => "一般",
             QueueKind::Arena => "競技場",
             QueueKind::Other => "其他",
-            QueueKind::Ranked => "積分（不自動）",
+            QueueKind::Unknown => "無法判定",
+            QueueKind::Ranked => "積分",
             QueueKind::Custom => "自訂／練習",
         }
     }
 }
 
-/// Categories a player can pick for auto accept, in display order.
-pub const SELECTABLE_KINDS: [QueueKind; 5] = [
+/// Categories a player can pick on the mode row, in display order.
+pub const SELECTABLE_KINDS: [QueueKind; 6] = [
     QueueKind::Aram,
     QueueKind::Mayhem,
     QueueKind::Normal,
     QueueKind::Arena,
     QueueKind::Other,
+    QueueKind::Ranked,
 ];
 
-/// Map a queue to its category. Unknown queues are `Other`, never `Normal`.
+/// Unrecognized queue IDs are Other; a missing ID is ineligible even when the
+/// ranked flag is set, so nothing is accepted until the queue can be read.
 pub fn queue_kind(queue_id: Option<i32>, is_ranked: bool) -> QueueKind {
+    let Some(id) = queue_id else {
+        return QueueKind::Unknown;
+    };
     if is_ranked {
         return QueueKind::Ranked;
     }
-    let Some(id) = queue_id else {
-        return QueueKind::Other;
-    };
     if crate::is_mayhem_queue(Some(id)) {
         return QueueKind::Mayhem;
     }
@@ -121,14 +127,23 @@ pub const OVERRIDE_START_QUEUE: &str = "auto_start_queue";
 pub const OVERRIDE_CHAMP_SELECT: &str = "champ_select";
 pub const OVERRIDE_FF_REMINDER: &str = "ff_reminder";
 
-const ALL_FIVE: &[QueueKind] = &SELECTABLE_KINDS;
+/// Ranked only ever gets the ready-check accept and the minimize with it.
+const ACCEPT_KINDS: &[QueueKind] = &SELECTABLE_KINDS;
+const ALL_FIVE: &[QueueKind] = &[
+    QueueKind::Aram,
+    QueueKind::Mayhem,
+    QueueKind::Normal,
+    QueueKind::Arena,
+    QueueKind::Other,
+];
 const ARAM_MAYHEM: &[QueueKind] = &[QueueKind::Aram, QueueKind::Mayhem];
 const NO_OTHER: &[QueueKind] = &[QueueKind::Aram, QueueKind::Mayhem, QueueKind::Normal, QueueKind::Arena];
 
 /// Categories an override row can pick; unknown keys support nothing.
 pub fn override_supported(key: &str) -> &'static [QueueKind] {
     match key {
-        OVERRIDE_AUTO_ACCEPT | OVERRIDE_MINIMIZE | OVERRIDE_PLAY_AGAIN => ALL_FIVE,
+        OVERRIDE_AUTO_ACCEPT | OVERRIDE_MINIMIZE => ACCEPT_KINDS,
+        OVERRIDE_PLAY_AGAIN => ALL_FIVE,
         OVERRIDE_HONOR | OVERRIDE_START_QUEUE => NO_OTHER,
         OVERRIDE_CHAMP_SELECT | OVERRIDE_FF_REMINDER => ARAM_MAYHEM,
         _ => &[],
@@ -139,7 +154,8 @@ impl Feature {
     /// Categories this feature can ever run in.
     pub fn supported(self) -> &'static [QueueKind] {
         match self {
-            Feature::AutoAccept | Feature::AcceptMinimize | Feature::AutoPlayAgain => ALL_FIVE,
+            Feature::AutoAccept | Feature::AcceptMinimize => ACCEPT_KINDS,
+            Feature::AutoPlayAgain => ALL_FIVE,
             Feature::AutoHonorParty | Feature::AutoStartQueue => NO_OTHER,
             // Players pick or ban by hand in normal / arena; champ select
             // automation and the surrender reminder stay ARAM / Mayhem.
@@ -160,10 +176,11 @@ fn row_has(cfg: &AppConfig, key: &str, kind: QueueKind) -> bool {
     row_modes(cfg, key).iter().any(|m| m == kind.id())
 }
 
-/// Whether `feature` may run in `kind`. Ranked and custom are always off.
-/// On/off switches are checked by the callers.
+/// Whether `feature` may run in `kind`. Custom and unknown queues are always
+/// off; ranked only for the accept features. On/off switches are checked by
+/// the callers.
 pub fn feature_allows(cfg: &AppConfig, feature: Feature, kind: QueueKind) -> bool {
-    if matches!(kind, QueueKind::Ranked | QueueKind::Custom) || !feature.supported().contains(&kind) {
+    if !feature.supported().contains(&kind) {
         return false;
     }
     match feature {
@@ -200,7 +217,7 @@ const ALL_FEATURES: [Feature; 8] = [
 ];
 
 /// Whether the feature's own switches are on (the master switch aside).
-fn feature_enabled(cfg: &AppConfig, feature: Feature) -> bool {
+pub(super) fn feature_enabled(cfg: &AppConfig, feature: Feature) -> bool {
     let champ_select = |s: &crate::config::ModeSettings| s.auto_card_select || s.auto_bench_swap || s.auto_trade;
     match feature {
         Feature::AutoAccept => cfg.auto_accept,
@@ -235,7 +252,11 @@ pub fn unify_mode_scope(cfg: &mut AppConfig) {
         return;
     }
     cfg.mode_model = MODE_MODEL;
-    cfg.mode_scope = normalize_mode_list(&cfg.mode_scope);
+    // No build before this one could opt into ranked: start it unticked.
+    cfg.mode_scope = without_ranked(normalize_mode_list(&cfg.mode_scope));
+    for list in cfg.feature_mode_overrides.values_mut() {
+        *list = without_ranked(std::mem::take(list));
+    }
     for key in [OVERRIDE_CHAMP_SELECT, OVERRIDE_FF_REMINDER] {
         cfg.feature_mode_overrides
             .entry(key.to_string())
@@ -300,8 +321,12 @@ pub fn ff_reminder_allowed(cfg: &AppConfig, queue: QueueInfo) -> bool {
     cfg.master_enabled && cfg.ff_reminder && feature_allows(cfg, Feature::FfReminder, queue.kind())
 }
 
-/// Category ids in display order, deduped; anything else (ranked, custom,
-/// legacy names) is dropped.
+fn without_ranked(list: Vec<String>) -> Vec<String> {
+    list.into_iter().filter(|m| m != QueueKind::Ranked.id()).collect()
+}
+
+/// Category ids in display order, deduped; anything else (custom, legacy
+/// names) is dropped.
 pub fn normalize_mode_list<S: AsRef<str>>(raw: &[S]) -> Vec<String> {
     SELECTABLE_KINDS
         .iter()
@@ -347,6 +372,7 @@ pub fn migrate_mode_fields(fields: &mut serde_json::Map<String, serde_json::Valu
         .and_then(|v| v.as_array())
         .map(|list| list.iter().filter_map(|m| m.as_str().map(String::from)).collect())
         .unwrap_or_default();
+    let legacy = without_ranked(legacy);
     let accept = normalize_accept_modes(&legacy);
     if accept != scope {
         let overrides = fields
@@ -363,12 +389,12 @@ pub fn migrate_mode_fields(fields: &mut serde_json::Map<String, serde_json::Valu
 ///
 /// New ids win when any are present. Otherwise legacy values migrate:
 /// `ARAM` → aram, `Mayhem` → mayhem, `其他` → normal + arena + other.
-/// Ranked / custom are dropped, and an empty result means aram + mayhem
+/// Custom is dropped, and an empty result means aram + mayhem
 /// (the old "empty = ARAM and Mayhem" rule).
 pub fn normalize_accept_modes<S: AsRef<str>>(raw: &[S]) -> Vec<String> {
     let has_new = raw.iter().any(|m| {
         let m = m.as_ref();
-        SELECTABLE_KINDS.iter().any(|k| k.id() == m) || m == "ranked" || m == "custom"
+        SELECTABLE_KINDS.iter().any(|k| k.id() == m) || m == "custom"
     });
     let selected = |kind: QueueKind| {
         raw.iter().any(|m| {
@@ -380,7 +406,7 @@ pub fn normalize_accept_modes<S: AsRef<str>>(raw: &[S]) -> Vec<String> {
                     QueueKind::Aram => m == "ARAM",
                     QueueKind::Mayhem => m == "Mayhem",
                     QueueKind::Normal | QueueKind::Arena | QueueKind::Other => m == "其他",
-                    QueueKind::Ranked | QueueKind::Custom => false,
+                    QueueKind::Unknown | QueueKind::Ranked | QueueKind::Custom => false,
                 }
             }
         })
@@ -451,11 +477,12 @@ mod tests {
             (Some(-1), false, QueueKind::Custom),
             (Some(0), false, QueueKind::Custom),
             (Some(900), false, QueueKind::Other),
-            (None, false, QueueKind::Other),
+            (None, false, QueueKind::Unknown),
             // isRanked wins over the id table.
             (Some(480), true, QueueKind::Ranked),
             (Some(450), true, QueueKind::Ranked),
-            (None, true, QueueKind::Ranked),
+            // A missing id is unreadable even with the ranked flag.
+            (None, true, QueueKind::Unknown),
         ];
         for &(id, ranked, want) in cases {
             assert_eq!(queue_kind(id, ranked), want, "queue {id:?} ranked={ranked}");
@@ -484,14 +511,15 @@ mod tests {
     fn accept_modes_empty_means_aram_and_mayhem() {
         let empty: [&str; 0] = [];
         assert_eq!(normalize_accept_modes(&empty), strs(&["aram", "mayhem"]));
-        assert_eq!(normalize_accept_modes(&["ranked", "custom"]), strs(&["aram", "mayhem"]));
+        assert_eq!(normalize_accept_modes(&["custom"]), strs(&["aram", "mayhem"]));
+        assert_eq!(normalize_accept_modes(&["ranked", "custom"]), strs(&["ranked"]));
     }
 
     #[test]
-    fn accept_modes_new_ids_win_and_drop_ranked_custom() {
+    fn accept_modes_new_ids_win_keep_ranked_and_drop_custom() {
         assert_eq!(
             normalize_accept_modes(&["other", "normal", "ranked", "custom", "ARAM", "其他"]),
-            strs(&["normal", "other"])
+            strs(&["normal", "other", "ranked"])
         );
     }
 
@@ -518,12 +546,13 @@ mod tests {
         );
     }
 
-    const ALL_KINDS: [QueueKind; 7] = [
+    const ALL_KINDS: [QueueKind; 8] = [
         QueueKind::Aram,
         QueueKind::Mayhem,
         QueueKind::Normal,
         QueueKind::Arena,
         QueueKind::Other,
+        QueueKind::Unknown,
         QueueKind::Ranked,
         QueueKind::Custom,
     ];
@@ -544,7 +573,7 @@ mod tests {
             for kind in ALL_KINDS {
                 use QueueKind::*;
                 let want = match (feature, kind) {
-                    (_, Ranked | Custom) => false,
+                    (_, Unknown | Ranked | Custom) => false,
                     (Feature::AutoAccept | Feature::AcceptMinimize | Feature::AutoPlayAgain, _) => true,
                     (Feature::AutoHonorParty | Feature::AutoStartQueue, Other) => false,
                     (Feature::AutoHonorParty | Feature::AutoStartQueue, _) => true,
@@ -573,16 +602,60 @@ mod tests {
     }
 
     #[test]
-    fn ranked_is_off_even_when_hand_edited_in() {
-        let cfg = cfg_with(
-            &["aram", "ranked", "custom"],
-            &[("auto_accept", &["ranked"]), ("auto_play_again", &["custom"])],
-        );
+    fn ranked_chip_on_covers_only_the_ready_check_accept() {
+        let cfg = cfg_with(&["aram", "ranked", "custom"], &[("auto_play_again", &["custom"])]);
+        for feature in FEATURES {
+            let accept = matches!(feature, Feature::AutoAccept | Feature::AcceptMinimize);
+            for ranked in [queue_kind(Some(420), false), queue_kind(Some(440), false), queue_kind(Some(450), true)] {
+                assert_eq!(feature_allows(&cfg, feature, ranked), accept, "{feature:?}");
+            }
+            // Custom can never be selected; an unreadable queue never runs.
+            assert!(!feature_allows(&cfg, feature, queue_kind(Some(3140), false)), "{feature:?}");
+            assert!(!feature_allows(&cfg, feature, queue_kind(None, true)), "{feature:?}");
+        }
+        // Only accept and its minimize list ranked as an effective mode.
+        assert!(effective_modes(&cfg, Feature::AutoAccept).contains(&QueueKind::Ranked));
+        assert!(!effective_modes(&cfg, Feature::AutoPlayAgain).contains(&QueueKind::Ranked));
+    }
+
+    #[test]
+    fn ranked_chip_off_blocks_every_feature() {
+        let cfg = cfg_with(&["aram", "mayhem", "normal", "arena", "other"], &[]);
         for feature in FEATURES {
             assert!(!feature_allows(&cfg, feature, queue_kind(Some(420), false)), "{feature:?}");
-            assert!(!feature_allows(&cfg, feature, queue_kind(Some(450), true)), "{feature:?}");
-            assert!(!feature_allows(&cfg, feature, queue_kind(Some(3140), false)), "{feature:?}");
+            assert!(!feature_allows(&cfg, feature, queue_kind(Some(480), true)), "{feature:?}");
         }
+        // A minimize override without ranked keeps ranked accepts in the open.
+        let cfg = cfg_with(&["aram", "ranked"], &[("minimize_client", &["aram"])]);
+        let solo = queue_kind(Some(420), false);
+        assert!(feature_allows(&cfg, Feature::AutoAccept, solo));
+        assert!(!feature_allows(&cfg, Feature::AcceptMinimize, solo));
+    }
+
+    #[test]
+    fn ranked_chip_starts_unticked() {
+        assert!(!AppConfig::default().mode_scope.iter().any(|m| m == "ranked"));
+        // Pre-mode_scope files, even hand-edited ones.
+        for accept in [serde_json::json!(["ARAM", "Mayhem", "其他"]), serde_json::json!(["aram", "ranked", "normal"])] {
+            let cfg = load(serde_json::json!({ "accept_modes": accept, "auto_accept": true }));
+            assert!(!cfg.mode_scope.iter().any(|m| m == "ranked"), "{:?}", cfg.mode_scope);
+            assert!(cfg.feature_mode_overrides.values().flatten().all(|m| m != "ranked"));
+            assert!(!feature_allows(&cfg, Feature::AutoAccept, QueueKind::Ranked));
+        }
+        // Files from before the one-row model (no `mode_model`).
+        let cfg = load(serde_json::json!({
+            "mode_scope": ["aram", "mayhem", "ranked"],
+            "feature_mode_overrides": { "auto_accept": ["normal", "ranked"] },
+            "auto_accept": true,
+        }));
+        assert!(!feature_allows(&cfg, Feature::AutoAccept, QueueKind::Ranked));
+        assert!(!cfg.mode_scope.iter().any(|m| m == "ranked"));
+        // Opting in survives a save and reload.
+        let mut cfg = AppConfig { mode_scope: strs(&["aram", "ranked"]), ..AppConfig::default() };
+        cfg.sanitize();
+        let again = load(serde_json::to_value(&cfg).unwrap());
+        assert_eq!(again.mode_scope, strs(&["aram", "ranked"]));
+        assert!(feature_allows(&again, Feature::AutoAccept, QueueKind::Ranked));
     }
 
     #[test]
@@ -624,7 +697,7 @@ mod tests {
     #[test]
     fn sanitize_drops_empty_and_same_as_global_overrides() {
         let mut cfg = cfg_with(
-            &["mayhem", "ranked", "aram", "aram"],
+            &["mayhem", "custom", "aram", "aram"],
             &[
                 ("auto_accept", &["aram", "mayhem"]),
                 ("auto_play_again", &[]),

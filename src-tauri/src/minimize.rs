@@ -1,181 +1,160 @@
-use std::{future::Future, time::Duration};
+use crate::modes::{self, Feature};
+use std::{future::pending, time::Duration};
+use tauri::{AppHandle, Emitter, async_runtime::spawn};
+use tokio::{
+    sync::broadcast::error::RecvError,
+    time::{Instant, sleep_until},
+};
 
-const RETRIES_MS: [u64; 4] = [800, 2_000, 4_000, 7_000];
-const RECENT_INPUT: Duration = Duration::from_millis(1_500);
+use super::{SharedConfig, SharedLcu, lcu};
 
-pub(super) async fn run<Wait, Check, Minimize>(
-    initial_delay: Duration,
-    mut wait_until: impl FnMut(Duration) -> Wait,
-    mut can_minimize: impl FnMut(bool) -> Check,
-    idle: impl Fn() -> Option<Duration>,
-    mut minimize: impl FnMut(usize) -> Minimize,
-) where
-    Wait: Future<Output = ()>,
-    Check: Future<Output = bool>,
-    Minimize: Future<Output = ()>,
-{
-    let offsets = std::iter::once(0).chain(RETRIES_MS);
-    for (step, offset) in offsets.enumerate() {
-        wait_until(initial_delay + Duration::from_millis(offset)).await;
-        let retry = step > 0;
-        if !can_minimize(retry).await
-            || (retry && idle().is_none_or(|elapsed| elapsed < RECENT_INPUT))
-        {
-            break;
+const SETTLE: Duration = Duration::from_millis(200);
+
+/// The LCU subscription is the coordinator's only event queue. It runs
+/// separately from gameflow automation so ready-check delays cannot hold it up.
+pub(super) fn start(app: AppHandle, lcu: SharedLcu, config: SharedConfig) {
+    let mut events = lcu.subscribe_events();
+    spawn(async move {
+        let mut phase = None;
+        let mut used = false;
+        let mut check = None;
+        loop {
+            tokio::select! {
+                biased;
+                event = events.recv() => {
+                    match event {
+                        Ok(event) if event.uri == "/lol-gameflow/v1/gameflow-phase" => {
+                            if let Some(phase_name) = event.data.as_str() {
+                                let next = feature_for_phase(phase_name);
+                                if next != phase || next.is_none() {
+                                    // A show from the lobby can precede the phase update.
+                                    if next.is_none() || phase.is_some() {
+                                        check = None;
+                                    }
+                                    phase = next;
+                                    used = check.is_some();
+                                }
+                            }
+                        }
+                        Ok(event) if !used && check.is_none()
+                            && event.uri == lcu::UX_STATE_REQUEST_URI
+                            && event.data.get("state").and_then(|state| state.as_str()) == Some("ShowMain") =>
+                        {
+                            used = phase.is_some();
+                            check = Some(Box::pin(settle_and_check(&lcu, &config, Instant::now(), phase)));
+                        }
+                        Err(RecvError::Lagged(count)) => {
+                            if check.take().is_some() {
+                                log_skip(&app, &format!("LCU 事件佇列遺漏 {count} 筆事件"));
+                            }
+                        }
+                        Err(RecvError::Closed) => break,
+                        _ => {}
+                    }
+                }
+                eligibility = async {
+                    match &mut check {
+                        Some(check) => check.await,
+                        None => pending().await,
+                    }
+                } => {
+                    check = None;
+                    match eligibility {
+                        Ok(Some(feature)) if phase.is_none() || phase == Some(feature) => {
+                            phase = Some(feature);
+                            used = true;
+                            minimize_client_logged(&app, &lcu).await;
+                        }
+                        Ok(_) => {}
+                        Err(reason) => log_skip(&app, &reason),
+                    }
+                }
+            }
         }
-        minimize(step + 1).await;
+    });
+}
+
+fn feature_for_phase(phase: &str) -> Option<Feature> {
+    match phase {
+        "ReadyCheck" => Some(Feature::AcceptMinimize),
+        "ChampSelect" => Some(Feature::ChampSelectMinimize),
+        _ => None,
     }
 }
 
-/// Wait after the client's own `ShowMain` before minimizing it again.
-pub(super) const SHOW_MAIN_DELAY: Duration = Duration::from_millis(300);
-/// Minimizes answering `ShowMain`, per phase, so we never fight the player.
-pub(super) const SHOW_MAIN_LIMIT: u32 = 4;
+async fn settle_and_check(
+    lcu: &SharedLcu,
+    config: &SharedConfig,
+    received: Instant,
+    expected: Option<Feature>,
+) -> Result<Option<Feature>, String> {
+    sleep_until(received + SETTLE).await;
 
-/// Counts the `ShowMain` answers in the current phase.
-#[derive(Debug, Default)]
-pub(super) struct ShowMainGuard {
-    phase: String,
-    count: u32,
-}
-
-impl ShowMainGuard {
-    /// Take one slot for `phase`; a new phase starts a fresh count.
-    /// Returns the attempt number, or `None` once the limit is used up.
-    pub(super) fn take(&mut self, phase: &str) -> Option<u32> {
-        if self.phase != phase {
-            self.phase = phase.to_string();
-            self.count = 0;
-        }
-        (self.count < SHOW_MAIN_LIMIT).then(|| {
-            self.count += 1;
-            self.count
-        })
-    }
-}
-
-/// Phases in which the client's `ShowMain` is answered with a minimize.
-pub(super) fn show_main_phase(phase: Option<&str>) -> bool {
-    matches!(phase, Some("ReadyCheck" | "ChampSelect"))
-}
-
-/// Gate for the minimize retries after an auto accept. It deliberately does
-/// not look at the ready-check generation: our own `Accepted` update bumps it.
-pub(super) fn after_accept_allowed(phase: Option<&str>, accepted_this_phase: bool, enabled: bool) -> bool {
-    show_main_phase(phase) && accepted_this_phase && enabled
-}
-
-#[cfg(windows)]
-pub(super) fn input_idle_time() -> Option<Duration> {
-    #[repr(C)]
-    struct LastInputInfo {
-        size: u32,
-        tick: u32,
-    }
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetLastInputInfo(info: *mut LastInputInfo) -> i32;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetTickCount() -> u32;
-    }
-
-    let mut info = LastInputInfo {
-        size: std::mem::size_of::<LastInputInfo>() as u32,
-        tick: 0,
+    // ShowMain can precede the phase event. Use the live phase after settling,
+    // and recheck the config after the requests in case it changed meanwhile.
+    let (phase, queue) = tokio::join!(lcu.fetch_gameflow_phase(), lcu.fetch_current_queue());
+    let phase = phase.ok_or("無法讀取目前的 LCU 階段")?;
+    let Some(feature) = feature_for_phase(&phase) else {
+        return Ok(None);
     };
-    // GetLastInputInfo fills an initialized Win32 structure on success. Its
-    // timestamp uses the same wrapping 32-bit tick counter as GetTickCount.
-    unsafe {
-        (GetLastInputInfo(&mut info) != 0)
-            .then(|| Duration::from_millis(u64::from(GetTickCount().wrapping_sub(info.tick))))
+    if expected.is_some_and(|expected| expected != feature) {
+        return Ok(None);
     }
+    let cfg = config.read().await;
+    if !cfg.master_enabled || !modes::feature_enabled(&cfg, feature) {
+        return Ok(None);
+    }
+    let queue_id = queue
+        .id
+        .ok_or_else(|| format!("無法讀取目前的模式（{phase}，缺少 queue ID）"))?;
+    let kind = queue.kind();
+    if !modes::feature_allows(&cfg, feature, kind) {
+        return Err(format!(
+            "模式不符（{phase}／{}，queue ID {queue_id}）",
+            kind.label()
+        ));
+    }
+    Ok(Some(feature))
 }
 
-#[cfg(not(windows))]
-pub(super) fn input_idle_time() -> Option<Duration> {
-    Some(RECENT_INPUT)
+async fn minimize_client_logged(app: &AppHandle, lcu: &SharedLcu) {
+    let (kind, title, reason) = match lcu.minimize_client().await {
+        Ok(()) => (
+            "act",
+            "縮小用戶端".to_string(),
+            "POST /riotclient/ux-minimize".to_string(),
+        ),
+        Err(e) => ("err", "縮小用戶端失敗".to_string(), e),
+    };
+    log(app, kind, &title, &reason);
+}
+
+fn log_skip(app: &AppHandle, reason: &str) {
+    log(app, "skip", "略過縮小用戶端（ShowMain）", reason);
+}
+
+fn log(app: &AppHandle, kind: &str, title: &str, reason: &str) {
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({ "kind": kind, "title": title, "reason": reason }),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::future::ready;
-
-    async fn run_test(phases: &[bool], idle: Option<Duration>) -> (Vec<Duration>, Vec<usize>) {
-        let mut offsets = Vec::new();
-        let mut attempts = Vec::new();
-        let mut phases = phases.iter().copied();
-        run(
-            Duration::ZERO,
-            |offset| {
-                offsets.push(offset);
-                ready(())
-            },
-            |_| ready(phases.next().unwrap_or(true)),
-            || idle,
-            |attempt| {
-                attempts.push(attempt);
-                ready(())
-            },
-        )
-        .await;
-        (offsets, attempts)
-    }
-
-    #[tokio::test]
-    async fn stops_on_phase_change() {
-        let (offsets, attempts) = run_test(&[true, true, false], Some(RECENT_INPUT)).await;
-        assert_eq!(offsets.len(), 3);
-        assert_eq!(attempts, [1, 2]);
-    }
-
-    #[tokio::test]
-    async fn recent_input_or_unavailable_idle_time_ends_retries() {
-        for idle in [Some(Duration::from_millis(1_499)), None] {
-            let (offsets, attempts) = run_test(&[], idle).await;
-            assert_eq!(offsets.len(), 2);
-            assert_eq!(attempts, [1]);
-        }
-    }
 
     #[test]
-    fn show_main_guard_caps_each_phase_at_four() {
-        let mut guard = ShowMainGuard::default();
-        let taken: Vec<_> = (0..6).map(|_| guard.take("ChampSelect")).collect();
-        assert_eq!(taken, [Some(1), Some(2), Some(3), Some(4), None, None]);
-        // A new phase resets the count.
-        assert_eq!(guard.take("ReadyCheck"), Some(1));
-        assert_eq!(guard.take("ChampSelect"), Some(1));
-    }
-
-    #[test]
-    fn show_main_only_in_ready_check_and_champ_select() {
-        assert!(show_main_phase(Some("ReadyCheck")));
-        assert!(show_main_phase(Some("ChampSelect")));
-        for phase in [None, Some("Lobby"), Some("InProgress"), Some("Matchmaking")] {
-            assert!(!show_main_phase(phase));
-        }
-    }
-
-    #[test]
-    fn after_accept_gate_ignores_generation_and_needs_accept() {
-        assert!(after_accept_allowed(Some("ReadyCheck"), true, true));
-        assert!(after_accept_allowed(Some("ChampSelect"), true, true));
-        assert!(!after_accept_allowed(Some("ReadyCheck"), false, true));
-        assert!(!after_accept_allowed(Some("ReadyCheck"), true, false));
-        assert!(!after_accept_allowed(Some("Lobby"), true, true));
-    }
-
-    #[tokio::test]
-    async fn caps_attempts_at_one_initial_and_four_retries() {
-        let (offsets, attempts) = run_test(&[], Some(RECENT_INPUT)).await;
+    fn only_ready_check_and_champ_select_can_minimize() {
         assert_eq!(
-            offsets,
-            [0, 800, 2_000, 4_000, 7_000].map(Duration::from_millis)
+            feature_for_phase("ReadyCheck"),
+            Some(Feature::AcceptMinimize)
         );
-        assert_eq!(attempts, [1, 2, 3, 4, 5]);
+        assert_eq!(
+            feature_for_phase("ChampSelect"),
+            Some(Feature::ChampSelectMinimize)
+        );
+        assert_eq!(feature_for_phase("FINALIZATION"), None);
+        assert_eq!(feature_for_phase("Lobby"), None);
     }
 }

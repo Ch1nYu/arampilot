@@ -18,6 +18,7 @@ pub const MAX_LOG_LINES: usize = 300;
 /// One `exec-log.jsonl` line, kept as-is for the per-game detail view.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct LogLine {
+    #[serde(default)]
     pub date: String,
     pub time: String,
     pub kind: String,

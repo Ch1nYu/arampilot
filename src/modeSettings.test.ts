@@ -65,12 +65,13 @@ describe("normalizeAcceptModes", () => {
     expect(normalizeAcceptModes([])).toEqual(["aram", "mayhem"]);
     expect(normalizeAcceptModes(["TFT"])).toEqual(["aram", "mayhem"]);
     expect(normalizeAcceptModes(undefined)).toEqual(["aram", "mayhem"]);
-    expect(normalizeAcceptModes(["ranked", "custom"])).toEqual(["aram", "mayhem"]);
+    expect(normalizeAcceptModes(["custom"])).toEqual(["aram", "mayhem"]);
+    expect(normalizeAcceptModes(["ranked", "custom"])).toEqual(["ranked"]);
   });
 
-  it("prefers new ids over the legacy mirror and drops ranked/custom", () => {
+  it("prefers new ids over the legacy mirror, keeps ranked and drops custom", () => {
     expect(normalizeAcceptModes(["normal", "其他"])).toEqual(["normal"]);
-    expect(normalizeAcceptModes(["other", "ranked", "aram", "custom", "ARAM"])).toEqual(["aram", "other"]);
+    expect(normalizeAcceptModes(["other", "ranked", "aram", "custom", "ARAM"])).toEqual(["aram", "other", "ranked"]);
   });
 });
 
@@ -110,11 +111,11 @@ describe("mode scope", () => {
     expect(normalizeModeScope({})).toEqual({ mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} });
   });
 
-  it("keeps pending legacy rules and drops ranked / custom and unknown rows", () => {
+  it("keeps pending legacy rules and drops custom and unknown rows", () => {
     const state = normalizeModeScope({
-      mode_scope: ["other", "ranked", "aram", "custom", "aram"],
+      mode_scope: ["other", "aram", "custom", "aram"],
       feature_mode_overrides: {
-        auto_accept: ["ranked"],
+        auto_accept: ["custom"],
         bogus: ["aram"],
         auto_start_queue: ["normal", "other"],
         champ_select: ["aram", "mayhem", "normal"],
@@ -140,6 +141,20 @@ describe("mode scope", () => {
     let state = normalizeModeScope({ mode_scope: ["aram", "mayhem"], feature_mode_overrides: { auto_accept: ["aram", "mayhem", "normal"] } });
     state = toggleScopeMode(state, "normal");
     expect(state).toEqual({ mode_scope: ["aram", "mayhem", "normal"], feature_mode_overrides: {} });
-    expect(toggleScopeMode(state, "ranked")).toBe(state);
+    expect(toggleScopeMode(state, "custom")).toBe(state);
+  });
+
+  it("toggles the 積分 chip, which only reaches auto accept and minimize", () => {
+    let state = normalizeModeScope({ mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} });
+    expect(state.mode_scope).not.toContain("ranked");
+    state = toggleScopeMode(state, "ranked");
+    expect(state.mode_scope).toEqual(["aram", "mayhem", "ranked"]);
+    expect(rowModes(state, "auto_accept")).toContain("ranked");
+    expect(rowModes(state, "minimize_client")).toContain("ranked");
+    for (const row of ["auto_play_again", "auto_honor_party", "auto_start_queue", "champ_select", "ff_reminder"] as const) {
+      expect(rowModes(state, row), row).not.toContain("ranked");
+    }
+    state = toggleScopeMode(state, "ranked");
+    expect(state.mode_scope).toEqual(["aram", "mayhem"]);
   });
 });

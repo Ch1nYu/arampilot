@@ -44,7 +44,7 @@ import {
 } from "./battle";
 import { escapeHtml, img, reloadIcons } from "./html";
 import { filterInviteFriends, mergeSelection, renderInvitePicker, type FriendDirectory } from "./invitePicker";
-import { addLog, initLogFilter } from "./logs";
+import { addLog, initLogHistory, initLogFilter } from "./logs";
 import { isImeKey } from "./keyboard";
 import { initMatchHistory, refreshChampionStats } from "./matchHistory";
 import {
@@ -206,6 +206,9 @@ const enterAutomation = initAutomationPage(() => {
 for (const id of ["p-auto", "advancedTiming"]) {
   document.getElementById(id)?.addEventListener("change", (e) => {
     const t = e.target as HTMLElement;
+    if (t instanceof HTMLInputElement && t.id === "cfgKeepMinimized") {
+      loadedMinimizeFlags = { accept: t.checked, champSelect: t.checked };
+    }
     if (t instanceof HTMLInputElement && t.type === "checkbox" && t.id !== "cfgMasterEnabled") debouncedSaveConfig();
   });
 }
@@ -690,8 +693,8 @@ function collectConfig(): AppConfig {
     feature_mode_overrides: scope.feature_mode_overrides,
     mode_model: loadedModeModel,
     accept_notify: activeSegValue("cfgAcceptNotify") || "sound",
-    accept_minimize_client: checkboxValue("cfgKeepMinimized", false),
-    champ_select_minimize_client: checkboxValue("cfgKeepMinimized", false),
+    accept_minimize_client: loadedMinimizeFlags.accept,
+    champ_select_minimize_client: loadedMinimizeFlags.champSelect,
     auto_play_again: checkboxValue("cfgAutoPlayAgain", false),
     auto_start_queue: checkboxValue("cfgAutoStartQueue", false),
     auto_honor_party: checkboxValue("cfgAutoHonorParty", false),
@@ -736,6 +739,7 @@ function collectConfig(): AppConfig {
 /** Values the page no longer shows, written back as loaded. */
 let loadedFfKillDiff = 0;
 let loadedModeModel = 0;
+let loadedMinimizeFlags = { accept: false, champSelect: false };
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let saveQueue = Promise.resolve();
@@ -809,10 +813,6 @@ async function initLcuBackend() {
       clearOverviewSteps();
       resetOverviewMiniCards();
     }
-  });
-
-  await listen<{ kind: "act" | "skip" | "sys" | "err"; title: string; reason: string }>("lcu-log", (event) => {
-    addLog(event.payload.kind, event.payload.title, event.payload.reason, false);
   });
 
   await listen<string>("lcu-ff-alert", (event) => {
@@ -929,6 +929,10 @@ function applyConfigToUI(cfg: AppConfig) {
   applyModeScopeToUI(normalizeModeScope(cfg));
   setSegValue("cfgAcceptNotify", cfg.accept_notify || "sound");
   setCheckbox("cfgKeepMinimized", keepMinimizedFromConfig(cfg.accept_minimize_client, cfg.champ_select_minimize_client));
+  loadedMinimizeFlags = {
+    accept: cfg.accept_minimize_client ?? false,
+    champSelect: cfg.champ_select_minimize_client ?? false,
+  };
   setCheckbox("cfgAutoPlayAgain", cfg.auto_play_again ?? false);
   setCheckbox("cfgAutoStartQueue", cfg.auto_start_queue ?? false);
   setCheckbox("cfgAutoHonorParty", cfg.auto_honor_party ?? false);
@@ -1224,6 +1228,7 @@ renderSpellOverrideCount();
 syncFlashPool();
 syncBattlePool();
 resetOverviewMiniCards();
+void initLogHistory().catch(console.error);
 addLog("sys", "ARAM 助手啟動完成", "讀取本地設定與 LCU 連線核心中...");
 initLcuBackend().catch(console.error);
 initUpdaterUi();

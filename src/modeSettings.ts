@@ -23,8 +23,11 @@ export function defaultModeSettings(): ModeSettings {
   };
 }
 
-/** Auto-accept queue categories (same ids as `modes.rs`), in display order. */
-export const ACCEPT_MODE_OPTIONS = ["aram", "mayhem", "normal", "arena", "other"];
+/** Mode row categories (same ids as `modes.rs`), in display order. */
+export const ACCEPT_MODE_OPTIONS = ["aram", "mayhem", "normal", "arena", "other", "ranked"];
+
+/** Ranked only ever gets the ready-check accept and its minimize. */
+const NO_RANKED = ACCEPT_MODE_OPTIONS.filter((m) => m !== "ranked");
 
 const LEGACY_ACCEPT_MODES: Record<string, string[]> = {
   ARAM: ["aram"],
@@ -47,12 +50,12 @@ export function rejectTiersToValue(tiers: string[]): string {
 
 /**
  * Mirror of `modes::normalize_accept_modes`: new ids win when any are
- * present, otherwise legacy ARAM / Mayhem / 其他 migrate. Ranked and custom
- * are never kept; an empty result means aram + mayhem.
+ * present, otherwise legacy ARAM / Mayhem / 其他 migrate. Custom is never
+ * kept; an empty result means aram + mayhem.
  */
 export function normalizeAcceptModes(value: unknown): string[] {
   const raw = Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
-  const hasNew = raw.some((m) => ACCEPT_MODE_OPTIONS.includes(m) || m === "ranked" || m === "custom");
+  const hasNew = raw.some((m) => ACCEPT_MODE_OPTIONS.includes(m) || m === "custom");
   const picked = new Set(hasNew ? raw : raw.flatMap((m) => LEGACY_ACCEPT_MODES[m] ?? []));
   const list = ACCEPT_MODE_OPTIONS.filter((m) => picked.has(m));
   return list.length > 0 ? list : ["aram", "mayhem"];
@@ -72,7 +75,7 @@ export type ModeRow =
 export const ROW_SUPPORTED: Record<ModeRow, string[]> = {
   auto_accept: ACCEPT_MODE_OPTIONS,
   minimize_client: ACCEPT_MODE_OPTIONS,
-  auto_play_again: ACCEPT_MODE_OPTIONS,
+  auto_play_again: NO_RANKED,
   auto_honor_party: ["aram", "mayhem", "normal", "arena"],
   auto_start_queue: ["aram", "mayhem", "normal", "arena"],
   champ_select: ["aram", "mayhem"],
@@ -89,7 +92,7 @@ export interface ModeScopeState {
 
 const isModeRow = (key: string): key is ModeRow => key in ROW_SUPPORTED;
 
-/** Category ids in display order, deduped; ranked, custom and legacy names drop out. */
+/** Category ids in display order, deduped; custom and legacy names drop out. */
 export function normalizeModeList(value: unknown, supported: string[] = ACCEPT_MODE_OPTIONS): string[] {
   const raw = Array.isArray(value) ? value : [];
   return supported.filter((m) => raw.includes(m));
