@@ -32,6 +32,19 @@ export function friendlyUpdateError(raw: string): string {
   return "檢查更新失敗";
 }
 
+/** True when a version string carries a semver pre-release part (`0.7.1-rc.1`, `v0.8.0-beta`). */
+export function isPrereleaseVersion(version: string): boolean {
+  return /^v?\d+\.\d+\.\d+-[0-9A-Za-z.-]+/.test((version ?? "").trim());
+}
+
+/** Dialog / status title for an available update; pre-releases are labelled as such. */
+export function updateTitle(version: string, prerelease: boolean): string {
+  return prerelease ? `有新的測試版（Pre-release）v${version}` : `有新版本 v${version}`;
+}
+
+/** First line of the dialog body when the offered update is a pre-release. */
+export const PRERELEASE_NOTICE = "這是測試版（Pre-release），可能還有未修正的問題。";
+
 /** True while the player is in champ select or in a game, where the update dialog needs a warning. */
 export function isBusyPhase(phase: string): boolean {
   return BUSY_PHASES.includes(phase);

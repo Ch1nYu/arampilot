@@ -1,15 +1,20 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
-import { check, type Update } from "@tauri-apps/plugin-updater";
+import { check, Update } from "@tauri-apps/plugin-updater";
 import { choiceDialog } from "./dialogs";
+import { checkboxValue } from "./formControls";
 import { addLog } from "./logs";
 import { state } from "./state";
 import {
   friendlyUpdateError,
   isBusyPhase,
   isNetworkUpdateError,
+  isPrereleaseVersion,
+  PRERELEASE_NOTICE,
   progressLabel,
   releaseNotes,
+  updateTitle,
 } from "./updater";
 
 /* ---------- App Update (版本與更新) ---------- */
@@ -31,11 +36,42 @@ function setUpdateStatus(text: string) {
   if (updateStatusText) updateStatusText.textContent = text;
 }
 
-/** Release notes, prefixed with a warning when a relaunch would interrupt a game. */
-function updateDialogBody(body: string | undefined): string {
-  const notes = releaseNotes(body);
-  if (!isBusyPhase(state.lastKnownPhase)) return notes;
-  return `更新會關閉並重開 App，遊戲本身不受影響。\n${notes}`;
+/** Release notes, prefixed with the pre-release notice and a warning when a relaunch would interrupt a game. */
+function updateDialogBody(body: string | undefined, prerelease: boolean): string {
+  const lines = [];
+  if (prerelease) lines.push(PRERELEASE_NOTICE);
+  if (isBusyPhase(state.lastKnownPhase)) lines.push("更新會關閉並重開 App，遊戲本身不受影響。");
+  lines.push(releaseNotes(body));
+  return lines.join("\n");
+}
+
+/** What `check_prerelease_update` returns: the plugin's update metadata plus the pre-release flag. */
+interface PrereleaseUpdateMetadata {
+  rid: number;
+  currentVersion: string;
+  version: string;
+  date?: string;
+  body?: string;
+  rawJson: Record<string, unknown>;
+  prerelease: boolean;
+}
+
+/**
+ * Stable channel (default): the plugin's own `releases/latest` manifest, untouched.
+ * Pre-release channel (opt-in): the backend picks the newest published release,
+ * pre-releases included, and hands back an `Update` the plugin can install.
+ */
+async function findUpdate(): Promise<{ update: Update; prerelease: boolean } | null> {
+  if (!checkboxValue("cfgUpdatePrerelease", false)) {
+    const update = await check();
+    return update ? { update, prerelease: isPrereleaseVersion(update.version) } : null;
+  }
+  const meta = await invoke<PrereleaseUpdateMetadata | null>("check_prerelease_update");
+  if (!meta) return null;
+  return {
+    update: new Update(meta),
+    prerelease: meta.prerelease || isPrereleaseVersion(meta.version),
+  };
 }
 
 /**
@@ -54,14 +90,16 @@ async function checkForUpdate(silent: boolean) {
   if (btnCheckUpdate) btnCheckUpdate.disabled = true;
   if (!silent) setUpdateStatus("檢查中…");
   try {
-    const update = await check();
-    if (!update) {
+    const found = await findUpdate();
+    if (!found) {
       setUpdateStatus("已是最新版本");
       if (silent) addLog("sys", "已是最新版本", appVersion ? `目前版本 v${appVersion}` : "已是最新版本");
       return;
     }
-    setUpdateStatus(`有新版本 v${update.version}`);
-    const choice = await choiceDialog(`有新版本 v${update.version}`, updateDialogBody(update.body), [
+    const { update, prerelease } = found;
+    const title = updateTitle(update.version, prerelease);
+    setUpdateStatus(title);
+    const choice = await choiceDialog(title, updateDialogBody(update.body, prerelease), [
       ...UPDATE_DIALOG_CHOICES,
     ]);
     if (choice === "install") await installUpdate(update);

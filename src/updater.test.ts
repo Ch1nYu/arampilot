@@ -3,8 +3,11 @@ import {
   friendlyUpdateError,
   isBusyPhase,
   isNetworkUpdateError,
+  isPrereleaseVersion,
+  PRERELEASE_NOTICE,
   progressLabel,
   releaseNotes,
+  updateTitle,
 } from "./updater";
 
 describe("friendlyUpdateError", () => {
@@ -117,5 +120,33 @@ describe("releaseNotes", () => {
     expect(releaseNotes(undefined)).toBe("沒有更新說明");
     expect(releaseNotes(null)).toBe("沒有更新說明");
     expect(releaseNotes("   \n\t ")).toBe("沒有更新說明");
+  });
+});
+
+describe("isPrereleaseVersion", () => {
+  it("recognises rc / beta / alpha versions, with or without a v prefix", () => {
+    expect(isPrereleaseVersion("0.7.1-rc.1")).toBe(true);
+    expect(isPrereleaseVersion("v0.8.0-beta")).toBe(true);
+    expect(isPrereleaseVersion("1.0.0-alpha.2")).toBe(true);
+  });
+
+  it("treats final releases and junk as stable", () => {
+    expect(isPrereleaseVersion("0.7.0")).toBe(false);
+    expect(isPrereleaseVersion("v1.2.3")).toBe(false);
+    expect(isPrereleaseVersion("")).toBe(false);
+    expect(isPrereleaseVersion("nightly-rc")).toBe(false);
+  });
+});
+
+describe("updateTitle", () => {
+  it("keeps the stable title unchanged", () => {
+    expect(updateTitle("0.7.1", false)).toBe("有新版本 v0.7.1");
+  });
+
+  it("labels a pre-release clearly", () => {
+    const title = updateTitle("0.7.1-rc.1", true);
+    expect(title).toContain("測試版（Pre-release）");
+    expect(title).toContain("v0.7.1-rc.1");
+    expect(PRERELEASE_NOTICE).toContain("測試版（Pre-release）");
   });
 });

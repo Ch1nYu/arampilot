@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod config;
 pub mod dev_restart;
 pub mod engine;
@@ -2223,6 +2224,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_update::check_prerelease_update,
             get_connection_status,
             get_champions,
             get_champion_mastery,

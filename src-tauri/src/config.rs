@@ -312,6 +312,8 @@ pub struct AppConfig {
     pub client_close_action: String, // "wait", "exit"
     pub close_to_tray: bool,
     pub auto_start: bool,
+    /// Opt-in: 檢查更新 also offers GitHub pre-releases (rc/beta). Off = stable `latest` only.
+    pub update_prerelease: bool,
 
     // Profiles
     pub aram_profile: Vec<ChampionProfileItem>,
@@ -391,6 +393,7 @@ impl Default for AppConfig {
             client_close_action: "wait".to_string(),
             close_to_tray: true,
             auto_start: false,
+            update_prerelease: false,
             aram_profile: Vec::new(),
             mayhem_profile: Vec::new(),
             ranking_saves: Vec::new(),
@@ -1614,6 +1617,24 @@ mod tests {
             "closing the window must retreat to the tray by default"
         );
         assert!(!cfg.auto_start, "Windows auto-start is opt-in");
+    }
+
+    #[test]
+    fn test_update_prerelease_is_opt_in_and_backward_compatible() {
+        assert!(
+            !AppConfig::default().update_prerelease,
+            "pre-release updates must stay off unless the user opts in"
+        );
+        // Files written before the setting existed must stay on the stable channel.
+        let legacy: AppConfig = serde_json::from_str(r#"{"auto_start": true}"#).unwrap();
+        assert!(!legacy.update_prerelease);
+        assert!(legacy.auto_start);
+
+        let mut cfg = AppConfig::default();
+        cfg.update_prerelease = true;
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: AppConfig = serde_json::from_str(&json).unwrap();
+        assert!(back.update_prerelease);
     }
 
     #[test]

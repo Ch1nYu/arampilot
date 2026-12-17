@@ -121,6 +121,8 @@ export interface AppConfig {
   client_close_action: string; // "wait", "exit"
   close_to_tray: boolean;
   auto_start: boolean;
+  /** Opt-in: 檢查更新 also offers GitHub pre-releases. Missing in older files = off. */
+  update_prerelease?: boolean;
   aram_profile: ProfileItemConfig[];
   mayhem_profile: ProfileItemConfig[];
   ranking_saves: RankingSaveConfig[];

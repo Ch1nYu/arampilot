@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.3.3") }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => undefined) }));
-vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn(async () => null) }));
+vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn(async () => null), Update: class {} }));
 
 import { choiceDialog, confirmDialog, promptDialog } from "./dialogs";
 import { UPDATE_DIALOG_CHOICES } from "./updaterUi";
