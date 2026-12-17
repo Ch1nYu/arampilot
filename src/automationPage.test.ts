@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   featureSummaries,
   keepMinimizedFromConfig,
-  legacyModeLines,
   modeSettingsPair,
   splitValueLines,
   type SummaryInput,
@@ -10,6 +9,8 @@ import {
 import { defaultModeSettings } from "./modeSettings";
 // @ts-expect-error Vite supplies the HTML source for the binding checks below.
 import html from "../index.html?raw";
+// @ts-expect-error Vite supplies the source text for the entry-prompt check below.
+import mainSource from "./main.ts?raw";
 
 const page = (html as string).split('id="p-auto"')[1].split("<!-- 英雄 -->")[0];
 const mainList = page.split('id="autoSheet"')[0];
@@ -183,12 +184,12 @@ describe("upgrade dialogs", () => {
     ]);
   });
 
-  it("names each legacy per-feature rule and the mode row", () => {
-    expect(
-      legacyModeLines({
-        mode_scope: ["aram", "mayhem"],
-        feature_mode_overrides: { auto_accept: ["aram", "mayhem", "normal", "arena", "other"] },
-      }),
-    ).toEqual(["自動接受對戰：ARAM、Mayhem、一般、競技場、其他", "其他功能：ARAM、Mayhem"]);
+  it("never asks to unify the mode row when the page opens", () => {
+    // The backend folds legacy per-feature modes into the row on load, so the
+    // only entry prompt left is the ARAM / Mayhem value split.
+    const src = mainSource as string;
+    expect(src).not.toContain("統一自動化模式");
+    expect(src.match(/choiceDialog\(/g)).toHaveLength(1);
+    expect(src).toContain('choiceDialog("ARAM 與 Mayhem 的設定不同"');
   });
 });

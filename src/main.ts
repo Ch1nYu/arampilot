@@ -7,8 +7,6 @@ import {
   keepMinimizedFromConfig,
   modeScopeFromUI,
   modeSettingsPair,
-  modeNames,
-  legacyModeLines,
   refreshAutomationPage,
   splitValueLines,
 } from "./automationPage";
@@ -250,19 +248,10 @@ async function askUpgradeChoices() {
         if (await saveConfigImmediate()) addLog("act", "已統一 ARAM 與 Mayhem 設定", `沿用 ${pick === "aram" ? "ARAM" : "Mayhem"}`);
       }
     }
-    const scope = modeScopeFromUI();
-    if (Object.keys(scope.feature_mode_overrides).length > 0) {
-      const pick = await choiceDialog("統一自動化模式", legacyModeLines(scope).join("\n"), [
-        { label: "稍後", value: "later" },
-        { label: `全部改用 ${modeNames(scope.mode_scope)}`, value: "apply" },
-      ]);
-      if (pick === "apply") {
-        applyModeScopeToUI({ mode_scope: scope.mode_scope, feature_mode_overrides: {} });
-        if (await saveConfigImmediate()) addLog("act", "已統一自動化模式", modeNames(scope.mode_scope));
-      }
-    }
   } finally {
-    // Ask again the next time the page is opened, until both are settled.
+    // Ask again the next time the page is opened, until the values are settled.
+    // Legacy per-feature modes need no prompt: the backend folds them into the
+    // mode row on load (`modes::unify_mode_scope`).
     setTimeout(() => { upgradeAskedOnEntry = false; }, 0);
   }
 }

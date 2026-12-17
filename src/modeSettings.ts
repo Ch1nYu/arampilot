@@ -86,7 +86,7 @@ export type ModeOverrides = Partial<Record<ModeRow, string[]>>;
 
 export interface ModeScopeState {
   mode_scope: string[];
-  /** Legacy per-feature rules the upgrade could not fold into the mode row. */
+  /** Legacy per-feature rules; the backend folds them into the row on load, so normally empty. */
   feature_mode_overrides: ModeOverrides;
 }
 

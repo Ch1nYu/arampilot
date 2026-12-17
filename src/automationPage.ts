@@ -3,7 +3,7 @@
 // collections (friends, remembered spells, chat lines).
 
 import type { ModeSettings } from "./types";
-import { ROW_SUPPORTED, normalizeModeSettings, toggleScopeMode, type ModeRow, type ModeScopeState } from "./modeSettings";
+import { normalizeModeSettings, toggleScopeMode, type ModeScopeState } from "./modeSettings";
 import { formatClock } from "./formControls";
 
 export type AutomationMode = "aram" | "mayhem";
@@ -69,28 +69,6 @@ export function featureSummaries(v: SummaryInput): Record<string, string> {
 }
 
 /* ---------- Upgrade checks (pure) ---------- */
-
-const MODE_NAMES: Record<string, string> = { aram: "ARAM", mayhem: "Mayhem", normal: "一般", arena: "競技場", other: "其他", ranked: "積分" };
-export const modeNames = (list: string[]) => (list.length ? list.map((m) => MODE_NAMES[m] ?? m).join("、") : "無");
-
-const ROW_LABEL: Record<ModeRow, string> = {
-  auto_accept: "自動接受對戰",
-  minimize_client: "保持 LoL 縮小",
-  auto_honor_party: "按讚組排隊友",
-  auto_play_again: "跳過結算回大廳",
-  auto_start_queue: "房主自動開始配對",
-  champ_select: "選角",
-  ff_reminder: "投降提醒",
-};
-
-/** Lines for the one-time "unify modes" dialog: each legacy per-feature rule, then the mode row. */
-export function legacyModeLines(state: ModeScopeState): string[] {
-  const rows = (Object.keys(ROW_SUPPORTED) as ModeRow[]).filter((row) => state.feature_mode_overrides[row]);
-  return [
-    ...rows.map((row) => `${ROW_LABEL[row]}：${modeNames(state.feature_mode_overrides[row] ?? [])}`),
-    `其他功能：${modeNames(state.mode_scope)}`,
-  ];
-}
 
 const SPLIT_FIELDS: [keyof ModeSettings, string][] = [
   ["auto_card_select", "開局選卡"],

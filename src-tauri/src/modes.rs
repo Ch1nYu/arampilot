@@ -117,8 +117,8 @@ pub enum Feature {
 }
 
 /// `feature_mode_overrides` keys. The page has one mode row only; an
-/// override is a legacy per-feature rule kept until the user confirms the
-/// unified scope (see `unify_mode_scope`).
+/// override is a legacy per-feature rule that `unify_mode_scope` folds into
+/// the row when a file is loaded.
 pub const OVERRIDE_AUTO_ACCEPT: &str = "auto_accept";
 pub const OVERRIDE_MINIMIZE: &str = "minimize_client";
 pub const OVERRIDE_HONOR: &str = "auto_honor_party";
@@ -200,10 +200,11 @@ pub fn feature_allows(cfg: &AppConfig, feature: Feature, kind: QueueKind) -> boo
     }
 }
 
-/// Mode model written by this build: one mode row governs every feature.
-/// Files without it (or with an older value) ran champ select and the
-/// surrender reminder in ARAM / Mayhem whatever the mode row said.
-pub const MODE_MODEL: u32 = 2;
+/// Mode model written by this build: one mode row governs every feature and
+/// no hidden per-feature rule is left behind. Files without it ran champ
+/// select and the surrender reminder in ARAM / Mayhem whatever the mode row
+/// said; model 2 files may still carry legacy overrides the page cannot show.
+pub const MODE_MODEL: u32 = 3;
 
 const ALL_FEATURES: [Feature; 8] = [
     Feature::AutoAccept,
@@ -241,26 +242,32 @@ pub fn effective_modes(cfg: &AppConfig, feature: Feature) -> Vec<QueueKind> {
     SELECTABLE_KINDS.iter().copied().filter(|k| feature_allows(cfg, feature, *k)).collect()
 }
 
-/// Upgrade a file written before `MODE_MODEL` without widening any enabled
-/// automation. The old rules are first written as overrides (champ select and
-/// the reminder were always ARAM / Mayhem), which reproduces the old
-/// behaviour exactly. Then, if one mode row gives every enabled feature the
-/// same modes as before, that row replaces the overrides; otherwise the
-/// overrides stay until the user confirms a row in the app.
+/// Upgrade a file written before `MODE_MODEL` so the visible mode row is the
+/// whole truth. The old rules are first written as overrides (champ select and
+/// the reminder were always ARAM / Mayhem), which reproduces the old behaviour
+/// exactly. If one mode row gives every enabled feature the same modes as
+/// before, that row replaces the overrides. Otherwise the row becomes the
+/// union of the old row and every enabled feature's modes, so no enabled
+/// automation loses a mode, and the overrides are dropped.
 pub fn unify_mode_scope(cfg: &mut AppConfig) {
     if cfg.mode_model >= MODE_MODEL {
         return;
     }
-    cfg.mode_model = MODE_MODEL;
-    // No build before this one could opt into ranked: start it unticked.
-    cfg.mode_scope = without_ranked(normalize_mode_list(&cfg.mode_scope));
-    for list in cfg.feature_mode_overrides.values_mut() {
-        *list = without_ranked(std::mem::take(list));
+    if cfg.mode_model < 2 {
+        // No build before model 2 could opt into ranked: start it unticked.
+        cfg.mode_scope = without_ranked(normalize_mode_list(&cfg.mode_scope));
+        for list in cfg.feature_mode_overrides.values_mut() {
+            *list = without_ranked(std::mem::take(list));
+        }
+        for key in [OVERRIDE_CHAMP_SELECT, OVERRIDE_FF_REMINDER] {
+            cfg.feature_mode_overrides
+                .entry(key.to_string())
+                .or_insert_with(|| ARAM_MAYHEM.iter().map(|k| k.id().to_string()).collect());
+        }
     }
-    for key in [OVERRIDE_CHAMP_SELECT, OVERRIDE_FF_REMINDER] {
-        cfg.feature_mode_overrides
-            .entry(key.to_string())
-            .or_insert_with(|| ARAM_MAYHEM.iter().map(|k| k.id().to_string()).collect());
+    cfg.mode_model = MODE_MODEL;
+    if cfg.feature_mode_overrides.is_empty() {
+        return;
     }
     let enabled: Vec<(Feature, Vec<QueueKind>)> = ALL_FEATURES
         .iter()
@@ -272,17 +279,23 @@ pub fn unify_mode_scope(cfg: &mut AppConfig) {
         .filter(|k| enabled.iter().any(|(_, modes)| modes.contains(k)))
         .map(|k| k.id().to_string())
         .collect();
-    for candidate in [cfg.mode_scope.clone(), union] {
+    let merged = normalize_mode_list(&[cfg.mode_scope.clone(), union.clone()].concat());
+    let exact = [cfg.mode_scope.clone(), union].into_iter().find(|candidate| {
         let trial = AppConfig {
             mode_scope: candidate.clone(),
             feature_mode_overrides: Default::default(),
             ..cfg.clone()
         };
-        if enabled.iter().all(|(f, modes)| effective_modes(&trial, *f) == *modes) {
-            cfg.mode_scope = candidate;
-            cfg.feature_mode_overrides.clear();
-            return;
-        }
+        enabled.iter().all(|(f, modes)| effective_modes(&trial, *f) == *modes)
+    });
+    let folded = exact.is_none();
+    cfg.mode_scope = exact.unwrap_or(merged);
+    cfg.feature_mode_overrides.clear();
+    if folded {
+        eprintln!(
+            "mode upgrade: folded legacy per-feature modes into the mode row {:?}",
+            cfg.mode_scope
+        );
     }
 }
 
@@ -768,29 +781,65 @@ mod tests {
     }
 
     #[test]
-    fn migrate_never_widens_post_game_queue() {
-        // Auto accept everywhere, but auto start-queue only ever ran in ARAM / Mayhem.
+    fn migrate_folds_unequal_rules_into_the_union_row() {
+        // Auto accept everywhere, but auto start-queue only ever ran in ARAM /
+        // Mayhem: no single row matches, so the row becomes the union and no
+        // enabled feature loses a mode.
         let cfg = load(serde_json::json!({
             "accept_modes": ["ARAM", "Mayhem", "其他"],
             "auto_start_queue": true,
             "auto_honor_party": true,
         }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem", "normal", "arena", "other"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        assert_eq!(cfg.mode_model, MODE_MODEL);
         let normal = queue_kind(Some(480), false);
-        assert!(feature_allows(&cfg, Feature::AutoAccept, normal));
-        assert!(feature_allows(&cfg, Feature::AutoAccept, QueueKind::Arena));
-        for feature in [Feature::AutoStartQueue, Feature::AutoHonorParty, Feature::AutoPlayAgain, Feature::ChampSelect] {
-            assert!(!feature_allows(&cfg, feature, normal), "{feature:?}");
-            assert!(!feature_allows(&cfg, feature, QueueKind::Arena), "{feature:?}");
+        for feature in [Feature::AutoAccept, Feature::AutoStartQueue, Feature::AutoHonorParty, Feature::AutoPlayAgain] {
+            assert!(feature_allows(&cfg, feature, normal), "{feature:?}");
+            assert!(feature_allows(&cfg, feature, QueueKind::Arena), "{feature:?}");
             assert!(feature_allows(&cfg, feature, QueueKind::Aram), "{feature:?}");
         }
-        // The old rule is kept as a pending override until the user confirms.
+        // Champ select still only runs where it is supported.
+        assert!(!feature_allows(&cfg, Feature::ChampSelect, normal));
+        assert!(feature_allows(&cfg, Feature::ChampSelect, QueueKind::Aram));
+    }
+
+    #[test]
+    fn model_two_files_drop_hidden_overrides() {
+        // 0.7.x file: model 2 with a pending legacy auto-accept rule.
+        let cfg = load(serde_json::json!({
+            "mode_scope": ["aram", "mayhem"],
+            "feature_mode_overrides": { "auto_accept": ["aram", "mayhem", "normal", "arena", "other"] },
+            "auto_accept": true,
+            "auto_start_queue": true,
+            "mode_model": 2,
+        }));
+        assert_eq!(cfg.mode_model, MODE_MODEL);
+        assert!(cfg.feature_mode_overrides.is_empty());
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem", "normal", "arena", "other"]));
+        // What the row shows is exactly what every feature does.
+        for feature in FEATURES {
+            let modes: Vec<String> = effective_modes(&cfg, feature).iter().map(|k| k.id().to_string()).collect();
+            assert_eq!(modes, within(&cfg.mode_scope, feature.supported()), "{feature:?}");
+        }
+        // Model 2 files never had ranked stripped, and keep an opted-in chip.
+        let cfg = load(serde_json::json!({
+            "mode_scope": ["aram", "ranked"],
+            "feature_mode_overrides": { "auto_play_again": ["normal"] },
+            "auto_play_again": true,
+            "mode_model": 2,
+        }));
+        assert_eq!(cfg.mode_scope, strs(&["aram", "normal", "ranked"]));
+        assert!(cfg.feature_mode_overrides.is_empty());
+        // Equivalent model 2 files keep their row as is.
+        let cfg = load(serde_json::json!({
+            "mode_scope": ["aram", "mayhem"],
+            "feature_mode_overrides": { "auto_accept": ["aram", "normal"] },
+            "auto_accept": false,
+            "mode_model": 2,
+        }));
         assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
-        assert_eq!(
-            cfg.feature_mode_overrides,
-            [("auto_accept".to_string(), strs(&["aram", "mayhem", "normal", "arena", "other"]))]
-                .into_iter()
-                .collect()
-        );
+        assert!(cfg.feature_mode_overrides.is_empty());
     }
 
     #[test]
@@ -812,11 +861,12 @@ mod tests {
     fn migrate_keeps_old_champ_select_rule_when_scope_dropped_aram() {
         // ee9bd86 ignored the mode row for champ select and the reminder.
         let cfg = load(serde_json::json!({ "mode_scope": ["mayhem"], "ff_reminder": true }));
-        assert_eq!(cfg.mode_scope, strs(&["mayhem"]));
         assert!(feature_allows(&cfg, Feature::ChampSelect, QueueKind::Aram));
         assert!(feature_allows(&cfg, Feature::FfReminder, QueueKind::Aram));
-        assert!(!feature_allows(&cfg, Feature::AutoAccept, QueueKind::Aram));
-        assert_eq!(cfg.feature_mode_overrides.len(), 2);
+        // Auto accept widens to ARAM rather than keep a hidden rule.
+        assert_eq!(cfg.mode_scope, strs(&["aram", "mayhem"]));
+        assert!(feature_allows(&cfg, Feature::AutoAccept, QueueKind::Aram));
+        assert!(cfg.feature_mode_overrides.is_empty());
     }
 
     #[test]
@@ -843,10 +893,9 @@ mod tests {
         assert_eq!(json["accept_modes"], serde_json::json!(["aram", "mayhem", "normal", "arena", "other", "ARAM", "Mayhem", "其他"]));
         let again = load(json);
         assert_eq!(again.mode_scope, cfg.mode_scope);
-        assert_eq!(again.feature_mode_overrides, cfg.feature_mode_overrides);
-        // Once confirmed (overrides cleared by the app), the row governs all.
+        assert!(again.feature_mode_overrides.is_empty());
+        // The row governs all features after the user edits it.
         let mut confirmed = again.clone();
-        confirmed.feature_mode_overrides.clear();
         confirmed.mode_scope = strs(&["aram", "normal"]);
         let reloaded = load(serde_json::to_value(&confirmed).unwrap());
         assert!(reloaded.feature_mode_overrides.is_empty());

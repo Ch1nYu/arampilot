@@ -249,8 +249,8 @@ pub struct AppConfig {
     /// post-game automations run in.
     pub mode_scope: Vec<String>,
     /// Legacy per-feature rules, keyed by `crate::modes::OVERRIDE_*`. The page
-    /// never writes them; an upgrade keeps them only when one mode row could
-    /// not reproduce the old behaviour, until the user confirms a row.
+    /// never writes them and the upgrade to `crate::modes::MODE_MODEL` folds
+    /// them into `mode_scope`, so loaded files carry none.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub feature_mode_overrides: std::collections::BTreeMap<String, Vec<String>>,
     /// `crate::modes::MODE_MODEL` once the file was upgraded; missing means an
