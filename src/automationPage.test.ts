@@ -37,7 +37,7 @@ describe("automation compatibility", () => {
   it("has exactly one control for every automation binding", () => {
     const bindings = [
       "cfgMasterEnabled", "cfgModeScope", "cfgAutoAccept", "cfgAcceptDelay", "cfgAcceptNotify", "cfgKeepMinimized",
-      "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoHonorParty", "cfgAutoAcceptInvites", "cfgInviteGroups",
+      "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoQueueSolo", "cfgAutoHonorParty", "cfgAutoAcceptInvites", "cfgInviteGroups",
       "cfgInviteFriends", "inviteSearch", "inviteStatus", "inviteReload", "cfgAutoCard", "cardStrategy", "cardExec",
       "cfgCardDelay", "cfgAutoBench", "cfgBenchDiff", "cfgLockStopBench", "benchExec", "cfgAutoTrade", "thAccept",
       "rejTier", "friendTradePolicy", "cfgAutoChat", "cfgChatOnAccept", "cfgChatOnMine", "msgs", "msgIn", "msgAdd",
@@ -61,6 +61,13 @@ describe("automation compatibility", () => {
       expect(ids, id).toContain(id);
     }
     expect(html).toContain('data-go="auto" data-auto-target="auto-spells"');
+  });
+
+  it("nests the solo switch under the auto-queue row, off by default", () => {
+    const queue = mainList.split('id="auto-queue"')[1].split('<div class="af-feat"')[0];
+    expect(queue).toContain('aria-controls="pp-queue"');
+    expect(queue.split('id="pp-queue"')[1]).toContain('<input type="checkbox" id="cfgAutoQueueSolo"');
+    expect(queue).not.toMatch(/id="cfgAutoQueueSolo"[^>]*checked/);
   });
 
   it("has one mode control, six chips, and none of the removed controls", () => {
@@ -128,6 +135,7 @@ const input: SummaryInput = {
   ffSound: true,
   ffToast: false,
   ffClip: false,
+  queueSolo: false,
 };
 
 describe("feature summaries", () => {
@@ -141,6 +149,7 @@ describe("feature summaries", () => {
       trade: "5 分 · 好友同意",
       chat: "3 則",
       ff: "07:59 · 提示音",
+      queue: "僅組排",
     });
   });
 
@@ -158,6 +167,7 @@ describe("feature summaries", () => {
     expect(sums.card).toBe("最高分 · 只建議");
     expect(sums.ff).toBe("07:58.75 · 無提示");
     expect(sums.accept).toBe("2 秒 · 提示音");
+    expect(featureSummaries({ ...input, queueSolo: true }).queue).toBe("組排與單排");
   });
 });
 

@@ -275,11 +275,14 @@ pub enum AutoQueueDecision {
 }
 
 /// Decide whether to auto-start matchmaking. The caller only calls this while
-/// the tracker is `armed`.
+/// the tracker is `armed`. `allow_solo` is the opt-in that lets a solo player
+/// (finished game played alone, alone in the lobby) re-queue too; without it
+/// a solo player would be queued again after every game, forever.
 pub fn decide_auto_queue(
     tr: &AutoQueueTracker,
     lobby: &LobbySnapshot,
     queue_allowed: bool,
+    allow_solo: bool,
 ) -> AutoQueueDecision {
     if !queue_allowed {
         return AutoQueueDecision::GiveUp {
@@ -289,6 +292,14 @@ pub fn decide_auto_queue(
     if !lobby.is_leader {
         return AutoQueueDecision::GiveUp {
             reason: "你不是房主".to_string(),
+        };
+    }
+    // A party game whose members have not returned yet still waits below;
+    // only a game played alone (or of unknown size) with nobody else in the
+    // lobby counts as solo.
+    if !allow_solo && tr.last_party_size <= 1 && lobby.members <= 1 {
+        return AutoQueueDecision::GiveUp {
+            reason: "單排".to_string(),
         };
     }
     let needed = tr.last_party_size.max(1);
@@ -333,14 +344,14 @@ mod tests {
     #[test]
     fn test_starts_when_party_is_back() {
         let tr = tracker(3);
-        let decision = decide_auto_queue(&tr, &snapshot(3, |_| {}), true);
+        let decision = decide_auto_queue(&tr, &snapshot(3, |_| {}), true, false);
         assert_eq!(decision, AutoQueueDecision::Start);
     }
 
     #[test]
     fn test_waits_when_a_member_is_missing() {
         let tr = tracker(3);
-        let decision = decide_auto_queue(&tr, &snapshot(2, |_| {}), true);
+        let decision = decide_auto_queue(&tr, &snapshot(2, |_| {}), true, false);
         match decision {
             AutoQueueDecision::Wait { reason } => {
                 assert!(
@@ -356,7 +367,7 @@ mod tests {
     fn test_gives_up_when_not_leader() {
         let tr = tracker(3);
         let lobby = snapshot(3, |s| s.is_leader = false);
-        match decide_auto_queue(&tr, &lobby, true) {
+        match decide_auto_queue(&tr, &lobby, true, false) {
             AutoQueueDecision::GiveUp { reason } => {
                 assert_eq!(reason, "你不是房主");
             }
@@ -368,7 +379,7 @@ mod tests {
     fn test_gives_up_for_non_aram_queue() {
         let tr = tracker(3);
         let lobby = snapshot(3, |s| s.queue_id = Some(420)); // Summoner's Rift ranked
-        match decide_auto_queue(&tr, &lobby, false) {
+        match decide_auto_queue(&tr, &lobby, false, false) {
             AutoQueueDecision::GiveUp { reason } => {
                 assert_eq!(reason, "這個模式沒開自動配對");
             }
@@ -377,17 +388,57 @@ mod tests {
     }
 
     #[test]
-    fn test_solo_starts_after_a_solo_game() {
-        // `last_party_size` 0 = never queued yet, 1 = queued alone.
+    fn test_solo_does_not_requeue_by_default() {
+        // `last_party_size` 0 = size unknown, 1 = queued alone. Without the
+        // opt-in a solo player is never queued again (no endless loop).
         for party_size in [0usize, 1] {
             let tr = tracker(party_size);
-            let decision = decide_auto_queue(&tr, &snapshot(1, |_| {}), true);
+            let decision = decide_auto_queue(&tr, &snapshot(1, |_| {}), true, false);
             assert_eq!(
                 decision,
-                AutoQueueDecision::Start,
-                "solo game with party size {party_size} must start at 1 member"
+                AutoQueueDecision::GiveUp { reason: "單排".to_string() },
+                "solo game with party size {party_size} must not start"
             );
         }
+    }
+
+    #[test]
+    fn test_solo_starts_with_opt_in() {
+        for party_size in [0usize, 1] {
+            let tr = tracker(party_size);
+            let decision = decide_auto_queue(&tr, &snapshot(1, |_| {}), true, true);
+            assert_eq!(decision, AutoQueueDecision::Start, "party size {party_size}");
+        }
+    }
+
+    #[test]
+    fn test_party_starts_regardless_of_solo_opt_in() {
+        for allow_solo in [false, true] {
+            for size in [2usize, 3, 5] {
+                let tr = tracker(size);
+                assert_eq!(
+                    decide_auto_queue(&tr, &snapshot(size, |_| {}), true, allow_solo),
+                    AutoQueueDecision::Start,
+                    "party of {size}, allow_solo {allow_solo}"
+                );
+            }
+            // Party size unknown (app restarted mid-game) but friends are in the lobby.
+            assert_eq!(
+                decide_auto_queue(&tracker(0), &snapshot(2, |_| {}), true, allow_solo),
+                AutoQueueDecision::Start
+            );
+        }
+    }
+
+    #[test]
+    fn test_party_alone_in_lobby_waits_not_gives_up() {
+        // Party of 2 just finished, the friend has not returned yet: that is
+        // not solo, so it keeps waiting even with the solo opt-in off.
+        let decision = decide_auto_queue(&tracker(2), &snapshot(1, |_| {}), true, false);
+        assert_eq!(
+            decision,
+            AutoQueueDecision::Wait { reason: "等隊友回到大廳（1/2）".to_string() }
+        );
     }
 
     #[test]
@@ -395,14 +446,14 @@ mod tests {
         let tr = tracker(3);
         let not_can_start = snapshot(3, |s| s.can_start = false);
         assert_eq!(
-            decide_auto_queue(&tr, &not_can_start, true),
+            decide_auto_queue(&tr, &not_can_start, true, false),
             AutoQueueDecision::Wait {
                 reason: "大廳還不能開始配對".to_string()
             }
         );
         let member_not_ready = snapshot(3, |s| s.all_ready = false);
         assert_eq!(
-            decide_auto_queue(&tr, &member_not_ready, true),
+            decide_auto_queue(&tr, &member_not_ready, true, false),
             AutoQueueDecision::Wait {
                 reason: "大廳還不能開始配對".to_string()
             }

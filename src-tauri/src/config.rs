@@ -266,6 +266,9 @@ pub struct AppConfig {
     pub auto_play_again: bool,
     /// Opt-in: as party leader, start matchmaking once every party member is back in the lobby.
     pub auto_start_queue: bool,
+    /// Opt-in: let `auto_start_queue` also re-queue a solo player (alone in
+    /// the lobby after a game played alone). Off by default: solo would loop.
+    pub auto_start_queue_solo: bool,
     /// Opt-in: after an ARAM/Mayhem game, honor every premade party ally
     /// from the post-game ballot (must run before auto play-again).
     pub auto_honor_party: bool,
@@ -358,6 +361,7 @@ impl Default for AppConfig {
             champ_select_minimize_client: false,
             auto_play_again: false,
             auto_start_queue: false,
+            auto_start_queue_solo: false,
             auto_honor_party: false,
             auto_accept_invites: false,
             invite_friend_groups: Vec::new(),
@@ -1547,6 +1551,20 @@ mod tests {
         assert!(!legacy.auto_start_queue);
         assert!(!legacy.auto_honor_party);
         assert!(legacy.auto_accept);
+    }
+
+    #[test]
+    fn test_solo_auto_queue_is_opt_in_and_keeps_existing_switch() {
+        assert!(!AppConfig::default().auto_start_queue_solo);
+        // A config saved before the solo switch existed keeps its party
+        // auto-queue on and loads with solo re-queue off.
+        let legacy: AppConfig = serde_json::from_str(r#"{"auto_start_queue": true}"#).unwrap();
+        assert!(legacy.auto_start_queue);
+        assert!(!legacy.auto_start_queue_solo);
+        let round: AppConfig =
+            serde_json::from_str(&serde_json::to_string(&AppConfig { auto_start_queue_solo: true, ..legacy }).unwrap())
+                .unwrap();
+        assert!(round.auto_start_queue_solo);
     }
 
     #[test]

@@ -95,6 +95,7 @@ export interface AppConfig {
   champ_select_minimize_client?: boolean;
   auto_play_again?: boolean;
   auto_start_queue?: boolean;
+  auto_start_queue_solo?: boolean;
   auto_honor_party?: boolean;
   auto_accept_invites?: boolean;
   invite_friend_groups?: string[];

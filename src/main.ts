@@ -199,6 +199,7 @@ const enterAutomation = initAutomationPage(() => {
     ffSound: checkboxValue("cfgFfSound", true),
     ffToast: checkboxValue("cfgFfToast", false),
     ffClip: checkboxValue("cfgFfClip", false),
+    queueSolo: checkboxValue("cfgAutoQueueSolo", false),
   };
 }, debouncedSaveConfig);
 
@@ -697,6 +698,7 @@ function collectConfig(): AppConfig {
     champ_select_minimize_client: loadedMinimizeFlags.champSelect,
     auto_play_again: checkboxValue("cfgAutoPlayAgain", false),
     auto_start_queue: checkboxValue("cfgAutoStartQueue", false),
+    auto_start_queue_solo: checkboxValue("cfgAutoQueueSolo", false),
     auto_honor_party: checkboxValue("cfgAutoHonorParty", false),
     auto_accept_invites: checkboxValue("cfgAutoAcceptInvites", false),
     invite_friend_groups: mergeSelection(savedInviteGroups, shownInviteGroups, activeChkValues("cfgInviteGroups")),
@@ -935,6 +937,7 @@ function applyConfigToUI(cfg: AppConfig) {
   };
   setCheckbox("cfgAutoPlayAgain", cfg.auto_play_again ?? false);
   setCheckbox("cfgAutoStartQueue", cfg.auto_start_queue ?? false);
+  setCheckbox("cfgAutoQueueSolo", cfg.auto_start_queue_solo ?? false);
   setCheckbox("cfgAutoHonorParty", cfg.auto_honor_party ?? false);
   setCheckbox("cfgAutoAcceptInvites", cfg.auto_accept_invites ?? false);
   savedInviteGroups = Array.isArray(cfg.invite_friend_groups) ? cfg.invite_friend_groups : [];

@@ -2709,9 +2709,10 @@ async fn try_auto_queue(
     };
     let snapshot = postgame::lobby_snapshot(&lobby);
     let queue_allowed = auto_queue_allowed(&*config_lock.read().await, &lobby);
+    let allow_solo = cfg.auto_start_queue_solo;
     let decision = {
         let mut tr = tracker_lock.lock().await;
-        let decision = postgame::decide_auto_queue(&tr, &snapshot, queue_allowed);
+        let decision = postgame::decide_auto_queue(&tr, &snapshot, queue_allowed, allow_solo);
         if matches!(decision, postgame::AutoQueueDecision::Start) {
             // Disarm before any await: a second event must not re-enter and
             // send a second search for the same finished game.
@@ -2757,11 +2758,14 @@ async fn try_auto_queue(
                 return;
             };
             let snapshot = postgame::lobby_snapshot(&lobby);
-            let queue_allowed = auto_queue_allowed(&*config_lock.read().await, &lobby);
+            let (queue_allowed, allow_solo) = {
+                let cfg = config_lock.read().await;
+                (auto_queue_allowed(&cfg, &lobby), cfg.auto_start_queue_solo)
+            };
             let still_start = {
                 let tr = tracker_lock.lock().await;
                 matches!(
-                    postgame::decide_auto_queue(&tr, &snapshot, queue_allowed),
+                    postgame::decide_auto_queue(&tr, &snapshot, queue_allowed, allow_solo),
                     postgame::AutoQueueDecision::Start
                 )
             };

@@ -46,6 +46,7 @@ export interface SummaryInput {
   ffSound: boolean;
   ffToast: boolean;
   ffClip: boolean;
+  queueSolo: boolean;
 }
 
 /** The value line shown at the right of each feature row. */
@@ -63,6 +64,7 @@ export function featureSummaries(v: SummaryInput): Record<string, string> {
     trade: `${v.tradeDiff} 分 · ${FRIEND_LABEL[v.friendPolicy] ?? FRIEND_LABEL.manual}`,
     chat: `${v.chatCount} 則`,
     ff: `${formatClock(v.ffSeconds)} · ${ffWays || "無提示"}`,
+    queue: v.queueSolo ? "組排與單排" : "僅組排",
   };
 }
 

@@ -227,11 +227,14 @@
                 </div>
               </div>
               <div class="af-feat" id="auto-queue">
-                <div class="af-fhead">
+                <div class="af-fhead" data-toggle>
                   <span class="af-ftitle" id="t-queue">房主自動開始配對</span>
-                  <span class="af-sum"></span>
+                  <span class="af-sum" data-sum="queue"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoStartQueue" aria-labelledby="t-queue"><i></i></label>
-                  <span class="af-chev-sp"></span>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-queue" aria-label="房主自動開始配對 參數"></button>
+                </div>
+                <div class="af-params" id="pp-queue" hidden>
+                  <div class="af-prow"><span class="af-plab" id="l-queueSolo">單排也自動配對</span><label class="sw"><input type="checkbox" id="cfgAutoQueueSolo" aria-labelledby="l-queueSolo"><i></i></label></div>
                 </div>
               </div>
             </div>
