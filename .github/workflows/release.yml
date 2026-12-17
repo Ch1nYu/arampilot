@@ -1,5 +1,8 @@
-# Build a signed NSIS installer and a draft GitHub release when a v* tag is pushed.
-# The draft becomes visible to the in-app updater only after it is published by hand.
+# Build a signed NSIS installer and a GitHub release when a v* tag is pushed.
+# Stable tags (v1.2.3) create a draft that becomes visible to the in-app updater
+# only after it is published by hand. Pre-release tags (v1.2.3-rc.1, any tag with
+# a hyphen) are published straight away as a GitHub Pre-release; the updater
+# endpoint (releases/latest) never serves pre-releases, so Latest stays untouched.
 name: Release
 
 on:
@@ -69,6 +72,6 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: ARAMPilot ${{ github.ref_name }}
           releaseBody: ${{ steps.notes.outputs.body }}
-          releaseDraft: true
-          prerelease: false
+          releaseDraft: ${{ !contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
           includeUpdaterJson: true
