@@ -517,7 +517,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .chip .fl { position: absolute; right: -4px; bottom: -4px; width: 15px; height: 15px; display: grid; place-items: center; font-size: 9px; font-style: normal; line-height: 1; border-radius: 50%; background: var(--panel2); box-shadow: 0 0 0 1px var(--line2); pointer-events: none; }
 .chip.dragging { opacity: .35; }
 .chip.hide { opacity: .15; }
-.chip-ghost { position: fixed; left: 0; top: 0; z-index: 1000; margin: 0; opacity: .92; pointer-events: none; border-color: var(--accent); box-shadow: 0 8px 20px rgba(0, 0, 0, .45); will-change: transform; }
+.chip-ghost { position: fixed; left: 0; top: 0; z-index: 1000; margin: 0; pointer-events: none; border-color: var(--accent); box-shadow: 0 8px 20px rgba(0, 0, 0, .45); will-change: transform; }
 .drop-mark { position: fixed; left: 0; top: 0; z-index: 1001; width: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; will-change: transform; }
 body.chip-dragging, body.chip-dragging * { cursor: grabbing !important; }
 body.chip-dragging .chip:hover { border-color: var(--line2); }
