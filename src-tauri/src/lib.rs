@@ -1017,8 +1017,7 @@ async fn resync_replay(
 
 async fn active_ranking_save_name(app: &tauri::AppHandle) -> Option<String> {
     let config = app.try_state::<SharedConfig>()?;
-    let name = config.read().await.active_ranking_save_name();
-    name
+    config.read().await.active_ranking_save_name()
 }
 
 /// Opens, advances and closes the match-history record on each gameflow phase.
