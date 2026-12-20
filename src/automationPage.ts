@@ -44,14 +44,11 @@ export interface SummaryInput {
   chatCount: number;
   ffSeconds: number;
   ffSound: boolean;
-  ffToast: boolean;
-  ffClip: boolean;
   queueSolo: boolean;
 }
 
 /** The value line shown at the right of each feature row. */
 export function featureSummaries(v: SummaryInput): Record<string, string> {
-  const ffWays = [v.ffSound && "提示音", v.ffToast && "通知", v.ffClip && "複製"].filter(Boolean).join("、");
   const invite = [v.inviteGroups > 0 && `${v.inviteGroups} 組`, v.invitePeople > 0 && `${v.invitePeople} 人`]
     .filter(Boolean)
     .join(" · ");
@@ -63,7 +60,7 @@ export function featureSummaries(v: SummaryInput): Record<string, string> {
     bench: `${v.benchDiff} 分 · ${v.benchAuto ? "自動換" : "只建議"}`,
     trade: `${v.tradeDiff} 分 · ${FRIEND_LABEL[v.friendPolicy] ?? FRIEND_LABEL.manual}`,
     chat: `${v.chatCount} 則`,
-    ff: `${formatClock(v.ffSeconds)} · ${ffWays || "無提示"}`,
+    ff: `${formatClock(v.ffSeconds)} · ${v.ffSound ? "提示音" : "無提示"}`,
     queue: v.queueSolo ? "組排與單排" : "僅組排",
   };
 }

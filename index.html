@@ -199,9 +199,6 @@
                 <div class="af-params" id="pp-ff" hidden>
                   <div class="af-prow"><span class="af-plab">提醒時間</span><span class="stepper" id="cfgFfTime" data-label="提醒時間" data-time="1" data-min="0" data-max="3600" data-step="15" data-value="480"></span></div>
                   <div class="af-prow"><span class="af-plab" id="l-ffSound">提示音</span><label class="sw"><input type="checkbox" checked id="cfgFfSound" aria-labelledby="l-ffSound"><i></i></label></div>
-                  <div class="af-prow"><span class="af-plab" id="l-ffToast">桌面通知</span><label class="sw"><input type="checkbox" id="cfgFfToast" aria-labelledby="l-ffToast"><i></i></label></div>
-                  <div class="af-prow"><span class="af-plab" id="l-ffClip">複製 /ff</span><label class="sw"><input type="checkbox" id="cfgFfClip" aria-labelledby="l-ffClip"><i></i></label></div>
-                  <div class="af-prow"><span class="af-plab" id="l-ffCool">投票未過再提醒</span><label class="sw"><input type="checkbox" id="cfgFfCooldownReminder" aria-labelledby="l-ffCool"><i></i></label></div>
                 </div>
               </div>
             </div>
@@ -511,7 +508,10 @@
           </div>
           <div class="set-row set-row-top">
             <span class="set-lab">設定備份</span>
-            <button class="btn" id="btnOpenBackupDir">開啟備份資料夾</button>
+            <div class="data-dir">
+              <button class="btn" id="btnBackupNow">立即備份</button>
+              <button class="btn" id="btnOpenBackupDir">開啟備份資料夾</button>
+            </div>
           </div>
           <div class="backup-list" id="backupList"><div class="card-desc">讀取中...</div></div>
         </div>

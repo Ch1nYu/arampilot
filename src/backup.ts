@@ -10,6 +10,29 @@ export function backupStamp(): string {
   )}${pad2(d.getSeconds())}`;
 }
 
+/** How often the page asks for a daily snapshot; the backend writes one per ~20 h at most. */
+const DAILY_BACKUP_CHECK_MS = 6 * 60 * 60 * 1000;
+let dailyBackupError: string | null = null;
+
+async function dailyBackup() {
+  try {
+    const path = await invoke<string | null>("daily_config_backup", { stamp: backupStamp() });
+    dailyBackupError = null;
+    if (path) addLog("sys", "已自動備份設定", path.split(/[\\/]/).pop() ?? path);
+  } catch (err) {
+    // Log a failing check once, not every few hours.
+    const message = String(err);
+    if (message !== dailyBackupError) addLog("err", "每日自動備份失敗", message);
+    dailyBackupError = message;
+  }
+}
+
+/** Back up once now (if due) and keep checking while the app runs from the tray. */
+export function startDailyBackups() {
+  void dailyBackup();
+  setInterval(() => void dailyBackup(), DAILY_BACKUP_CHECK_MS);
+}
+
 /** Snapshot the saved config before a bulk edit; false (and logged) when the backup failed. */
 export async function backupBeforeBulkEdit(reason: string, what: string): Promise<boolean> {
   try {

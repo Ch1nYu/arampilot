@@ -1,6 +1,7 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { backupBeforeBulkEdit } from "./backup";
-import { validateImportedConfig } from "./importValidation";
+import { toExportFile, validateImportedConfig } from "./importValidation";
 import { addLog } from "./logs";
 import { FLAGS, TIER_NAMES } from "./tiers";
 import type { AppConfig } from "./types";
@@ -19,7 +20,8 @@ let deps: ConfigTransferDeps;
 export function initConfigTransfer(d: ConfigTransferDeps) {
   deps = d;
   document.getElementById("btnExportJson")?.addEventListener("click", async () => {
-    const text = JSON.stringify(deps.collectConfig(), null, 2);
+    const appVersion = await getVersion().catch(() => "");
+    const text = JSON.stringify(toExportFile(deps.collectConfig(), appVersion), null, 2);
     const d = new Date();
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
     const suggested = `aram-assistant-config-${stamp}.json`;

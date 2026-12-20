@@ -296,10 +296,9 @@ pub struct AppConfig {
     pub ff_time_aram: String,
     pub ff_time_mayhem: String,
     pub ff_kill_diff_threshold: i32,
-    pub ff_cooldown_reminder: bool,
-    pub ff_copy_clipboard: bool,
+    /// Only the sound is left: the desktop toast, copying `/ff` and the
+    /// re-reminder were removed (old files' fields are ignored on load).
     pub ff_play_sound: bool,
-    pub ff_desktop_notify: bool,
     /// Legacy "remind N seconds early". Folded into `ff_time_*` on load and
     /// always written as 0, so older builds still read the same trigger time.
     pub ff_lead_sec: f64,
@@ -336,6 +335,17 @@ pub struct RankingSave {
     pub name: String,
     #[serde(default)]
     pub items: Vec<ChampionProfileItem>,
+}
+
+impl AppConfig {
+    /// Name of the active ranking save; `None` when no save is active or it has no name.
+    pub fn active_ranking_save_name(&self) -> Option<String> {
+        self.ranking_saves
+            .iter()
+            .find(|s| !s.id.is_empty() && s.id == self.active_ranking_save)
+            .map(|s| s.name.trim().to_string())
+            .filter(|name| !name.is_empty())
+    }
 }
 
 /// Most saves kept; names longer than this many chars are cut.
@@ -383,10 +393,7 @@ impl Default for AppConfig {
             ff_time_aram: "08:00".to_string(),
             ff_time_mayhem: "08:00".to_string(),
             ff_kill_diff_threshold: 0,
-            ff_cooldown_reminder: false,
-            ff_copy_clipboard: false,
             ff_play_sound: true,
-            ff_desktop_notify: false,
             ff_lead_sec: 0.0,
             bench_retry_interval_ms: 80,
             manual_snipe_interval_ms: 120,
@@ -1031,6 +1038,10 @@ fn fnv1a(text: &str) -> u32 {
 
 /// How many snapshots are kept per account prefix; older ones rotate out.
 pub const KEEP_CONFIG_BACKUPS: usize = 20;
+/// Daily snapshots use their own prefix, so they never rotate out the
+/// before-edit backups above; one week of them is kept.
+pub const DAILY_BACKUP_PREFIX: &str = "auto";
+pub const KEEP_DAILY_BACKUPS: usize = 7;
 
 /// Folder name inside `%APPDATA%` that holds `config.json`, `backups/` and the logs.
 const DATA_DIR_NAME: &str = "ARAMPilot";
@@ -1110,6 +1121,43 @@ pub fn write_config_backup(
     fs::write(&path, contents).map_err(|e| e.to_string())?;
     prune_backups(&backups, prefix, KEEP_CONFIG_BACKUPS);
     Ok(path)
+}
+
+/// Write a daily snapshot unless the newest one is younger than `min_age`.
+///
+/// Before-edit backups only happen on bulk edits, so without this a ranking
+/// tweaked by hand for weeks had no copy at all (2026-12: newest was 11-11).
+/// Returns the path written, or `None` when a recent snapshot already exists.
+pub fn write_daily_backup_if_due(
+    dir: &Path,
+    stamp: &str,
+    contents: &str,
+    min_age: std::time::Duration,
+) -> Result<Option<PathBuf>, String> {
+    let marker = format!("config-{}-", DAILY_BACKUP_PREFIX);
+    let newest = fs::read_dir(dir.join("backups"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(&marker) && n.ends_with(".json"))
+        })
+        .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .max();
+    let recent = newest
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < min_age);
+    if recent {
+        return Ok(None);
+    }
+    let backups = dir.join("backups");
+    fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
+    let path = backups.join(backup_file_name(DAILY_BACKUP_PREFIX, stamp, "daily"));
+    fs::write(&path, contents).map_err(|e| e.to_string())?;
+    prune_backups(&backups, DAILY_BACKUP_PREFIX, KEEP_DAILY_BACKUPS);
+    Ok(Some(path))
 }
 
 /// Drop the oldest snapshots of `prefix` so at most `keep` remain.
@@ -1532,9 +1580,7 @@ mod tests {
         assert!(!cfg.chat_messages.is_empty());
         assert!(cfg.chat_on_accept_teammate);
         assert!(cfg.chat_on_teammate_accept_mine);
-        assert!(!cfg.ff_copy_clipboard);
         assert!(cfg.ff_play_sound);
-        assert!(!cfg.ff_desktop_notify);
         assert_eq!(cfg.client_close_action, "wait");
     }
 
@@ -1732,7 +1778,9 @@ mod tests {
             "ff_time_aram": "08:00",
             "ff_time_mayhem": "08:00",
             "ff_kill_diff_threshold": 0,
-            "ff_cooldown_reminder": false,
+            "ff_cooldown_reminder": true,
+            "ff_copy_clipboard": true,
+            "ff_desktop_notify": true,
             "close_to_tray": true,
             "auto_start": false,
             "aram_profile": [],
@@ -1747,9 +1795,7 @@ mod tests {
         assert_eq!(cfg.mayhem_settings.friend_trade_policy, "manual");
         assert!(cfg.chat_on_accept_teammate);
         assert!(cfg.chat_on_teammate_accept_mine);
-        assert!(!cfg.ff_copy_clipboard);
         assert!(cfg.ff_play_sound);
-        assert!(!cfg.ff_desktop_notify);
         assert_eq!(cfg.client_close_action, "wait");
     }
 
@@ -1782,6 +1828,24 @@ mod tests {
         assert_eq!(deserialized.aram_profile[0].secondary_spell, Some(32));
         assert_eq!(deserialized.aram_profile[0].elo, Some(1650.0));
         assert_eq!(deserialized.aram_profile[0].matches, Some(5));
+    }
+
+    #[test]
+    fn test_export_format_fields_are_ignored_on_import() {
+        // Exports carry format / schema_version / app_version / exported_at
+        // at the top level (docs/config-format.md); the config itself loads as is.
+        let json = r#"{
+            "format": "arampilot-config",
+            "schema_version": 1,
+            "app_version": "0.7.2",
+            "exported_at": "2026-12-21T00:00:00.000Z",
+            "accept_delay_sec": 3.5,
+            "aram_profile": [{ "id": 81, "name": "伊澤瑞爾", "tier": "本命", "flag": "", "elo": 1600.0, "matches": 4 }]
+        }"#;
+        let cfg = parse_config(json).expect("an export file parses as a config");
+        assert_eq!(cfg.accept_delay_sec, 3.5);
+        assert_eq!(cfg.aram_profile[0].elo, Some(1600.0));
+        assert_eq!(cfg.aram_profile[0].matches, Some(4));
     }
 
     #[test]
@@ -2201,6 +2265,34 @@ mod tests {
         assert!(last.exists(), "the newest snapshot is the one kept");
 
         let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_daily_backup_once_per_period_and_separate_rotation() {
+        let dir = temp_case("daily_backup");
+        let day = std::time::Duration::from_secs(20 * 3600);
+        // Ten before-edit backups that daily snapshots must never rotate out.
+        for i in 0..10 {
+            write_config_backup(&dir, "default", &format!("20261101-00{:02}00", i), "pk-apply", "{}").unwrap();
+        }
+        let first = write_daily_backup_if_due(&dir, "20261221-090000", "{}", day).unwrap();
+        assert!(first.is_some(), "no daily snapshot yet: write one");
+        assert_eq!(
+            write_daily_backup_if_due(&dir, "20261221-100000", "{}", day).unwrap(),
+            None,
+            "a snapshot from earlier today is enough"
+        );
+        // Zero minimum age: every call is due; only the newest week survives.
+        for i in 0..9 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let stamp = format!("20261222-00{:02}00", i);
+            assert!(write_daily_backup_if_due(&dir, &stamp, "{}", std::time::Duration::ZERO).unwrap().is_some());
+        }
+        let list = list_config_backups(&dir);
+        let daily = list.iter().filter(|b| b.reason == "daily").count();
+        assert_eq!(daily, KEEP_DAILY_BACKUPS);
+        assert_eq!(list.iter().filter(|b| b.reason == "pk-apply").count(), 10);
+        assert_eq!(list[0].stamp, "20261222-000800", "newest first");
     }
 
     #[test]
@@ -2874,4 +2966,19 @@ mod tests {
         // Explicitly turning auto-start off in settings may still remove the Run key.
         assert_eq!(plan_windows_auto_start(false, true, true), AutoStartSyncPlan::Unregister);
     }
+    #[test]
+    fn test_active_ranking_save_name() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.active_ranking_save_name(), None, "no saves");
+        cfg.ranking_saves = vec![
+            RankingSave { id: "rs-a".into(), name: "Gua".into(), items: vec![] },
+            RankingSave { id: "rs-b".into(), name: " tmp ".into(), items: vec![] },
+        ];
+        assert_eq!(cfg.active_ranking_save_name(), None, "none active");
+        cfg.active_ranking_save = "rs-b".into();
+        assert_eq!(cfg.active_ranking_save_name().as_deref(), Some("tmp"));
+        cfg.active_ranking_save = "rs-gone".into();
+        assert_eq!(cfg.active_ranking_save_name(), None, "dangling id");
+    }
+
 }

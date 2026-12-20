@@ -761,6 +761,15 @@ impl LcuManager {
 
         let mut sys = SCAN.lock().unwrap_or_else(|e| e.into_inner());
         let league_pids = scan_processes_named(&mut sys, is_league_client_process);
+        // The window watch needs the Ux PID to tell the client's restores apart.
+        let ux_pid = league_pids
+            .iter()
+            .find(|pid| {
+                sys.process(**pid)
+                    .is_some_and(|p| p.name().to_string_lossy().eq_ignore_ascii_case("LeagueClientUx.exe"))
+            })
+            .map_or(0, |pid| pid.as_u32());
+        crate::client_window::set_ux_pid(ux_pid);
 
         for process in league_pids.iter().filter_map(|pid| sys.process(*pid)) {
             let name = process.name().to_string_lossy();

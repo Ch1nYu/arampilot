@@ -1,4 +1,5 @@
 pub mod app_update;
+mod client_window;
 pub mod config;
 pub mod dev_restart;
 pub mod engine;
@@ -14,6 +15,7 @@ mod invites;
 mod health;
 mod match_history;
 mod minimize;
+mod sound;
 pub mod modes;
 
 use config::{AppConfig, ConfigManager, SaveError};
@@ -324,22 +326,6 @@ fn update_tray_status(
     let _ = handles.tray.set_tooltip(Some(&tooltip));
 }
 
-/// Fallback audible cue when the main webview is destroyed in tray mode.
-#[cfg(target_os = "windows")]
-fn play_native_alert_beep() {
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn MessageBeep(u_type: u32) -> i32;
-    }
-    // MB_ICONEXCLAMATION
-    unsafe {
-        let _ = MessageBeep(0x0000_0030);
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn play_native_alert_beep() {}
-
 /// Bring the main window back from the tray, creating the WebView lazily if it
 /// was never opened (`--minimized`) or was destroyed when retreating to tray.
 fn show_main_window(app: &tauri::AppHandle) {
@@ -626,10 +612,7 @@ async fn backup_config_snapshot(
     reason: String,
     stamp: Option<String>,
 ) -> Result<String, String> {
-    let json = {
-        let cfg = state.read().await;
-        serde_json::to_string_pretty(&*cfg).map_err(|e| e.to_string())?
-    };
+    let json = live_config_json_for_backup(&state).await?;
     // The frontend sends its local time; fall back to the UTC stamp if it is malformed.
     let stamp = stamp
         .filter(|s| config::is_backup_stamp(s))
@@ -642,6 +625,36 @@ async fn backup_config_snapshot(
         &json,
     )?;
     Ok(path.display().to_string())
+}
+
+/// The live config as backup text. Refused while the file could not be loaded:
+/// memory then holds defaults, and backing them up would rotate real copies out.
+async fn live_config_json_for_backup(state: &State<'_, SharedConfig>) -> Result<String, String> {
+    if ConfigManager::new().load_failed() {
+        return Err(config::LOAD_FAILED_SAVE_REFUSED.to_string());
+    }
+    let cfg = state.read().await;
+    serde_json::to_string_pretty(&*cfg).map_err(|e| e.to_string())
+}
+
+/// Daily snapshot into `backups/`, at most one per ~day; the page calls it on
+/// start and every few hours. Returns the written path, or `None` if not due.
+#[tauri::command]
+async fn daily_config_backup(
+    state: State<'_, SharedConfig>,
+    stamp: Option<String>,
+) -> Result<Option<String>, String> {
+    let json = live_config_json_for_backup(&state).await?;
+    let stamp = stamp
+        .filter(|s| config::is_backup_stamp(s))
+        .unwrap_or_else(config::backup_timestamp_now);
+    let written = config::write_daily_backup_if_due(
+        &config::app_data_dir(),
+        &stamp,
+        &json,
+        std::time::Duration::from_secs(20 * 3600),
+    )?;
+    Ok(written.map(|p| p.display().to_string()))
 }
 
 #[tauri::command]
@@ -1002,6 +1015,11 @@ async fn resync_replay(
     true
 }
 
+async fn active_ranking_save_name(app: &tauri::AppHandle) -> Option<String> {
+    let config = app.try_state::<SharedConfig>()?;
+    config.read().await.active_ranking_save_name()
+}
+
 /// Opens, advances and closes the match-history record on each gameflow phase.
 /// Runs before the champ select tracker is reset, so the pick is still known.
 async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &SharedTracker, phase: &str) {
@@ -1023,9 +1041,11 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 let puuid = lcu.fetch_current_summoner().await.and_then(|summoner| {
                     Some(summoner.get("puuid")?.as_str()?.to_string())
                 });
+                let save = active_ranking_save_name(app).await;
                 MATCHES.lock().ok().and_then(|mut m| {
                     let previous = m.start(&date, &time, queue_id);
                     m.set_puuid(puuid);
+                    m.set_ranking_save(save);
                     previous
                 })
             }
@@ -1038,10 +1058,12 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 if !(is_aram_queue(queue) || is_mayhem_queue(queue)) { return; }
                 let puuid = lcu.fetch_current_summoner().await
                     .and_then(|s| Some(s.get("puuid")?.as_str()?.to_owned()));
+                let save = active_ranking_save_name(app).await;
                 if let Ok(mut m) = MATCHES.lock() {
                     let (date, time) = local_date_time();
                     m.start(&date, &time, queue);
                     m.set_puuid(puuid);
+                    m.set_ranking_save(save);
                 }
             }
             if let Ok(mut m) = MATCHES.lock() {
@@ -1071,6 +1093,7 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
         return;
     }
     let (app, lcu) = (app.clone(), Arc::clone(lcu));
+    SAVE_BACKFILL_PENDING.store(true, std::sync::atomic::Ordering::SeqCst);
     spawn(async move {
         for wait_secs in [10, 60, 180] {
             tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
@@ -1081,9 +1104,10 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
                 .iter()
                 .any(|r| r.game_id == record.game_id && match_history::needs_detail(r));
             if resolved {
-                return;
+                break;
             }
         }
+        SAVE_BACKFILL_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 
@@ -1098,20 +1122,25 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     let records = match_history::read_records(&path);
     let mut wanted: Vec<i64> = records
         .iter()
-        .filter(|record| match_history::needs_detail(record))
+        .filter(|record| match_history::needs_detail(record) && !backfill_gave_up(record.game_id))
         .filter_map(|record| record.game_id)
         .collect();
-    let unknown = records
-        .iter()
-        .any(|r| r.result == match_history::MatchResult::Unknown && r.game_id.is_some());
-    let unowned = records.iter().any(match_history::needs_owner);
-    if wanted.is_empty() && !unknown && !unowned {
+    if !records.iter().any(wants_backfill) {
         return false;
     }
     let Some(list) = lcu.fetch_match_history().await else {
         return false;
     };
     let listed = match_history::listed_game_ids(&list);
+    if let Ok(mut gave_up) = BACKFILL_GAVE_UP.lock() {
+        gave_up.extend(
+            records
+                .iter()
+                .filter(|r| match_history::needs_detail(r) || r.result == match_history::MatchResult::Unknown)
+                .filter_map(|r| r.game_id)
+                .filter(|id| match_history::left_match_list(*id, &listed)),
+        );
+    }
     let summoner = lcu.fetch_current_summoner().await;
     let current_puuid = summoner
         .as_ref()
@@ -1163,6 +1192,27 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
 
 /// Set while a page-open backfill runs, so reopening the page does not stack them.
 static BACKFILL_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set while `save_match_record` retries the backfill for the game that just
+/// ended: a page reload then must not send the same LCU requests again (the
+/// reload fires right at EndOfGame, while the client heads back to the lobby).
+static SAVE_BACKFILL_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Games the client no longer lists ([`match_history::left_match_list`]): their
+/// result and detail can never be filled, so they stop triggering backfills.
+/// In memory only: a restart tries each of them once more.
+static BACKFILL_GAVE_UP: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn backfill_gave_up(game_id: Option<i64>) -> bool {
+    game_id.is_some_and(|id| BACKFILL_GAVE_UP.lock().is_ok_and(|set| set.contains(&id)))
+}
+
+/// Whether a record still waits for something the client's match history can give.
+fn wants_backfill(record: &match_history::MatchRecord) -> bool {
+    match_history::needs_owner(record)
+        || ((match_history::needs_detail(record)
+            || (record.result == match_history::MatchResult::Unknown && record.game_id.is_some()))
+            && !backfill_gave_up(record.game_id))
+}
 
 /// Recorded games, oldest first, straight from the file. Results and per-game
 /// details the client now knows are filled in the background (each LCU request
@@ -1173,12 +1223,8 @@ async fn get_match_history(
     lcu: State<'_, SharedLcu>,
 ) -> Result<Vec<match_history::MatchRecord>, String> {
     let records = match_history::read_records(&match_history_path());
-    let wants_backfill = records.iter().any(|r| {
-        match_history::needs_detail(r)
-            || match_history::needs_owner(r)
-            || (r.result == match_history::MatchResult::Unknown && r.game_id.is_some())
-    });
-    if wants_backfill
+    if records.iter().any(wants_backfill)
+        && !SAVE_BACKFILL_PENDING.load(std::sync::atomic::Ordering::SeqCst)
         && BACKFILL_RUNNING
             .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
             .is_ok()
@@ -1977,7 +2023,7 @@ pub fn run() {
                 }
             });
 
-            // Background task: forward FF reminders to frontend & copy /ff
+            // Background task: forward FF reminders to the frontend
             let app_h_alert = app_handle.clone();
             spawn(async move {
                 loop {
@@ -1992,21 +2038,13 @@ pub fn run() {
                     if !ff_game_queue().is_some_and(|queue| modes::ff_reminder_allowed(&cfg, queue)) {
                         continue;
                     }
-                    if cfg.ff_copy_clipboard
-                        && let Ok(mut clipboard) = arboard::Clipboard::new()
-                    {
-                        let _ = clipboard.set_text("/ff");
+                    // Played here, not in the page: the webview is gone once
+                    // the window was closed to the tray.
+                    if cfg.ff_play_sound {
+                        sound::play_alert();
                     }
-                    // When the webview is destroyed in tray mode, fall back to a native beep
-                    // so the 8:00 reminder still signals audibly.
-                    if app_h_alert.get_webview_window("main").is_none() {
-                        if cfg.ff_play_sound {
-                            play_native_alert_beep();
-                        }
-                    } else {
-                        // The frontend logs this alert itself, so no duplicate `lcu-log`.
-                        let _ = app_h_alert.emit("lcu-ff-alert", &msg);
-                    }
+                    // The frontend logs this alert itself, so no duplicate `lcu-log`.
+                    let _ = app_h_alert.emit("lcu-ff-alert", &msg);
                 }
             });
 
@@ -2239,6 +2277,7 @@ pub fn run() {
             save_app_config,
             get_active_account,
             backup_config_snapshot,
+            daily_config_backup,
             swap_bench_champion,
             pick_champion_card,
             accept_trade_request,
@@ -2330,7 +2369,7 @@ async fn start_ff_poller(
     let time = if is_mayhem_queue(queue.id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
     // `ff_lead_sec` is folded into the times on load and on every save.
     let seconds = config::parse_ff_time(time);
-    Arc::clone(poller).start_polling(seconds, cfg.ff_cooldown_reminder);
+    Arc::clone(poller).start_polling(seconds);
 }
 
 #[derive(Default)]
@@ -2516,6 +2555,7 @@ async fn try_auto_honor(
     if wanted.is_empty() {
         return;
     }
+    let leftover = postgame::leftover_votes(&ballot, wanted.len());
 
     // Right after the game the honor server can still be unreachable
     // (2026-11-19: every POST answered 200 "failed_to_contact_honor_server"
@@ -2562,6 +2602,8 @@ async fn try_auto_honor(
         tr.honored_game_id = Some(game_id);
         if outcome == postgame::HonorOutcome::Done {
             tr.honor_done_game_id = Some(game_id);
+            tr.honor_leftover_votes = leftover;
+            tr.honor_done_at = Some(Instant::now());
         }
     }
 
@@ -2578,10 +2620,15 @@ async fn try_auto_honor(
             "kind": kind,
             "title": title,
             "reason": format!(
-                "按讚 {} 位組排隊友，試了 {} 次；LCU 已按名單 {}；回應：{}",
+                "按讚 {} 位組排隊友，試了 {} 次；LCU 已按名單 {}；{}回應：{}",
                 wanted.len(),
                 attempt,
                 recorded_text,
+                if outcome == postgame::HonorOutcome::Done && leftover > 0 {
+                    format!("還有 {} 票，留 3 秒讓你手動按；", leftover)
+                } else {
+                    String::new()
+                },
                 replies.join("／")
             ),
         }),
@@ -2614,7 +2661,13 @@ async fn advance_pre_end_of_game(
         let honor_finished = match lcu.fetch_honor_ballot().await {
             Some(ballot) => {
                 let game_id = postgame::ballot_game_id(&ballot);
-                game_id.is_some() && tracker_lock.lock().await.honor_done_game_id == game_id
+                let tr = tracker_lock.lock().await;
+                game_id.is_some()
+                    && tr.honor_done_game_id == game_id
+                    && postgame::honor_screen_may_close(
+                        tr.honor_leftover_votes,
+                        tr.honor_done_at.map_or(std::time::Duration::MAX, |t| t.elapsed()),
+                    )
             }
             None => false,
         };
@@ -2972,6 +3025,11 @@ async fn handle_ready_check_event(
 
         match lcu_clone.accept_ready_check().await {
             Ok(()) => {
+                // The sound plays here even with the window closed to the tray;
+                // the page only adds the desktop notification.
+                if config_clone.read().await.accept_notify != "mute" {
+                    sound::play_alert();
+                }
                 let _ = app_h.emit(
                     "lcu-log",
                     serde_json::json!({
@@ -3184,6 +3242,9 @@ async fn handle_champ_select_event(
     // champion that just landed on the bench would be treated as if it landed
     // later, and the app would wait longer than the official 3s lock.
     update_bench_first_seen(&mut tr, data);
+    if data.get("trades").is_some() {
+        tr.trade_pending = session_has_pending_trade(data);
+    }
     if data.get("benchChampions").is_some() {
         let bench_ids = session_bench_champion_ids(data);
         if let Some(outcome) = tr.resolve_pending_bench_swap(my_champ_id, &bench_ids) {
@@ -3644,8 +3705,22 @@ async fn handle_champ_select_event(
 
             // Opt-in automation: send the swap ourselves, but only after the
             // local 3s bench lock has expired. Off by default, and never
-            // while a manual snipe or another auto swap owns the bench.
-            if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay {
+            // while a manual snipe or another auto swap owns the bench, or
+            // while a teammate trade waits for the player's answer.
+            if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay && tr.trade_pending {
+                let key = format!("trade|{}", target_champ_id);
+                if tr.last_bench_skip_log_key.as_ref() != Some(&key) {
+                    tr.last_bench_skip_log_key = Some(key);
+                    let _ = app_handle.emit(
+                        "lcu-log",
+                        serde_json::json!({
+                            "kind": "skip",
+                            "title": "暫停自動換板凳",
+                            "reason": format!("隊友換角請求還沒結束，先不自動換【{}】", name_of(target_champ_id))
+                        }),
+                    );
+                }
+            } else if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay {
                 if let engine::AutoBenchOffer::Retarget { from: busy } = offer {
                     emit_bench_diag(
                         app_handle,
@@ -3978,6 +4053,7 @@ mod tests {
             game_id: Some(1), date: "2026-11-30".into(), time: "20:00:00".into(), queue_id: Some(450),
             champion_id: Some(1), puuid: None, result: MatchResult::Win, actions: vec![], log: vec![],
             detail: Some(GameDetail { version: 2, duration_sec: 1, players: vec![player("主帳號#TW2", true), player("路人甲#TW2", false)] }),
+            ranking_save: None,
         }];
         let log = [
             json!({"kind": "sys", "title": "目前帳號", "reason": "分身 帳號#jp1"}),

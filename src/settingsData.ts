@@ -98,7 +98,7 @@ async function refreshBackups() {
     return;
   }
   if (backups.length === 0) {
-    list.innerHTML = `<div class="card-desc">還沒有備份。匯入設定、專精初排、重置排序前會自動備份一份。</div>`;
+    list.innerHTML = `<div class="card-desc">還沒有備份。每天會自動備份一份；匯入設定、專精初排、重置排序前也會先備份。</div>`;
     return;
   }
   const shown = showAllBackups ? backups : backups.slice(0, BACKUPS_COLLAPSED);
@@ -145,6 +145,19 @@ async function exportDiagnostics(btn: HTMLButtonElement) {
   }
 }
 
+async function backupNow(btn: HTMLButtonElement) {
+  btn.disabled = true;
+  try {
+    const path = await invoke<string>("backup_config_snapshot", { reason: "manual", stamp: backupStamp() });
+    addLog("act", "已手動備份設定", path.split(/[\\/]/).pop() ?? path);
+  } catch (err) {
+    addLog("err", "手動備份失敗", String(err));
+  } finally {
+    btn.disabled = false;
+  }
+  void refreshBackups();
+}
+
 function openFolder(kind: "data" | "backups") {
   invoke<string>("open_data_folder", { kind }).catch((err) => addLog("err", "開啟資料夾失敗", String(err)));
 }
@@ -162,6 +175,9 @@ export function initSettingsData() {
   });
   document.getElementById("btnOpenDataDir")?.addEventListener("click", () => openFolder("data"));
   document.getElementById("btnOpenBackupDir")?.addEventListener("click", () => openFolder("backups"));
+  document.getElementById("btnBackupNow")?.addEventListener("click", (e) => {
+    void backupNow(e.currentTarget as HTMLButtonElement);
+  });
   document.getElementById("backupList")?.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (target.closest("#btnBackupMore")) {

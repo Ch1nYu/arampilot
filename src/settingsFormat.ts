@@ -31,6 +31,9 @@ const REASON_LABELS: Record<string, string> = {
   "pk-apply": "套用二選一前",
   "before-restore": "還原備份前",
   "pre-merge": "合併帳號設定前",
+  "discard-ranking": "捨棄未儲存排序前",
+  daily: "每日自動備份",
+  manual: "手動備份",
 };
 
 /** Human label for a backup reason from its file name. */

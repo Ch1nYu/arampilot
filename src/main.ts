@@ -18,6 +18,7 @@ import { captureLive, normalizeSaves } from "./rankingSaves";
 import { initRankingSaveBar, renderRankingSaveBar, toProfileItemConfig } from "./rankingSaveBar";
 import { initUpdaterUi } from "./updaterUi";
 import { initSettingsData, onSettingsShown } from "./settingsData";
+import { startDailyBackups } from "./backup";
 import {
   applyAssistPayload, effectiveSecondarySpell, handleChampSelectLiveUI, initOverview, lastChampSelectData,
   overviewMyChampId, renderOverviewColumns, resetOverviewMiniCards, setChampUiState,
@@ -76,7 +77,7 @@ import {
   TIER_NAMES,
 } from "./tiers";
 import { PHASE_LABELS, queueModeLabel } from "./queues";
-import { playBeepAlert, showDesktopNotification } from "./alerts";
+import { showDesktopNotification } from "./alerts";
 import {
   DEFAULT_SECONDARY_SPELL_ID,
   EXTRA_SECONDARY_SPELL_IDS,
@@ -139,7 +140,8 @@ document.getElementById("btnMaximize")?.addEventListener("click", () => {
 // Snapping / Win+Up / double-click maximize without going through the button.
 listen<boolean>("window-maximized", (e) => renderMaximizeButton(e.payload)).catch(console.error);
 document.getElementById("btnClose")?.addEventListener("click", () => {
-  invoke("close_window").catch(console.error);
+  // Closing to the tray destroys this page: land a debounced edit first.
+  void flushPendingSave().finally(() => invoke("close_window").catch(console.error));
 });
 document.getElementById("btnDevStartTest")?.addEventListener("click", () => {
   invoke("dev_start_custom_test")
@@ -195,8 +197,6 @@ const enterAutomation = initAutomationPage(() => {
     chatCount: chatMessages.length,
     ffSeconds: stepperValue("cfgFfTime", 480),
     ffSound: checkboxValue("cfgFfSound", true),
-    ffToast: checkboxValue("cfgFfToast", false),
-    ffClip: checkboxValue("cfgFfClip", false),
     queueSolo: checkboxValue("cfgAutoQueueSolo", false),
   };
 }, debouncedSaveConfig);
@@ -531,7 +531,9 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------- Log Engine ---------- */
 initLogFilter();
-initMatchHistory(renderTiers);
+// The hero page no longer shows match stats (5034ff9), so a new record must
+// not rebuild its 170+ chips: no stats hook here.
+initMatchHistory();
 
 /* ---------- Overview Tiles ---------- */
 // Tiles were removed from the overview per user feedback (duplicated by the
@@ -704,10 +706,7 @@ function collectConfig(): AppConfig {
     ff_time_mayhem: modeValuesSplit ? storedFfTimeMayhem : ffTime,
     // No longer shown; carried through unchanged so older builds read the same value.
     ff_kill_diff_threshold: loadedFfKillDiff,
-    ff_cooldown_reminder: checkboxValue("cfgFfCooldownReminder", false),
-    ff_copy_clipboard: checkboxValue("cfgFfClip", false),
     ff_play_sound: checkboxValue("cfgFfSound", true),
-    ff_desktop_notify: checkboxValue("cfgFfToast", false),
     // Folded into the reminder time by the backend on load.
     ff_lead_sec: 0,
     bench_retry_interval_ms: stepperValue("cfgBenchRetryInterval", 80),
@@ -745,6 +744,7 @@ let lastSaveError: string | null = null;
  */
 async function saveConfigReport(): Promise<SaveResult> {
   clearTimeout(saveTimer);
+  saveTimer = undefined;
   const heading = takeSaveFeedback();
   // Every edit path funnels through here, so this is where the 未儲存 state is kept current.
   renderRankingSaveBar();
@@ -774,6 +774,11 @@ async function saveConfigReport(): Promise<SaveResult> {
 /** Persist the visible settings; resolves `false` (and logs once) when not on disk. */
 async function saveConfigImmediate(): Promise<boolean> {
   return (await saveConfigReport()) === "saved";
+}
+/** Write a debounced edit now instead of in up to 350 ms; no-op when none waits. */
+async function flushPendingSave() {
+  if (saveTimer === undefined) return;
+  await saveConfigImmediate();
 }
 function debouncedSaveConfig() {
   queueSaveFeedback();
@@ -809,8 +814,6 @@ async function initLcuBackend() {
 
   await listen<string>("lcu-ff-alert", (event) => {
     if (!checkboxValue("cfgAutoFf", false)) return;
-    if (checkboxValue("cfgFfSound", true)) playBeepAlert();
-    if (checkboxValue("cfgFfToast", false)) showDesktopNotification("⏰ 投降安全提醒", event.payload);
     addLog("act", "⏰ 投降安全提醒", event.payload);
   });
 
@@ -866,6 +869,7 @@ async function initLcuBackend() {
   } catch (err) {
     console.warn("Could not load app config, using defaults:", err);
   }
+  startDailyBackups();
 
   // 3. Check initial connection & sync live state
   await pollLiveOverviewStatus(true);
@@ -955,10 +959,7 @@ function applyConfigToUI(cfg: AppConfig) {
   loadedFfKillDiff = Number.isFinite(cfg.ff_kill_diff_threshold) ? cfg.ff_kill_diff_threshold : 0;
   setStepperValue("cfgBenchRetryInterval", cfg.bench_retry_interval_ms ?? 80);
   setStepperValue("cfgManualSnipeMs", cfg.manual_snipe_interval_ms ?? 120);
-  setCheckbox("cfgFfCooldownReminder", cfg.ff_cooldown_reminder ?? false);
-  setCheckbox("cfgFfClip", cfg.ff_copy_clipboard ?? false);
   setCheckbox("cfgFfSound", cfg.ff_play_sound ?? true);
-  setCheckbox("cfgFfToast", cfg.ff_desktop_notify ?? false);
   setSegValue("cfgClientCloseAction", cfg.client_close_action || "wait");
   setCheckbox("cfgCloseToTray", cfg.close_to_tray ?? true);
   setCheckbox("cfgAutoStart", cfg.auto_start ?? false);
@@ -1204,11 +1205,9 @@ async function updateGameflowPhase(phase: string) {
   }
 }
 
+/** The backend already played the sound (it works with the window closed to the tray). */
 function notifyAccept() {
-  const mode = activeSegValue("cfgAcceptNotify") || "sound";
-  if (mode === "mute") return;
-  playBeepAlert();
-  if (mode === "notification") {
+  if (activeSegValue("cfgAcceptNotify") === "notification") {
     showDesktopNotification("已自動接受對戰", "配對已確認，祝你遊戲順利。");
   }
 }
