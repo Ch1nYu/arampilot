@@ -3184,6 +3184,9 @@ async fn handle_champ_select_event(
     // champion that just landed on the bench would be treated as if it landed
     // later, and the app would wait longer than the official 3s lock.
     update_bench_first_seen(&mut tr, data);
+    if data.get("trades").is_some() {
+        tr.trade_pending = session_has_pending_trade(data);
+    }
     if data.get("benchChampions").is_some() {
         let bench_ids = session_bench_champion_ids(data);
         if let Some(outcome) = tr.resolve_pending_bench_swap(my_champ_id, &bench_ids) {
@@ -3644,8 +3647,22 @@ async fn handle_champ_select_event(
 
             // Opt-in automation: send the swap ourselves, but only after the
             // local 3s bench lock has expired. Off by default, and never
-            // while a manual snipe or another auto swap owns the bench.
-            if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay {
+            // while a manual snipe or another auto swap owns the bench, or
+            // while a teammate trade waits for the player's answer.
+            if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay && tr.trade_pending {
+                let key = format!("trade|{}", target_champ_id);
+                if tr.last_bench_skip_log_key.as_ref() != Some(&key) {
+                    tr.last_bench_skip_log_key = Some(key);
+                    let _ = app_handle.emit(
+                        "lcu-log",
+                        serde_json::json!({
+                            "kind": "skip",
+                            "title": "暫停自動換板凳",
+                            "reason": format!("隊友換角請求還沒結束，先不自動換【{}】", name_of(target_champ_id))
+                        }),
+                    );
+                }
+            } else if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay {
                 if let engine::AutoBenchOffer::Retarget { from: busy } = offer {
                     emit_bench_diag(
                         app_handle,

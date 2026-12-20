@@ -561,6 +561,10 @@ pub struct ChampSelectSessionTracker {
     /// Champions auto bench gave up on this session after LCU kept accepting
     /// swaps that never landed; they are left out of auto suggestions.
     pub bench_given_up: HashSet<i32>,
+    /// A teammate trade (incoming or our own) is waiting for an answer. Auto
+    /// bench swaps hold off meanwhile: changing champion would void the trade
+    /// (2026-12-20: a friend's Yuumi offer landed as a bench swap to Malphite).
+    pub trade_pending: bool,
 }
 
 /// Who owns the bench in this champ select: at most one swap job at a time.
@@ -743,6 +747,7 @@ impl ChampSelectSessionTracker {
         self.event_timing = EventTiming::default();
         self.pending_bench_swap = None;
         self.bench_given_up.clear();
+        self.trade_pending = false;
     }
 
     fn next_bench_token(&mut self) -> u64 {

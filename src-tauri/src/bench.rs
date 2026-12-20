@@ -153,6 +153,22 @@ pub(crate) fn session_bench_champion_ids(session: &serde_json::Value) -> Vec<i32
         .unwrap_or_default()
 }
 
+/// Whether a teammate trade is waiting for an answer: one a teammate sent us,
+/// or one we sent. A bench swap now would change the champion the trade is for.
+pub(crate) fn session_has_pending_trade(session: &serde_json::Value) -> bool {
+    session
+        .get("trades")
+        .and_then(|v| v.as_array())
+        .is_some_and(|trades| {
+            trades.iter().any(|t| {
+                matches!(
+                    t.get("state").and_then(|v| v.as_str()),
+                    Some("RECEIVED" | "SENT" | "PENDING" | "REQUESTED" | "OUTGOING")
+                )
+            })
+        })
+}
+
 /// Block until the local bench lock for `champion_id` has expired.
 ///
 /// Re-polls the session at most every 150ms to confirm the champion is still on
@@ -357,6 +373,15 @@ pub(crate) async fn run_auto_bench_swap(
         {
             let mut tr = tracker.lock().await;
             if !tr.bench_job.owned_by(token) {
+                return;
+            }
+            if tr.trade_pending {
+                // The player is deciding on a trade: leave the champion alone.
+                // The next snapshot after the trade settles suggests again.
+                drop(tr);
+                let reason = format!("隊友換角請求還沒結束，先不自動換【{}】", champ_name);
+                abort_auto_bench_swap(&app, &tracker, champion_id, token, "skip", "暫停自動換板凳", &reason)
+                    .await;
                 return;
             }
             if tr.manual_bench_hold.is_some() || tr.my_champ_id == champion_id {
@@ -902,6 +927,25 @@ mod tests {
     }
 
     use serde_json::json;
+
+    #[test]
+    fn test_pending_trade_holds_auto_bench() {
+        // 2026-12-20: a friend's trade request arrived in the same snapshot
+        // that released a waiting bench swap. Idle slots must not count.
+        let idle = serde_json::json!({ "trades": [
+            { "id": 1, "cellId": 1, "state": "AVAILABLE" },
+            { "id": 2, "cellId": 2, "state": "INVALID" }
+        ]});
+        assert!(!session_has_pending_trade(&idle));
+        assert!(!session_has_pending_trade(&serde_json::json!({})));
+        for state in ["RECEIVED", "SENT"] {
+            let pending = serde_json::json!({ "trades": [
+                { "id": 1, "cellId": 1, "state": "AVAILABLE" },
+                { "id": 2, "cellId": 2, "state": state }
+            ]});
+            assert!(session_has_pending_trade(&pending), "{state} should hold auto bench");
+        }
+    }
 
     #[test]
     fn test_session_my_champ_id_reads_our_cell() {
