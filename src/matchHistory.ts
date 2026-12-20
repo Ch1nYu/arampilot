@@ -81,6 +81,8 @@ export interface MatchRecord {
   log: MatchLogLine[];
   /** Full stats of the game; absent for records the client can no longer supply. */
   detail?: GameDetail;
+  /** Ranking save active when the game started; absent in older records. */
+  rankingSave?: string;
 }
 
 /** `2026-11-25` + `20:31:07` -> `11/25 20:31`; malformed input keeps `time` as given. */
@@ -329,13 +331,18 @@ function personalCardHtml(
 }
 
 /** Body of one `<details class="match">`: the log alone, or the two tables plus the folded log. */
+/** One muted line naming the ranking save the game was played with; "" for older records. */
+function rankingSaveNoteHtml(r: MatchRecord): string {
+  return r.rankingSave ? `<div class="match-save">排序存檔：${escapeHtml(r.rankingSave)}</div>` : "";
+}
+
 function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames): string {
   const log = `<div class="log">${logLinesHtml(r.log)}</div>`;
   const detail = r.detail;
   const players = detail?.players ?? [];
   if (!detail || !players.length) {
     const note = r.result === "notPlayed" ? "" : `<div class="card-desc">用戶端已沒有這場的詳細資料。</div>`;
-    return `${note}${log}`;
+    return `${note}${rankingSaveNoteHtml(r)}${log}`;
   }
   const me = players.find((p) => p.isMe);
   const card = me ? personalCardHtml(r, detail, me, nameOf, itemNames) : "";
@@ -343,7 +350,7 @@ function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames
   const teams = teamBlocks(players)
     .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf, itemNames))
     .join("");
-  return `${card}<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
+  return `${card}<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}${rankingSaveNoteHtml(r)}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
 }
 
 /** Column header row above the collapsed match list; matches `.match > summary`'s grid tracks. */

@@ -337,6 +337,17 @@ pub struct RankingSave {
     pub items: Vec<ChampionProfileItem>,
 }
 
+impl AppConfig {
+    /// Name of the active ranking save; `None` when no save is active or it has no name.
+    pub fn active_ranking_save_name(&self) -> Option<String> {
+        self.ranking_saves
+            .iter()
+            .find(|s| !s.id.is_empty() && s.id == self.active_ranking_save)
+            .map(|s| s.name.trim().to_string())
+            .filter(|name| !name.is_empty())
+    }
+}
+
 /// Most saves kept; names longer than this many chars are cut.
 pub const MAX_RANKING_SAVES: usize = 20;
 const MAX_RANKING_SAVE_NAME: usize = 40;
@@ -2955,4 +2966,19 @@ mod tests {
         // Explicitly turning auto-start off in settings may still remove the Run key.
         assert_eq!(plan_windows_auto_start(false, true, true), AutoStartSyncPlan::Unregister);
     }
+    #[test]
+    fn test_active_ranking_save_name() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.active_ranking_save_name(), None, "no saves");
+        cfg.ranking_saves = vec![
+            RankingSave { id: "rs-a".into(), name: "Gua".into(), items: vec![] },
+            RankingSave { id: "rs-b".into(), name: " tmp ".into(), items: vec![] },
+        ];
+        assert_eq!(cfg.active_ranking_save_name(), None, "none active");
+        cfg.active_ranking_save = "rs-b".into();
+        assert_eq!(cfg.active_ranking_save_name().as_deref(), Some("tmp"));
+        cfg.active_ranking_save = "rs-gone".into();
+        assert_eq!(cfg.active_ranking_save_name(), None, "dangling id");
+    }
+
 }

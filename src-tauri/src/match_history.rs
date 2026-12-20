@@ -58,6 +58,10 @@ pub struct MatchRecord {
     /// Per-game detail from `GET /lol-match-history/v1/games/{gameId}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<GameDetail>,
+    /// Name of the ranking save that was active when the record opened (`None`
+    /// in older records, or when no save existed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ranking_save: Option<String>,
 }
 
 /// One augment of the augment lookup table, as the LCU names it.
@@ -210,6 +214,7 @@ impl MatchCollector {
             actions: Vec::new(),
             log: Vec::new(),
             detail: None,
+            ranking_save: None,
         });
         self.played = false;
         previous
@@ -219,6 +224,13 @@ impl MatchCollector {
     pub fn set_puuid(&mut self, puuid: Option<String>) {
         if let Some(record) = self.current.as_mut() {
             record.puuid = puuid.filter(|p| !p.trim().is_empty());
+        }
+    }
+
+    /// The ranking save active for the open record.
+    pub fn set_ranking_save(&mut self, name: Option<String>) {
+        if let Some(record) = self.current.as_mut() {
+            record.ranking_save = name;
         }
     }
 
@@ -707,6 +719,22 @@ mod tests {
         assert_eq!(parsed.puuid, None);
     }
 
+    #[test]
+    fn test_the_active_ranking_save_is_kept_on_the_record() {
+        let mut collector = MatchCollector::new();
+        collector.set_ranking_save(Some("ignored".to_string())); // nothing open yet
+        collector.start("2026-12-21", "01:40:00", Some(450));
+        collector.set_ranking_save(Some("tmp".to_string()));
+        let record = collector.finish().unwrap();
+        assert_eq!(record.ranking_save.as_deref(), Some("tmp"));
+        let line = serde_json::to_string(&record).unwrap();
+        assert!(line.contains("\"rankingSave\":\"tmp\""), "{line}");
+        let old = serde_json::to_string(&sample_record(Some(2), MatchResult::Win)).unwrap();
+        assert!(!old.contains("rankingSave"), "no key when no save was active");
+        let parsed: MatchRecord = serde_json::from_str(&old).unwrap();
+        assert_eq!(parsed.ranking_save, None, "older lines still parse");
+    }
+
     fn sample_record(game_id: Option<i64>, result: MatchResult) -> MatchRecord {
         MatchRecord {
             game_id,
@@ -719,6 +747,7 @@ mod tests {
             actions: Vec::new(),
             log: Vec::new(),
             detail: None,
+            ranking_save: None,
         }
     }
 

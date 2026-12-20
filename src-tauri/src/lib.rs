@@ -1015,6 +1015,12 @@ async fn resync_replay(
     true
 }
 
+async fn active_ranking_save_name(app: &tauri::AppHandle) -> Option<String> {
+    let config = app.try_state::<SharedConfig>()?;
+    let name = config.read().await.active_ranking_save_name();
+    name
+}
+
 /// Opens, advances and closes the match-history record on each gameflow phase.
 /// Runs before the champ select tracker is reset, so the pick is still known.
 async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &SharedTracker, phase: &str) {
@@ -1036,9 +1042,11 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 let puuid = lcu.fetch_current_summoner().await.and_then(|summoner| {
                     Some(summoner.get("puuid")?.as_str()?.to_string())
                 });
+                let save = active_ranking_save_name(app).await;
                 MATCHES.lock().ok().and_then(|mut m| {
                     let previous = m.start(&date, &time, queue_id);
                     m.set_puuid(puuid);
+                    m.set_ranking_save(save);
                     previous
                 })
             }
@@ -1051,10 +1059,12 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 if !(is_aram_queue(queue) || is_mayhem_queue(queue)) { return; }
                 let puuid = lcu.fetch_current_summoner().await
                     .and_then(|s| Some(s.get("puuid")?.as_str()?.to_owned()));
+                let save = active_ranking_save_name(app).await;
                 if let Ok(mut m) = MATCHES.lock() {
                     let (date, time) = local_date_time();
                     m.start(&date, &time, queue);
                     m.set_puuid(puuid);
+                    m.set_ranking_save(save);
                 }
             }
             if let Ok(mut m) = MATCHES.lock() {
@@ -4044,6 +4054,7 @@ mod tests {
             game_id: Some(1), date: "2026-11-30".into(), time: "20:00:00".into(), queue_id: Some(450),
             champion_id: Some(1), puuid: None, result: MatchResult::Win, actions: vec![], log: vec![],
             detail: Some(GameDetail { version: 2, duration_sec: 1, players: vec![player("主帳號#TW2", true), player("路人甲#TW2", false)] }),
+            ranking_save: None,
         }];
         let log = [
             json!({"kind": "sys", "title": "目前帳號", "reason": "分身 帳號#jp1"}),

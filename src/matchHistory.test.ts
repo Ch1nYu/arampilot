@@ -193,6 +193,16 @@ describe("matchListHtml", () => {
     expect(html).toContain('<span class="acts">自動選卡</span>');
   });
 
+  it("names the ranking save in one muted line inside the details, when the record has one", () => {
+    const detail = { version: 2, durationSec: 600, players: [player({ isMe: true })] };
+    for (const r of [rec({ rankingSave: "<tmp>" }), rec({ rankingSave: "<tmp>", detail })]) {
+      const html = matchListHtml([r], nameOf);
+      expect(html).toContain('<div class="match-save">排序存檔：&lt;tmp&gt;</div>');
+      expect(html.indexOf("match-save")).toBeGreaterThan(html.indexOf("</summary>"));
+    }
+    expect(matchListHtml([rec()], nameOf)).not.toContain("排序存檔");
+  });
+
   it("shows an em dash instead of a name when champ select saw no champion", () => {
     const html = matchListHtml([rec({ championId: null })], (id) => `不該用到${id}`);
     expect(html).toContain('<span class="champ">—</span>');
