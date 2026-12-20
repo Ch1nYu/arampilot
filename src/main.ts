@@ -140,7 +140,8 @@ document.getElementById("btnMaximize")?.addEventListener("click", () => {
 // Snapping / Win+Up / double-click maximize without going through the button.
 listen<boolean>("window-maximized", (e) => renderMaximizeButton(e.payload)).catch(console.error);
 document.getElementById("btnClose")?.addEventListener("click", () => {
-  invoke("close_window").catch(console.error);
+  // Closing to the tray destroys this page: land a debounced edit first.
+  void flushPendingSave().finally(() => invoke("close_window").catch(console.error));
 });
 document.getElementById("btnDevStartTest")?.addEventListener("click", () => {
   invoke("dev_start_custom_test")
@@ -743,6 +744,7 @@ let lastSaveError: string | null = null;
  */
 async function saveConfigReport(): Promise<SaveResult> {
   clearTimeout(saveTimer);
+  saveTimer = undefined;
   const heading = takeSaveFeedback();
   // Every edit path funnels through here, so this is where the 未儲存 state is kept current.
   renderRankingSaveBar();
@@ -772,6 +774,11 @@ async function saveConfigReport(): Promise<SaveResult> {
 /** Persist the visible settings; resolves `false` (and logs once) when not on disk. */
 async function saveConfigImmediate(): Promise<boolean> {
   return (await saveConfigReport()) === "saved";
+}
+/** Write a debounced edit now instead of in up to 350 ms; no-op when none waits. */
+async function flushPendingSave() {
+  if (saveTimer === undefined) return;
+  await saveConfigImmediate();
 }
 function debouncedSaveConfig() {
   queueSaveFeedback();

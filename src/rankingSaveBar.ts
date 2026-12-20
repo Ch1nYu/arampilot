@@ -1,3 +1,4 @@
+import { backupBeforeBulkEdit } from "./backup";
 import { choiceDialog, confirmDialog, promptDialog } from "./dialogs";
 import { escapeHtml } from "./html";
 import { addLog } from "./logs";
@@ -83,6 +84,17 @@ function saveWorkingIntoActive() {
   if (save) save.items = captureLive(state.profileList, eloMap, pkComparisonsMap);
 }
 
+/**
+ * Snapshot the config, which holds the working ranking, before 切換 (不儲存) /
+ * 還原 / 刪除 throws unsaved edits away: one 不儲存，直接切換 used to drop
+ * every tweak since the last 儲存 for good (2026-12 report). False (logged) aborts.
+ */
+async function backupUnsavedRanking(): Promise<boolean> {
+  // Land any debounced edit first, so the backup holds what is on screen.
+  await deps.saveConfigImmediate();
+  return backupBeforeBulkEdit("discard-ranking", "捨棄未儲存的排序");
+}
+
 /** Show a save and make it the active one (the working ranking becomes its content). */
 function loadSaveIntoLive(save: RankingSave) {
   const restored = restoreSave(save.items, state.profileList);
@@ -114,6 +126,7 @@ async function revertActiveRankingSave() {
   const draftNote = draftVotes > 0 ? `另有 ${draftVotes} 票二選一草稿尚未套用，會一併捨棄。` : "";
   const body = `畫面上未儲存的修改會捨棄，回到「${save.name}」上次儲存的排序、標記與二選一權重。${draftNote}`;
   if (!(await confirmDialog(`還原「${save.name}」？`, body, "還原"))) return;
+  if (isDirty(save.items, state.profileList, eloMap, pkComparisonsMap) && !(await backupUnsavedRanking())) return;
   if (draftVotes > 0) resetDraft();
   loadSaveIntoLive(save);
   renderRankingSaveBar();
@@ -139,7 +152,7 @@ async function switchRankingSave(targetId: string) {
   if (active && isDirty(active.items, state.profileList, eloMap, pkComparisonsMap)) {
     const choice = await choiceDialog(
       `「${active.name}」有未儲存的修改`,
-      `切換前要先把目前的排序儲存到「${active.name}」嗎？`,
+      `切換前要先把目前的排序儲存到「${active.name}」嗎？不儲存的話，這些修改會捨棄（會先備份一份，可在設定的「設定備份」還原）。`,
       [
         { label: "取消", value: "cancel" },
         { label: "不儲存，直接切換", value: "discard" },
@@ -151,6 +164,10 @@ async function switchRankingSave(targetId: string) {
       return;
     }
     if (choice === "save") saveWorkingIntoActive();
+    else if (!(await backupUnsavedRanking())) {
+      renderRankingSaveBar();
+      return;
+    }
   }
   loadSaveIntoLive(target);
   renderRankingSaveBar();
@@ -195,13 +212,14 @@ async function deleteRankingSave() {
   if (!save) return;
   const remaining = state.rankingSaves.filter((s) => s.id !== save.id);
   const next = remaining[0];
-  const dirtyNote = isDirty(save.items, state.profileList, eloMap, pkComparisonsMap)
-    ? "畫面上未儲存的修改也會一併捨棄。"
-    : "";
+  const dirty = isDirty(save.items, state.profileList, eloMap, pkComparisonsMap);
+  const dirtyNote = dirty ? "畫面上未儲存的修改也會一併捨棄（會先備份一份）。" : "";
   const draftNote = draftVotes > 0 ? `另有 ${draftVotes} 票二選一草稿尚未套用，會一併捨棄。` : "";
   const body = `這份存檔的排序、標記與二選一權重會刪除，改用「${next.name}」。${dirtyNote}${draftNote}刪除後無法復原。`;
-  // Deleting a save the user no longer wants leaves nothing behind: no backup file.
+  // Deleting a save the user no longer wants leaves nothing behind: no backup
+  // file, unless unsaved edits on screen would go with it.
   if (!(await confirmDialog(`刪除排序存檔「${save.name}」？`, body, "刪除"))) return;
+  if (dirty && !(await backupUnsavedRanking())) return;
   if (draftVotes > 0) resetDraft();
   state.rankingSaves = remaining;
   // Load the next save the way 切換 does, but without capturing the deleted one.
