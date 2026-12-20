@@ -77,7 +77,7 @@ import {
   TIER_NAMES,
 } from "./tiers";
 import { PHASE_LABELS, queueModeLabel } from "./queues";
-import { playBeepAlert, showDesktopNotification } from "./alerts";
+import { showDesktopNotification } from "./alerts";
 import {
   DEFAULT_SECONDARY_SPELL_ID,
   EXTRA_SECONDARY_SPELL_IDS,
@@ -805,7 +805,6 @@ async function initLcuBackend() {
 
   await listen<string>("lcu-ff-alert", (event) => {
     if (!checkboxValue("cfgAutoFf", false)) return;
-    if (checkboxValue("cfgFfSound", true)) playBeepAlert();
     addLog("act", "⏰ 投降安全提醒", event.payload);
   });
 
@@ -1197,11 +1196,9 @@ async function updateGameflowPhase(phase: string) {
   }
 }
 
+/** The backend already played the sound (it works with the window closed to the tray). */
 function notifyAccept() {
-  const mode = activeSegValue("cfgAcceptNotify") || "sound";
-  if (mode === "mute") return;
-  playBeepAlert();
-  if (mode === "notification") {
+  if (activeSegValue("cfgAcceptNotify") === "notification") {
     showDesktopNotification("已自動接受對戰", "配對已確認，祝你遊戲順利。");
   }
 }

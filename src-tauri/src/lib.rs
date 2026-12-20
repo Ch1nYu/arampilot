@@ -14,6 +14,7 @@ mod invites;
 mod health;
 mod match_history;
 mod minimize;
+mod sound;
 pub mod modes;
 
 use config::{AppConfig, ConfigManager, SaveError};
@@ -323,22 +324,6 @@ fn update_tray_status(
     );
     let _ = handles.tray.set_tooltip(Some(&tooltip));
 }
-
-/// Fallback audible cue when the main webview is destroyed in tray mode.
-#[cfg(target_os = "windows")]
-fn play_native_alert_beep() {
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn MessageBeep(u_type: u32) -> i32;
-    }
-    // MB_ICONEXCLAMATION
-    unsafe {
-        let _ = MessageBeep(0x0000_0030);
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn play_native_alert_beep() {}
 
 /// Bring the main window back from the tray, creating the WebView lazily if it
 /// was never opened (`--minimized`) or was destroyed when retreating to tray.
@@ -2019,16 +2004,13 @@ pub fn run() {
                     if !ff_game_queue().is_some_and(|queue| modes::ff_reminder_allowed(&cfg, queue)) {
                         continue;
                     }
-                    // When the webview is destroyed in tray mode, fall back to a native beep
-                    // so the 8:00 reminder still signals audibly.
-                    if app_h_alert.get_webview_window("main").is_none() {
-                        if cfg.ff_play_sound {
-                            play_native_alert_beep();
-                        }
-                    } else {
-                        // The frontend logs this alert itself, so no duplicate `lcu-log`.
-                        let _ = app_h_alert.emit("lcu-ff-alert", &msg);
+                    // Played here, not in the page: the webview is gone once
+                    // the window was closed to the tray.
+                    if cfg.ff_play_sound {
+                        sound::play_alert();
                     }
+                    // The frontend logs this alert itself, so no duplicate `lcu-log`.
+                    let _ = app_h_alert.emit("lcu-ff-alert", &msg);
                 }
             });
 
@@ -2995,6 +2977,11 @@ async fn handle_ready_check_event(
 
         match lcu_clone.accept_ready_check().await {
             Ok(()) => {
+                // The sound plays here even with the window closed to the tray;
+                // the page only adds the desktop notification.
+                if config_clone.read().await.accept_notify != "mute" {
+                    sound::play_alert();
+                }
                 let _ = app_h.emit(
                     "lcu-log",
                     serde_json::json!({
