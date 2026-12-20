@@ -6,6 +6,7 @@ import {
   formatK,
   formatMatchTime,
   initMatchHistory,
+  matchCardOpen,
   matchListHtml,
   personalHighlight,
   resultLabel,
@@ -546,6 +547,36 @@ describe("the personal card", () => {
     const card = cardOf(matchListHtml([rec({ detail: { durationSec: 1127, players } })], nameOf));
     expect(card).toContain('class="me-icon-group me-items"');
     expect(card).not.toContain("me-icon-sep");
+  });
+});
+
+describe("matchCardOpen", () => {
+  const card = (over: Partial<Parameters<typeof matchCardOpen>[0]> = {}) => ({
+    isNewest: false,
+    fresh: false,
+    wasOpen: false,
+    wasNewest: false,
+    touched: false,
+    ...over,
+  });
+
+  it("opens only the newest card of a fresh list", () => {
+    expect(matchCardOpen(card({ fresh: true, isNewest: true }))).toBe(true);
+    expect(matchCardOpen(card({ fresh: true, wasOpen: true }))).toBe(false);
+  });
+
+  it("opens a newer game and folds the card it replaces", () => {
+    expect(matchCardOpen(card({ fresh: true, isNewest: true }))).toBe(true);
+    expect(matchCardOpen(card({ wasNewest: true, wasOpen: true }))).toBe(false);
+  });
+
+  it("keeps the replaced card open when the user opened it again", () => {
+    expect(matchCardOpen(card({ wasNewest: true, wasOpen: true, touched: true }))).toBe(true);
+  });
+
+  it("keeps what the user chose on an unchanged refresh", () => {
+    expect(matchCardOpen(card({ wasOpen: true, touched: true }))).toBe(true);
+    expect(matchCardOpen(card({ isNewest: true, wasNewest: true, wasOpen: false, touched: true }))).toBe(false);
   });
 });
 

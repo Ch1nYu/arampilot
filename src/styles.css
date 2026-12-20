@@ -494,7 +494,8 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 /* tiers */
 .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-.legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; margin-left: auto; }
+/* The hint clears while the box has focus and comes back on blur when the box is still empty. */
+#search:focus::placeholder { color: transparent; }
 .tier { display: flex; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; background: var(--panel); min-height: 60px; position: relative; }
 .tier-label { width: 74px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--head); font-size: 15px; font-weight: 700; border-right: 1px solid var(--line); gap: 2px; letter-spacing: .02em; }
 .tier-label small { font-size: 12px; font-family: var(--mono); color: var(--muted); font-weight: 400; }
@@ -503,17 +504,30 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .tier[data-t="順手"] .tier-label, .tier[data-t="勉強"] .tier-label { color: var(--muted); }
 .tier[data-t="封印"] .tier-label { color: var(--danger); }
 .tier[data-t="未分類"] .tier-label { font-size: 12px; color: var(--dim); font-family: var(--font); }
-.tier-drop { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; align-content: flex-start; }
+/* Equal-width cells: avatar, name and score line up as columns in every tier and at every window width. */
+.tier-drop { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 6px; padding: 8px; align-content: start; }
 .tier-drop.over { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.chip { display: flex; align-items: center; gap: 6px; padding: 3px 6px 3px 3px; background: var(--panel2); border: 1px solid var(--line2); border-radius: var(--radius-pill); cursor: grab; font-size: 12px; user-select: none; transition: border-color .15s; }
+.chip { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; padding: 3px 8px 3px 3px; background: var(--panel2); border: 1px solid var(--line2); border-radius: var(--radius-pill); cursor: grab; font-size: 12px; user-select: none; transition: border-color .15s; }
 .chip:hover { border-color: var(--accent); }
+.chip .av { position: relative; width: 28px; height: 28px; }
 .chip img, .chip .ph { width: 28px; height: 28px; border-radius: var(--radius-img); object-fit: cover; pointer-events: none; }
-.chip .sc { font-family: var(--mono); font-size: 12px; color: var(--muted); }
-.chip .fl { font-size: 12px; cursor: pointer; width: 20px; height: 20px; display: grid; place-items: center; opacity: .25; filter: grayscale(1); }
-.chip .fl:hover { opacity: .7; }
-.chip .fl.set { opacity: 1; filter: none; }
+.chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .sc { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 3ch; text-align: right; }
+/* Flag set from the right-click menu: a small badge on the avatar corner instead of its own column. */
+.chip .fl { position: absolute; right: -4px; bottom: -4px; width: 15px; height: 15px; display: grid; place-items: center; font-size: 9px; font-style: normal; line-height: 1; border-radius: 50%; background: var(--panel2); box-shadow: 0 0 0 1px var(--line2); pointer-events: none; }
 .chip.dragging { opacity: .35; }
 .chip.hide { opacity: .15; }
+.chip-ghost { position: fixed; left: 0; top: 0; z-index: 1000; margin: 0; pointer-events: none; border-color: var(--accent); box-shadow: 0 8px 20px rgba(0, 0, 0, .45); will-change: transform; }
+.drop-mark { position: fixed; left: 0; top: 0; z-index: 1001; width: 2px; border-radius: 1px; background: var(--accent); pointer-events: none; will-change: transform; }
+body.chip-dragging, body.chip-dragging * { cursor: grabbing !important; }
+body.chip-dragging .chip:hover { border-color: var(--line2); }
+.chip-menu { position: fixed; left: 0; top: 0; z-index: 1002; min-width: 132px; padding: 4px; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line2); border-radius: var(--radius); box-shadow: 0 10px 24px rgba(0, 0, 0, .45); }
+.chip-menu[hidden] { display: none; }
+.chip-menu-title { padding: 4px 8px 6px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip-menu button { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.chip-menu button:hover, .chip-menu button:focus-visible { background: var(--panel2); outline: none; }
+.chip-menu button[aria-checked="true"] { color: var(--accent-text, var(--accent)); }
+.chip-menu button[aria-checked="true"]::after { content: "✓"; margin-left: auto; }
 .ph { display: grid; place-items: center; font-weight: 700; color: var(--muted); background: var(--line); font-size: 12px; }
 
 /* trade sim */
@@ -550,6 +564,8 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 /* battle */
 .bt-top { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+/* Equal-width digits: switching tiers must not nudge the rest of the line or the bar by a pixel. */
+.bt-top .card-desc { font-variant-numeric: tabular-nums; }
 .progress { flex: 1 1 120px; min-width: 120px; height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--progress, 0)); transform-origin: left; transition: transform .3s; }
 .bt-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 14px; }
