@@ -550,6 +550,8 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 /* battle */
 .bt-top { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
+/* Equal-width digits: switching tiers must not nudge the rest of the line or the bar by a pixel. */
+.bt-top .card-desc { font-variant-numeric: tabular-nums; }
 .progress { flex: 1 1 120px; min-width: 120px; height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); transform: scaleX(var(--progress, 0)); transform-origin: left; transition: transform .3s; }
 .bt-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 14px; }
