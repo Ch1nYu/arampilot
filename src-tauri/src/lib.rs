@@ -2522,6 +2522,7 @@ async fn try_auto_honor(
     if wanted.is_empty() {
         return;
     }
+    let leftover = postgame::leftover_votes(&ballot, wanted.len());
 
     // Right after the game the honor server can still be unreachable
     // (2026-11-19: every POST answered 200 "failed_to_contact_honor_server"
@@ -2568,6 +2569,8 @@ async fn try_auto_honor(
         tr.honored_game_id = Some(game_id);
         if outcome == postgame::HonorOutcome::Done {
             tr.honor_done_game_id = Some(game_id);
+            tr.honor_leftover_votes = leftover;
+            tr.honor_done_at = Some(Instant::now());
         }
     }
 
@@ -2584,10 +2587,15 @@ async fn try_auto_honor(
             "kind": kind,
             "title": title,
             "reason": format!(
-                "按讚 {} 位組排隊友，試了 {} 次；LCU 已按名單 {}；回應：{}",
+                "按讚 {} 位組排隊友，試了 {} 次；LCU 已按名單 {}；{}回應：{}",
                 wanted.len(),
                 attempt,
                 recorded_text,
+                if outcome == postgame::HonorOutcome::Done && leftover > 0 {
+                    format!("還有 {} 票，留 3 秒讓你手動按；", leftover)
+                } else {
+                    String::new()
+                },
                 replies.join("／")
             ),
         }),
@@ -2620,7 +2628,13 @@ async fn advance_pre_end_of_game(
         let honor_finished = match lcu.fetch_honor_ballot().await {
             Some(ballot) => {
                 let game_id = postgame::ballot_game_id(&ballot);
-                game_id.is_some() && tracker_lock.lock().await.honor_done_game_id == game_id
+                let tr = tracker_lock.lock().await;
+                game_id.is_some()
+                    && tr.honor_done_game_id == game_id
+                    && postgame::honor_screen_may_close(
+                        tr.honor_leftover_votes,
+                        tr.honor_done_at.map_or(std::time::Duration::MAX, |t| t.elapsed()),
+                    )
             }
             None => false,
         };

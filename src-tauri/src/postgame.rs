@@ -71,6 +71,10 @@ pub struct AutoQueueTracker {
     pub honored_game_id: Option<i64>,
     /// `gameId` whose party honors all landed, so its honor screen may close.
     pub honor_done_game_id: Option<i64>,
+    /// Votes left after the party honors, and when those landed: with votes
+    /// left the honor screen stays [`HONOR_LEFTOVER_WAIT`] for the player.
+    pub honor_leftover_votes: u64,
+    pub honor_done_at: Option<std::time::Instant>,
 }
 
 /// Party puuids (`members[].puuid`) and the player's own puuid
@@ -138,6 +142,31 @@ pub fn honored_count(ballot: &serde_json::Value, targets: &[(u64, String)]) -> u
         })
         .unwrap_or_default();
     targets.iter().filter(|(_, p)| honored.contains(&p.as_str())).count()
+}
+
+/// Votes the ballot still offers once `honored_now` more honors land: the
+/// pool minus everyone already on the ballot. 0 when it carries no pool.
+pub fn leftover_votes(ballot_before: &serde_json::Value, honored_now: usize) -> u64 {
+    let votes = ballot_before
+        .get("votePool")
+        .and_then(|v| v.get("votes"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let already = ballot_before
+        .get("honoredPlayers")
+        .and_then(|v| v.as_array())
+        .map_or(0, Vec::len);
+    votes.saturating_sub((already + honored_now) as u64)
+}
+
+/// How long the honor screen stays after the party honors when votes are
+/// left, so the player can honor one more (an ally or an opponent) by hand.
+pub const HONOR_LEFTOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether the honor screen may close: at once when no vote is left (the
+/// owner's rule, 2026-12-21), otherwise after [`HONOR_LEFTOVER_WAIT`].
+pub fn honor_screen_may_close(leftover_votes: u64, since_done: std::time::Duration) -> bool {
+    leftover_votes == 0 || since_done >= HONOR_LEFTOVER_WAIT
 }
 
 /// Honor rounds tried before giving up, and the pause between them.
@@ -590,6 +619,22 @@ mod tests {
                 "fromRollover": 1,
             },
         })
+    }
+
+    #[test]
+    fn test_leftover_votes_hold_the_honor_screen_three_seconds() {
+        // Two premades, three votes: one is left for the player to spend.
+        let ballot = ballot_payload(3, &[(1, "p1"), (2, "p2"), (3, "random")], &[]);
+        assert_eq!(leftover_votes(&ballot, 2), 1);
+        assert!(!honor_screen_may_close(1, std::time::Duration::from_millis(2_900)));
+        assert!(honor_screen_may_close(1, HONOR_LEFTOVER_WAIT));
+        // Votes all spent on the party: skip at once.
+        assert_eq!(leftover_votes(&ballot, 3), 0);
+        assert!(honor_screen_may_close(0, std::time::Duration::ZERO));
+        // Someone already on the ballot counts as a spent vote.
+        let honored = ballot_payload(3, &[(1, "p1"), (2, "p2")], &["p1"]);
+        assert_eq!(leftover_votes(&honored, 1), 1);
+        assert_eq!(leftover_votes(&serde_json::json!({}), 2), 0);
     }
 
     #[test]
