@@ -196,8 +196,6 @@ const enterAutomation = initAutomationPage(() => {
     chatCount: chatMessages.length,
     ffSeconds: stepperValue("cfgFfTime", 480),
     ffSound: checkboxValue("cfgFfSound", true),
-    ffToast: checkboxValue("cfgFfToast", false),
-    ffClip: checkboxValue("cfgFfClip", false),
     queueSolo: checkboxValue("cfgAutoQueueSolo", false),
   };
 }, debouncedSaveConfig);
@@ -705,10 +703,7 @@ function collectConfig(): AppConfig {
     ff_time_mayhem: modeValuesSplit ? storedFfTimeMayhem : ffTime,
     // No longer shown; carried through unchanged so older builds read the same value.
     ff_kill_diff_threshold: loadedFfKillDiff,
-    ff_cooldown_reminder: checkboxValue("cfgFfCooldownReminder", false),
-    ff_copy_clipboard: checkboxValue("cfgFfClip", false),
     ff_play_sound: checkboxValue("cfgFfSound", true),
-    ff_desktop_notify: checkboxValue("cfgFfToast", false),
     // Folded into the reminder time by the backend on load.
     ff_lead_sec: 0,
     bench_retry_interval_ms: stepperValue("cfgBenchRetryInterval", 80),
@@ -811,7 +806,6 @@ async function initLcuBackend() {
   await listen<string>("lcu-ff-alert", (event) => {
     if (!checkboxValue("cfgAutoFf", false)) return;
     if (checkboxValue("cfgFfSound", true)) playBeepAlert();
-    if (checkboxValue("cfgFfToast", false)) showDesktopNotification("⏰ 投降安全提醒", event.payload);
     addLog("act", "⏰ 投降安全提醒", event.payload);
   });
 
@@ -957,10 +951,7 @@ function applyConfigToUI(cfg: AppConfig) {
   loadedFfKillDiff = Number.isFinite(cfg.ff_kill_diff_threshold) ? cfg.ff_kill_diff_threshold : 0;
   setStepperValue("cfgBenchRetryInterval", cfg.bench_retry_interval_ms ?? 80);
   setStepperValue("cfgManualSnipeMs", cfg.manual_snipe_interval_ms ?? 120);
-  setCheckbox("cfgFfCooldownReminder", cfg.ff_cooldown_reminder ?? false);
-  setCheckbox("cfgFfClip", cfg.ff_copy_clipboard ?? false);
   setCheckbox("cfgFfSound", cfg.ff_play_sound ?? true);
-  setCheckbox("cfgFfToast", cfg.ff_desktop_notify ?? false);
   setSegValue("cfgClientCloseAction", cfg.client_close_action || "wait");
   setCheckbox("cfgCloseToTray", cfg.close_to_tray ?? true);
   setCheckbox("cfgAutoStart", cfg.auto_start ?? false);

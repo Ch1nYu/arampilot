@@ -61,15 +61,15 @@ impl LiveGamePoller {
         self.polling.load(Ordering::SeqCst)
     }
 
-    pub fn start_polling(self: Arc<Self>, ff_seconds: f64, cooldown_reminder: bool) {
+    /// Alert once when the game clock reaches `ff_seconds`, then stop polling
+    /// 2999 for the rest of the game.
+    pub fn start_polling(self: Arc<Self>, ff_seconds: f64) {
         if self.polling.swap(true, Ordering::SeqCst) {
             return; // already polling
         }
         let generation = self.poll_gen.fetch_add(1, Ordering::SeqCst) + 1;
 
         tauri::async_runtime::spawn(async move {
-            let mut next_trigger_time = ff_seconds;
-            let mut triggered_this_game = false;
             let mut first_reading = true;
 
             loop {
@@ -78,39 +78,30 @@ impl LiveGamePoller {
                 }
 
                 let mut next_sleep = Duration::from_secs(2);
-                if (!triggered_this_game || cooldown_reminder)
-                    && let Ok(stats) = self.fetch_gamestats().await
-                {
+                if let Ok(stats) = self.fetch_gamestats().await {
                     if first_reading {
                         first_reading = false;
-                        // Restarted mid-game (e.g. LCU reconnect): resume after the
-                        // alert this game already had instead of firing it again.
+                        // Restarted mid-game (e.g. LCU reconnect): this game
+                        // already had its alert, so do not fire it again.
                         let previous = *self.last_alert.lock().unwrap_or_else(|e| e.into_inner());
                         if let Some((alert_time, at)) = previous
                             && alert_is_same_game(alert_time, at.elapsed().as_secs_f64(), stats.game_time)
                         {
-                            triggered_this_game = true;
-                            if cooldown_reminder {
-                                next_trigger_time = alert_time + 180.0;
-                            } else {
-                                tokio::time::sleep(next_sleep).await;
-                                continue;
-                            }
+                            return;
                         }
                     }
-                    if stats.game_time >= next_trigger_time {
+                    if stats.game_time >= ff_seconds {
                         *self.last_alert.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((stats.game_time, std::time::Instant::now()));
-                        triggered_this_game = true;
                         let _ = self.alert_tx.send(format!(
                             "遊戲時間已達 {:.0} 秒（最早可投降時間），可以 /ff 投降了！",
                             stats.game_time
                         ));
-                        if cooldown_reminder {
-                            next_trigger_time = stats.game_time + 180.0;
-                        }
+                        // `polling` stays set until the game ends (`stop_polling`),
+                        // so a re-arm in this game does not start a second task.
+                        return;
                     } else {
-                        let rem = next_trigger_time - stats.game_time;
+                        let rem = ff_seconds - stats.game_time;
                         if rem <= 3.0 {
                             next_sleep = Duration::from_secs_f64(rem.clamp(0.15, 0.5));
                         }

@@ -42,7 +42,7 @@ describe("automation compatibility", () => {
       "cfgInviteFriends", "inviteSearch", "inviteStatus", "inviteReload", "cfgAutoCard", "cardStrategy", "cardExec",
       "cfgCardDelay", "cfgAutoBench", "cfgBenchDiff", "cfgLockStopBench", "benchExec", "cfgAutoTrade", "thAccept",
       "rejTier", "friendTradePolicy", "cfgAutoChat", "cfgChatOnAccept", "cfgChatOnMine", "msgs", "msgIn", "msgAdd",
-      "cfgAutoFf", "cfgFfTime", "cfgFfSound", "cfgFfToast", "cfgFfClip", "cfgFfCooldownReminder", "cfgAutoSpells",
+      "cfgAutoFf", "cfgFfTime", "cfgFfSound", "cfgAutoSpells",
       "cfgPrimarySpellKey", "cfgDefaultSpellPicker", "cfgRememberSpells", "btnToggleSpellMemList",
       "spellOverrideCountText", "btnResetSpellOverrides", "spellMemList",
     ];
@@ -134,8 +134,6 @@ const input: SummaryInput = {
   chatCount: 3,
   ffSeconds: 479,
   ffSound: true,
-  ffToast: false,
-  ffClip: false,
   queueSolo: false,
 };
 

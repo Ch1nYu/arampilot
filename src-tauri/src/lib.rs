@@ -2004,7 +2004,7 @@ pub fn run() {
                 }
             });
 
-            // Background task: forward FF reminders to frontend & copy /ff
+            // Background task: forward FF reminders to the frontend
             let app_h_alert = app_handle.clone();
             spawn(async move {
                 loop {
@@ -2018,11 +2018,6 @@ pub fn run() {
                     // changed since the poller was armed.
                     if !ff_game_queue().is_some_and(|queue| modes::ff_reminder_allowed(&cfg, queue)) {
                         continue;
-                    }
-                    if cfg.ff_copy_clipboard
-                        && let Ok(mut clipboard) = arboard::Clipboard::new()
-                    {
-                        let _ = clipboard.set_text("/ff");
                     }
                     // When the webview is destroyed in tray mode, fall back to a native beep
                     // so the 8:00 reminder still signals audibly.
@@ -2358,7 +2353,7 @@ async fn start_ff_poller(
     let time = if is_mayhem_queue(queue.id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
     // `ff_lead_sec` is folded into the times on load and on every save.
     let seconds = config::parse_ff_time(time);
-    Arc::clone(poller).start_polling(seconds, cfg.ff_cooldown_reminder);
+    Arc::clone(poller).start_polling(seconds);
 }
 
 #[derive(Default)]

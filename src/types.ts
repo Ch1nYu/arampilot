@@ -111,10 +111,7 @@ export interface AppConfig {
   ff_time_aram: string;
   ff_time_mayhem: string;
   ff_kill_diff_threshold: number;
-  ff_cooldown_reminder: boolean;
-  ff_copy_clipboard: boolean;
   ff_play_sound: boolean;
-  ff_desktop_notify: boolean;
   ff_lead_sec: number;
   bench_retry_interval_ms: number;
   manual_snipe_interval_ms: number;

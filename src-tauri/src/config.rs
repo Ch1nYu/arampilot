@@ -296,10 +296,9 @@ pub struct AppConfig {
     pub ff_time_aram: String,
     pub ff_time_mayhem: String,
     pub ff_kill_diff_threshold: i32,
-    pub ff_cooldown_reminder: bool,
-    pub ff_copy_clipboard: bool,
+    /// Only the sound is left: the desktop toast, copying `/ff` and the
+    /// re-reminder were removed (old files' fields are ignored on load).
     pub ff_play_sound: bool,
-    pub ff_desktop_notify: bool,
     /// Legacy "remind N seconds early". Folded into `ff_time_*` on load and
     /// always written as 0, so older builds still read the same trigger time.
     pub ff_lead_sec: f64,
@@ -383,10 +382,7 @@ impl Default for AppConfig {
             ff_time_aram: "08:00".to_string(),
             ff_time_mayhem: "08:00".to_string(),
             ff_kill_diff_threshold: 0,
-            ff_cooldown_reminder: false,
-            ff_copy_clipboard: false,
             ff_play_sound: true,
-            ff_desktop_notify: false,
             ff_lead_sec: 0.0,
             bench_retry_interval_ms: 80,
             manual_snipe_interval_ms: 120,
@@ -1573,9 +1569,7 @@ mod tests {
         assert!(!cfg.chat_messages.is_empty());
         assert!(cfg.chat_on_accept_teammate);
         assert!(cfg.chat_on_teammate_accept_mine);
-        assert!(!cfg.ff_copy_clipboard);
         assert!(cfg.ff_play_sound);
-        assert!(!cfg.ff_desktop_notify);
         assert_eq!(cfg.client_close_action, "wait");
     }
 
@@ -1773,7 +1767,9 @@ mod tests {
             "ff_time_aram": "08:00",
             "ff_time_mayhem": "08:00",
             "ff_kill_diff_threshold": 0,
-            "ff_cooldown_reminder": false,
+            "ff_cooldown_reminder": true,
+            "ff_copy_clipboard": true,
+            "ff_desktop_notify": true,
             "close_to_tray": true,
             "auto_start": false,
             "aram_profile": [],
@@ -1788,9 +1784,7 @@ mod tests {
         assert_eq!(cfg.mayhem_settings.friend_trade_policy, "manual");
         assert!(cfg.chat_on_accept_teammate);
         assert!(cfg.chat_on_teammate_accept_mine);
-        assert!(!cfg.ff_copy_clipboard);
         assert!(cfg.ff_play_sound);
-        assert!(!cfg.ff_desktop_notify);
         assert_eq!(cfg.client_close_action, "wait");
     }
 
