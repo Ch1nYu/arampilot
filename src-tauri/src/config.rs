@@ -1031,6 +1031,10 @@ fn fnv1a(text: &str) -> u32 {
 
 /// How many snapshots are kept per account prefix; older ones rotate out.
 pub const KEEP_CONFIG_BACKUPS: usize = 20;
+/// Daily snapshots use their own prefix, so they never rotate out the
+/// before-edit backups above; one week of them is kept.
+pub const DAILY_BACKUP_PREFIX: &str = "auto";
+pub const KEEP_DAILY_BACKUPS: usize = 7;
 
 /// Folder name inside `%APPDATA%` that holds `config.json`, `backups/` and the logs.
 const DATA_DIR_NAME: &str = "ARAMPilot";
@@ -1110,6 +1114,43 @@ pub fn write_config_backup(
     fs::write(&path, contents).map_err(|e| e.to_string())?;
     prune_backups(&backups, prefix, KEEP_CONFIG_BACKUPS);
     Ok(path)
+}
+
+/// Write a daily snapshot unless the newest one is younger than `min_age`.
+///
+/// Before-edit backups only happen on bulk edits, so without this a ranking
+/// tweaked by hand for weeks had no copy at all (2026-12: newest was 11-11).
+/// Returns the path written, or `None` when a recent snapshot already exists.
+pub fn write_daily_backup_if_due(
+    dir: &Path,
+    stamp: &str,
+    contents: &str,
+    min_age: std::time::Duration,
+) -> Result<Option<PathBuf>, String> {
+    let marker = format!("config-{}-", DAILY_BACKUP_PREFIX);
+    let newest = fs::read_dir(dir.join("backups"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with(&marker) && n.ends_with(".json"))
+        })
+        .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok())
+        .max();
+    let recent = newest
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < min_age);
+    if recent {
+        return Ok(None);
+    }
+    let backups = dir.join("backups");
+    fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
+    let path = backups.join(backup_file_name(DAILY_BACKUP_PREFIX, stamp, "daily"));
+    fs::write(&path, contents).map_err(|e| e.to_string())?;
+    prune_backups(&backups, DAILY_BACKUP_PREFIX, KEEP_DAILY_BACKUPS);
+    Ok(Some(path))
 }
 
 /// Drop the oldest snapshots of `prefix` so at most `keep` remain.
@@ -2201,6 +2242,34 @@ mod tests {
         assert!(last.exists(), "the newest snapshot is the one kept");
 
         let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[test]
+    fn test_daily_backup_once_per_period_and_separate_rotation() {
+        let dir = temp_case("daily_backup");
+        let day = std::time::Duration::from_secs(20 * 3600);
+        // Ten before-edit backups that daily snapshots must never rotate out.
+        for i in 0..10 {
+            write_config_backup(&dir, "default", &format!("20261101-00{:02}00", i), "pk-apply", "{}").unwrap();
+        }
+        let first = write_daily_backup_if_due(&dir, "20261221-090000", "{}", day).unwrap();
+        assert!(first.is_some(), "no daily snapshot yet: write one");
+        assert_eq!(
+            write_daily_backup_if_due(&dir, "20261221-100000", "{}", day).unwrap(),
+            None,
+            "a snapshot from earlier today is enough"
+        );
+        // Zero minimum age: every call is due; only the newest week survives.
+        for i in 0..9 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let stamp = format!("20261222-00{:02}00", i);
+            assert!(write_daily_backup_if_due(&dir, &stamp, "{}", std::time::Duration::ZERO).unwrap().is_some());
+        }
+        let list = list_config_backups(&dir);
+        let daily = list.iter().filter(|b| b.reason == "daily").count();
+        assert_eq!(daily, KEEP_DAILY_BACKUPS);
+        assert_eq!(list.iter().filter(|b| b.reason == "pk-apply").count(), 10);
+        assert_eq!(list[0].stamp, "20261222-000800", "newest first");
     }
 
     #[test]

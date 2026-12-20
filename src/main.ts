@@ -18,6 +18,7 @@ import { captureLive, normalizeSaves } from "./rankingSaves";
 import { initRankingSaveBar, renderRankingSaveBar, toProfileItemConfig } from "./rankingSaveBar";
 import { initUpdaterUi } from "./updaterUi";
 import { initSettingsData, onSettingsShown } from "./settingsData";
+import { startDailyBackups } from "./backup";
 import {
   applyAssistPayload, effectiveSecondarySpell, handleChampSelectLiveUI, initOverview, lastChampSelectData,
   overviewMyChampId, renderOverviewColumns, resetOverviewMiniCards, setChampUiState,
@@ -866,6 +867,7 @@ async function initLcuBackend() {
   } catch (err) {
     console.warn("Could not load app config, using defaults:", err);
   }
+  startDailyBackups();
 
   // 3. Check initial connection & sync live state
   await pollLiveOverviewStatus(true);

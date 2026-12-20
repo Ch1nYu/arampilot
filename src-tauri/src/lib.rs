@@ -626,10 +626,7 @@ async fn backup_config_snapshot(
     reason: String,
     stamp: Option<String>,
 ) -> Result<String, String> {
-    let json = {
-        let cfg = state.read().await;
-        serde_json::to_string_pretty(&*cfg).map_err(|e| e.to_string())?
-    };
+    let json = live_config_json_for_backup(&state).await?;
     // The frontend sends its local time; fall back to the UTC stamp if it is malformed.
     let stamp = stamp
         .filter(|s| config::is_backup_stamp(s))
@@ -642,6 +639,36 @@ async fn backup_config_snapshot(
         &json,
     )?;
     Ok(path.display().to_string())
+}
+
+/// The live config as backup text. Refused while the file could not be loaded:
+/// memory then holds defaults, and backing them up would rotate real copies out.
+async fn live_config_json_for_backup(state: &State<'_, SharedConfig>) -> Result<String, String> {
+    if ConfigManager::new().load_failed() {
+        return Err(config::LOAD_FAILED_SAVE_REFUSED.to_string());
+    }
+    let cfg = state.read().await;
+    serde_json::to_string_pretty(&*cfg).map_err(|e| e.to_string())
+}
+
+/// Daily snapshot into `backups/`, at most one per ~day; the page calls it on
+/// start and every few hours. Returns the written path, or `None` if not due.
+#[tauri::command]
+async fn daily_config_backup(
+    state: State<'_, SharedConfig>,
+    stamp: Option<String>,
+) -> Result<Option<String>, String> {
+    let json = live_config_json_for_backup(&state).await?;
+    let stamp = stamp
+        .filter(|s| config::is_backup_stamp(s))
+        .unwrap_or_else(config::backup_timestamp_now);
+    let written = config::write_daily_backup_if_due(
+        &config::app_data_dir(),
+        &stamp,
+        &json,
+        std::time::Duration::from_secs(20 * 3600),
+    )?;
+    Ok(written.map(|p| p.display().to_string()))
 }
 
 #[tauri::command]
@@ -2239,6 +2266,7 @@ pub fn run() {
             save_app_config,
             get_active_account,
             backup_config_snapshot,
+            daily_config_backup,
             swap_bench_champion,
             pick_champion_card,
             accept_trade_request,
