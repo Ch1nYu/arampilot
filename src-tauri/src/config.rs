@@ -1676,8 +1676,7 @@ mod tests {
         assert!(!legacy.update_prerelease);
         assert!(legacy.auto_start);
 
-        let mut cfg = AppConfig::default();
-        cfg.update_prerelease = true;
+        let cfg = AppConfig { update_prerelease: true, ..Default::default() };
         let json = serde_json::to_string(&cfg).unwrap();
         let back: AppConfig = serde_json::from_str(&json).unwrap();
         assert!(back.update_prerelease);
