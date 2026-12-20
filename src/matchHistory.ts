@@ -467,6 +467,37 @@ let matchCards = new Map<string, MatchCard>();
 let renderedChampFilter: number | null = null;
 let matchListHeadingHtml = "";
 let matchListHeading: Element[] = [];
+/** Card of the newest game shown, the one opened on its own. */
+let newestCard: HTMLDetailsElement | null = null;
+/** Cards the user opened or folded during this visit of the page; a new game leaves them alone. */
+let touchedCards = new WeakSet<HTMLDetailsElement>();
+
+/**
+ * Whether a match card is open after a refresh. A new card (or a fresh list) opens only if it is the newest;
+ * when a newer game arrives, the card that was newest folds back unless the user toggled it; every other
+ * card keeps the user's choice.
+ */
+export function matchCardOpen(card: {
+  isNewest: boolean;
+  fresh: boolean;
+  wasOpen: boolean;
+  wasNewest: boolean;
+  touched: boolean;
+}): boolean {
+  if (card.fresh) return card.isNewest;
+  if (card.isNewest && !card.wasNewest) return true;
+  if (card.wasNewest && !card.isNewest && !card.touched) return false;
+  return card.wasOpen;
+}
+
+/** Back to the default: only the newest game open. Runs whenever the 紀錄 page is opened. */
+function foldToNewest() {
+  touchedCards = new WeakSet();
+  for (const { element } of matchCards.values()) {
+    const open = element === newestCard;
+    if (element.open !== open) element.open = open;
+  }
+}
 
 function renderMatchListHeading(box: HTMLElement, html: string) {
   if (html === matchListHeadingHtml) return;
@@ -492,6 +523,7 @@ function renderMatchList() {
   // Retain the details nodes so a refresh cannot restart an unchanged card's animation or reset its disclosure state.
   const nextCards = new Map<string, MatchCard>();
   const occurrences = new Map<string, number>();
+  let nextNewest: HTMLDetailsElement | null = null;
   for (const [index, record] of shown.entries()) {
     const identity = JSON.stringify([record.date, record.time, record.gameId]);
     const occurrence = occurrences.get(identity) ?? 0;
@@ -500,7 +532,16 @@ function renderMatchList() {
     const current = matchCards.get(key);
     const element = current?.element ?? document.createElement("details");
     if (!current) element.className = "match";
-    if (!current || renderedChampFilter !== champFilter) element.open = index === shown.length - 1;
+    const isNewest = index === shown.length - 1;
+    if (isNewest) nextNewest = element;
+    const open = matchCardOpen({
+      isNewest,
+      fresh: !current || renderedChampFilter !== champFilter,
+      wasOpen: element.open,
+      wasNewest: element === newestCard,
+      touched: touchedCards.has(element),
+    });
+    if (element.open !== open) element.open = open;
 
     const recordSnapshot = JSON.stringify(record);
     if (current?.recordSnapshot === recordSnapshot && current.itemNames === lastItemNames) {
@@ -524,6 +565,7 @@ function renderMatchList() {
     else box.insertBefore(element, nextSibling);
   }
   matchCards = nextCards;
+  newestCard = nextNewest;
   renderedChampFilter = champFilter;
 }
 
@@ -653,10 +695,15 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
     }
   });
   document.getElementById("matchList")?.addEventListener("click", (e) => {
-    if ((e.target as HTMLElement).closest("[data-clear-filter]")) {
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-clear-filter]")) {
       champFilter = null;
       renderMatchList();
+      return;
     }
+    // A click (or Enter/Space) on a card's own summary is the user choosing that card's state.
+    const card = target.closest("summary")?.parentElement;
+    if (card instanceof HTMLDetailsElement && card.classList.contains("match")) touchedCards.add(card);
   });
 
   // The nav item and the overview's 查看完整紀錄 link both open this page.
@@ -664,6 +711,7 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
     const target = e.target as HTMLElement | null;
     const trigger = target?.closest<HTMLElement>('[data-go="log"]');
     if (!trigger) return;
+    foldToNewest();
     const requested = trigger.dataset.logView;
     if (requested === "exec" || requested === "matches" || requested === "champs") {
       setLogView(requested);
