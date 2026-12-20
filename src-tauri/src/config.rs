@@ -1826,6 +1826,24 @@ mod tests {
     }
 
     #[test]
+    fn test_export_format_fields_are_ignored_on_import() {
+        // Exports carry format / schema_version / app_version / exported_at
+        // at the top level (docs/config-format.md); the config itself loads as is.
+        let json = r#"{
+            "format": "arampilot-config",
+            "schema_version": 1,
+            "app_version": "0.7.2",
+            "exported_at": "2026-12-21T00:00:00.000Z",
+            "accept_delay_sec": 3.5,
+            "aram_profile": [{ "id": 81, "name": "伊澤瑞爾", "tier": "本命", "flag": "", "elo": 1600.0, "matches": 4 }]
+        }"#;
+        let cfg = parse_config(json).expect("an export file parses as a config");
+        assert_eq!(cfg.accept_delay_sec, 3.5);
+        assert_eq!(cfg.aram_profile[0].elo, Some(1600.0));
+        assert_eq!(cfg.aram_profile[0].matches, Some(4));
+    }
+
+    #[test]
     fn test_ranking_saves_roundtrip_and_old_files_load_without_them() {
         let mut cfg = AppConfig {
             active_ranking_save: "rs-a".to_string(),

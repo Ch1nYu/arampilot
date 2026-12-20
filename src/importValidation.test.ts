@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateImportedConfig } from "./importValidation";
+import { CONFIG_SCHEMA_VERSION, toExportFile, validateImportedConfig } from "./importValidation";
 
 const TIERS = ["本命", "愛角", "順手", "勉強", "封印", "未分類"];
 const FLAGS = ["", "lock", "give", "nograb"];
@@ -42,5 +42,22 @@ describe("validateImportedConfig", () => {
     expect(check(null)).not.toBeNull();
     expect(check([1, 2])).not.toBeNull();
     expect(check("x")).not.toBeNull();
+  });
+  it("round-trips its own export file and still takes files without a version", () => {
+    const cfg = { aram_profile: [{ id: 81, tier: "本命", flag: "" }], chat_messages: ["謝啦"] };
+    const file = toExportFile(cfg, "0.7.2", new Date("2026-12-21T00:00:00Z"));
+    expect(file).toMatchObject({ format: "arampilot-config", schema_version: CONFIG_SCHEMA_VERSION, app_version: "0.7.2" });
+    expect(file.aram_profile).toEqual(cfg.aram_profile);
+    expect(check(JSON.parse(JSON.stringify(file)))).toBeNull();
+    expect(check(cfg)).toBeNull();
+  });
+
+  it("rejects files from a newer format or another program", () => {
+    const base = { aram_profile: [{ id: 81 }] };
+    expect(check({ ...base, schema_version: CONFIG_SCHEMA_VERSION + 1 })).toMatch(/較新/);
+    expect(check({ ...base, schema_version: 0 })).toMatch(/版本/);
+    expect(check({ ...base, schema_version: "1" })).toMatch(/版本/);
+    expect(check({ ...base, format: "other-app" })).toMatch(/不是/);
+    expect(check({ ...base, ranking_saves: {} })).toMatch(/排序存檔/);
   });
 });
