@@ -16,6 +16,7 @@ import { escapeHtml, img } from "./html";
 import { addLog } from "./logs";
 import { state } from "./state";
 import { calculateScores, FLAG_ICON, FLAG_NAME, FLAGS, TIERS, UNRANKED_BASELINE_SCORE } from "./tiers";
+import { dropSlot, edgeScrollSpeed, moveChampion, type ChipBox, type DropSlot } from "./tierDrag";
 import type { ChampionMasteryItem, TierChampion } from "./types";
 
 /** Hooks that stay in main.ts and are handed over by the two init calls. */
@@ -25,6 +26,13 @@ export interface HeroPageDeps {
 let deps: HeroPageDeps;
 
 /* ---------- Champions & Tiers Data ---------- */
+
+function chipHtml(c: TierChampion, score: number | null | undefined): string {
+  const flag = FLAG_NAME[c.f];
+  const tip = `${c.n}${flag ? `（${flag}）` : ""} · 右鍵設定標記`;
+  const mark = flag ? `<i class="fl" aria-label="${flag}">${FLAG_ICON[c.f]}</i>` : "";
+  return `<div class="chip" data-id="${c.id}" title="${escapeHtml(tip)}"><span class="av">${img(c.id, c.n)}${mark}</span><span class="nm">${escapeHtml(c.n)}</span><span class="sc">${score ?? "—"}</span></div>`;
+}
 
 export function renderTiers() {
   const list = state.profileList;
@@ -36,20 +44,14 @@ export function renderTiers() {
     ([t, hi, lo]) => `
     <div class="tier" data-t="${t}">
       <div class="tier-label">${t}${hi != null ? `<small>${lo}–${hi}</small>` : ""}</div>
-      <div class="tier-drop" data-t="${t}">
-        ${list
-          .filter((c) => c.t === t)
-          .map((c) => `
-          <div class="chip" draggable="true" data-id="${c.id}" title="${c.f ? FLAG_NAME[c.f] : "點圖示切換標記"}">
-            ${img(c.id, c.n)}
-            <span>${escapeHtml(c.n)}</span>
-            <span class="sc">${sc[c.id] ?? "—"}</span>
-            <span class="fl ${c.f ? "set" : ""}" data-flag>${FLAG_ICON[c.f] || "🔒"}</span>
-          </div>`)
-          .join("")}
-      </div>
+      <div class="tier-drop" data-t="${t}">${list
+        .filter((c) => c.t === t)
+        .map((c) => chipHtml(c, sc[c.id]))
+        .join("")}</div>
     </div>`
   ).join("");
+  // A re-render in the middle of a drag (icons refreshed, client names loaded) keeps the dragged chip dimmed.
+  if (drag?.ghost) container.querySelector(`.chip[data-id="${drag.id}"]`)?.classList.add("dragging");
 
   applySearch();
   renderTradeSim();
@@ -67,73 +69,275 @@ function applySearch() {
     });
 }
 
+/* ---------- Tier board drag ---------- */
+// Pointer events instead of HTML5 drag and drop: the native drag loop on Windows swallows the mouse wheel
+// and only fires `dragover` every few frames. Here the wheel scrolls as usual, the page scrolls by itself
+// near the top and bottom edges, and all visual work runs once per animation frame with transforms only.
+
+/** Pixels the pointer must travel before a press becomes a drag (a plain click stays a click). */
+const DRAG_THRESHOLD = 4;
+/** `.tier-drop` gap in CSS; drops between two chips aim at the middle of the gap. */
+const CHIP_GAP = 6;
+
+interface ChipDrag {
+  id: number;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+  chip: HTMLElement;
+  /** Set once the press passed the threshold; until then nothing on screen changes. */
+  ghost: HTMLElement | null;
+  mark: HTMLElement | null;
+  scroller: HTMLElement | null;
+  zone: HTMLElement | null;
+  slot: DropSlot | null;
+  frame: number;
+}
+let drag: ChipDrag | null = null;
+
+function scheduleDragFrame() {
+  if (drag?.ghost && !drag.frame) drag.frame = requestAnimationFrame(dragFrame);
+}
+
+function dragFrame() {
+  const d = drag;
+  if (!d?.ghost) return;
+  d.frame = 0;
+  d.ghost.style.transform = `translate3d(${d.x - d.offsetX}px, ${d.y - d.offsetY}px, 0)`;
+  if (d.scroller) {
+    const r = d.scroller.getBoundingClientRect();
+    const speed = edgeScrollSpeed(d.y, r.top, r.bottom);
+    const before = d.scroller.scrollTop;
+    if (speed) d.scroller.scrollTop = before + speed;
+    // Keep scrolling while the pointer rests in the edge band and the page can still move.
+    if (d.scroller.scrollTop !== before) scheduleDragFrame();
+  }
+  updateDropTarget(d);
+}
+
+/** Find the tier and slot under the pointer, then move the highlight and the insertion bar there. */
+function updateDropTarget(d: ChipDrag) {
+  const zone = (document.elementFromPoint(d.x, d.y) as HTMLElement | null)?.closest<HTMLElement>(".tier-drop") ?? null;
+  if (zone !== d.zone) {
+    d.zone?.classList.remove("over");
+    zone?.classList.add("over");
+    d.zone = zone;
+  }
+  if (!zone) {
+    d.slot = null;
+    if (d.mark) d.mark.hidden = true;
+    return;
+  }
+  const boxes: ChipBox[] = [];
+  zone.querySelectorAll<HTMLElement>(".chip").forEach((chip) => {
+    const id = Number(chip.dataset.id);
+    if (id === d.id) return;
+    const r = chip.getBoundingClientRect();
+    boxes.push({ id, left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+  });
+  const zr = zone.getBoundingClientRect();
+  d.slot = dropSlot(boxes, d.x, d.y, CHIP_GAP, zr.left + CHIP_GAP, zr.top + CHIP_GAP);
+  if (d.mark) {
+    d.mark.hidden = false;
+    d.mark.style.transform = `translate3d(${Math.round(d.slot.markX - 1)}px, ${Math.round(d.slot.markTop)}px, 0)`;
+  }
+}
+
+function startDrag(d: ChipDrag) {
+  const r = d.chip.getBoundingClientRect();
+  const ghost = d.chip.cloneNode(true) as HTMLElement;
+  ghost.classList.add("chip-ghost");
+  ghost.classList.remove("hide");
+  ghost.removeAttribute("title");
+  ghost.style.width = `${r.width}px`;
+  const mark = document.createElement("div");
+  mark.className = "drop-mark";
+  mark.hidden = true;
+  mark.style.height = `${r.height}px`;
+  document.body.append(ghost, mark);
+  d.ghost = ghost;
+  d.mark = mark;
+  d.scroller = d.chip.closest<HTMLElement>(".content");
+  d.scroller?.addEventListener("scroll", scheduleDragFrame, { passive: true });
+  d.chip.classList.add("dragging");
+  document.body.classList.add("chip-dragging");
+  closeFlagMenu();
+}
+
+/** Tear down the drag; with `commit`, apply the drop the pointer is over. */
+function endDrag(commit: boolean) {
+  const d = drag;
+  if (!d) return;
+  drag = null;
+  window.removeEventListener("pointermove", onDragMove);
+  window.removeEventListener("pointerup", onDragUp);
+  window.removeEventListener("pointercancel", onDragCancel);
+  window.removeEventListener("keydown", onDragKey);
+  window.removeEventListener("blur", onDragCancel);
+  if (!d.ghost) return;
+  if (d.frame) cancelAnimationFrame(d.frame);
+  d.scroller?.removeEventListener("scroll", scheduleDragFrame);
+  d.ghost.remove();
+  d.mark?.remove();
+  d.zone?.classList.remove("over");
+  document.body.classList.remove("chip-dragging");
+  const tier = d.zone?.dataset.t;
+  if (commit && tier && d.slot && moveChampion(state.profileList, d.id, tier, d.slot.beforeId)) {
+    renderTiers();
+    deps.debouncedSaveConfig();
+  } else {
+    document.querySelector(`#tiers .chip[data-id="${d.id}"]`)?.classList.remove("dragging");
+  }
+}
+
+function onDragMove(e: PointerEvent) {
+  const d = drag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  d.x = e.clientX;
+  d.y = e.clientY;
+  if (!d.ghost) {
+    if (Math.hypot(d.x - d.startX, d.y - d.startY) < DRAG_THRESHOLD) return;
+    startDrag(d);
+  }
+  scheduleDragFrame();
+}
+
+function onDragUp(e: PointerEvent) {
+  const d = drag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  if (d.ghost) {
+    d.x = e.clientX;
+    d.y = e.clientY;
+    updateDropTarget(d);
+  }
+  endDrag(true);
+}
+
+function onDragCancel() {
+  endDrag(false);
+}
+
+function onDragKey(e: KeyboardEvent) {
+  if (e.key === "Escape") endDrag(false);
+}
+
+/* ---------- Flag menu (right click on a chip) ---------- */
+
+let flagMenu: HTMLElement | null = null;
+let flagMenuChampion: number | null = null;
+
+function closeFlagMenu() {
+  if (!flagMenu || flagMenu.hidden) return;
+  flagMenu.hidden = true;
+  flagMenuChampion = null;
+}
+
+function setChampionFlag(id: number, flag: string) {
+  const champion = state.profileList.find((x) => x.id === id);
+  if (!champion || champion.f === flag) return;
+  champion.f = flag;
+  renderTiers();
+  deps.debouncedSaveConfig();
+}
+
+function ensureFlagMenu(): HTMLElement {
+  if (flagMenu) return flagMenu;
+  const menu = document.createElement("div");
+  menu.className = "chip-menu";
+  menu.setAttribute("role", "menu");
+  menu.hidden = true;
+  menu.innerHTML = `<div class="chip-menu-title"></div>${FLAGS.map(
+    (f) => `<button type="button" role="menuitemradio" data-f="${f}">${f ? `${FLAG_ICON[f]} ${FLAG_NAME[f]}` : "不標記"}</button>`
+  ).join("")}`;
+  menu.addEventListener("click", (e) => {
+    const item = (e.target as HTMLElement).closest<HTMLElement>("[data-f]");
+    if (!item || flagMenuChampion == null) return;
+    const id = flagMenuChampion;
+    closeFlagMenu();
+    setChampionFlag(id, item.dataset.f ?? "");
+  });
+  menu.addEventListener("keydown", (e) => {
+    const items = [...menu.querySelectorAll<HTMLButtonElement>("[data-f]")];
+    const at = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : items.length - 1;
+      items[(at + step) % items.length]?.focus();
+    } else if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      closeFlagMenu();
+    }
+  });
+  document.body.append(menu);
+  // Any press elsewhere, a scroll or losing the window closes it.
+  document.addEventListener("pointerdown", (e) => {
+    if (!menu.contains(e.target as Node)) closeFlagMenu();
+  });
+  document.querySelector(".content")?.addEventListener("scroll", closeFlagMenu, { passive: true });
+  window.addEventListener("blur", closeFlagMenu);
+  window.addEventListener("resize", closeFlagMenu);
+  flagMenu = menu;
+  return menu;
+}
+
+function openFlagMenu(id: number, x: number, y: number) {
+  const champion = state.profileList.find((c) => c.id === id);
+  if (!champion) return;
+  const menu = ensureFlagMenu();
+  flagMenuChampion = id;
+  menu.querySelector(".chip-menu-title")!.textContent = champion.n;
+  menu.querySelectorAll<HTMLElement>("[data-f]").forEach((item) => {
+    item.setAttribute("aria-checked", String(item.dataset.f === champion.f));
+  });
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  const left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8));
+  const top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8));
+  menu.style.transform = `translate(${left}px, ${top}px)`;
+  menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+}
+
 /** Register the tier board listeners; called where the section used to run. */
 export function initTierBoard(d: HeroPageDeps) {
   deps = d;
-  let dragId: number | null = null;
   const tiersContainer = document.getElementById("tiers");
-  tiersContainer?.addEventListener("dragstart", (e) => {
-    const chip = (e.target as HTMLElement).closest(".chip") as HTMLElement | null;
+  tiersContainer?.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || drag) return;
+    const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
     if (!chip) return;
-    dragId = +chip.dataset.id!;
-    // WebView2 needs a payload before it fires `dragover`/`drop` reliably.
-    e.dataTransfer?.setData("text/plain", String(dragId));
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-    chip.classList.add("dragging");
+    const r = chip.getBoundingClientRect();
+    drag = {
+      id: Number(chip.dataset.id),
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      offsetX: e.clientX - r.left,
+      offsetY: e.clientY - r.top,
+      chip,
+      ghost: null,
+      mark: null,
+      scroller: null,
+      zone: null,
+      slot: null,
+      frame: 0,
+    };
+    window.addEventListener("pointermove", onDragMove);
+    window.addEventListener("pointerup", onDragUp);
+    window.addEventListener("pointercancel", onDragCancel);
+    window.addEventListener("keydown", onDragKey);
+    window.addEventListener("blur", onDragCancel);
   });
-  tiersContainer?.addEventListener("dragend", () => {
-    dragId = null;
-    renderTiers();
-    deps.debouncedSaveConfig();
-  });
-  tiersContainer?.addEventListener("dragover", (e) => {
-    const dropZone = (e.target as HTMLElement).closest(".tier-drop") as HTMLElement | null;
-    // Only our own chip drags are droppable; stray text / file drags are ignored.
-    if (!dropZone || dragId == null) return;
+  tiersContainer?.addEventListener("contextmenu", (e) => {
+    const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
+    if (!chip || drag?.ghost) return;
     e.preventDefault();
-    tiersContainer.querySelectorAll(".over").forEach((x) => x !== dropZone && x.classList.remove("over"));
-    dropZone.classList.add("over");
-  });
-  tiersContainer?.addEventListener("drop", (e) => {
-    const dropZone = (e.target as HTMLElement).closest(".tier-drop") as HTMLElement | null;
-    if (!dropZone || dragId == null) return;
-    e.preventDefault();
-
-    const targetChip = (e.target as HTMLElement).closest(".chip") as HTMLElement | null;
-    // Dropping a chip onto itself must be a no-op instead of jumping to the tier end.
-    if (targetChip && +targetChip.dataset.id! === dragId) return;
-
-    const list = state.profileList;
-    const fromIdx = list.findIndex((c) => c.id === dragId);
-    if (fromIdx < 0) return;
-    const [targetItem] = list.splice(fromIdx, 1);
-    targetItem.t = dropZone.dataset.t!;
-
-    let insertIdx = list.length;
-    if (targetChip) {
-      const r = targetChip.getBoundingClientRect();
-      const after = e.clientX > r.left + r.width / 2;
-      insertIdx = list.findIndex((c) => c.id === +targetChip.dataset.id!) + (after ? 1 : 0);
-    } else {
-      const lastInTier = list.map((c) => c.t).lastIndexOf(targetItem.t);
-      if (lastInTier >= 0) insertIdx = lastInTier + 1;
-    }
-
-    list.splice(insertIdx, 0, targetItem);
-    // renderTiers() detaches the dragged chip, so its dragend never reaches us.
-    dragId = null;
-    renderTiers();
-    deps.debouncedSaveConfig();
-  });
-  tiersContainer?.addEventListener("click", (e) => {
-    const flagBtn = (e.target as HTMLElement).closest("[data-flag]");
-    if (!flagBtn) return;
-    const chip = flagBtn.closest(".chip") as HTMLElement;
-    const champion = state.profileList.find((x) => x.id === +chip.dataset.id!);
-    if (!champion) return;
-    champion.f = FLAGS[(FLAGS.indexOf(champion.f) + 1) % FLAGS.length];
-    renderTiers();
-    deps.debouncedSaveConfig();
+    openFlagMenu(Number(chip.dataset.id), e.clientX, e.clientY);
   });
   document.getElementById("search")?.addEventListener("input", applySearch);
 }
