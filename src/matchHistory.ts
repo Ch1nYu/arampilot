@@ -330,12 +330,12 @@ function personalCardHtml(
   return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt=""><div class="me-body"><div class="me-line">${line}</div><div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span></div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div><div class="me-icons">${iconGroups}</div></div></div>`;
 }
 
-/** Body of one `<details class="match">`: the log alone, or the two tables plus the folded log. */
 /** One muted line naming the ranking save the game was played with; "" for older records. */
 function rankingSaveNoteHtml(r: MatchRecord): string {
   return r.rankingSave ? `<div class="match-save">排序存檔：${escapeHtml(r.rankingSave)}</div>` : "";
 }
 
+/** Body of one `<details class="match">`: the log alone, or the two tables plus the folded log. */
 function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames): string {
   const log = `<div class="log">${logLinesHtml(r.log)}</div>`;
   const detail = r.detail;
