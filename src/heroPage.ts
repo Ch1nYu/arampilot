@@ -9,6 +9,7 @@ import {
   syncBattlePool,
   syncFlashPool,
 } from "./battle";
+import { matchesChampion } from "./championSearch";
 import { confirmDialog } from "./dialogs";
 import { activeSegValue, stepperValue } from "./formControls";
 import { escapeHtml, img } from "./html";
@@ -55,11 +56,15 @@ export function renderTiers() {
 }
 
 function applySearch() {
-  const q = (document.getElementById("search") as HTMLInputElement)?.value.trim() || "";
+  const q = (document.getElementById("search") as HTMLInputElement)?.value || "";
+  const names = new Map(state.profileList.map((c) => [c.id, c.n]));
   document
     .getElementById("tiers")
-    ?.querySelectorAll(".chip")
-    .forEach((c) => c.classList.toggle("hide", Boolean(q && !c.textContent?.includes(q))));
+    ?.querySelectorAll<HTMLElement>(".chip")
+    .forEach((chip) => {
+      const id = Number(chip.dataset.id);
+      chip.classList.toggle("hide", !matchesChampion(q, id, names.get(id) ?? ""));
+    });
 }
 
 /** Register the tier board listeners; called where the section used to run. */

@@ -494,6 +494,8 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 /* tiers */
 .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+/* The hint clears while the box has focus and comes back on blur when the box is still empty. */
+#search:focus::placeholder { color: transparent; }
 .legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; margin-left: auto; }
 .tier { display: flex; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; background: var(--panel); min-height: 60px; position: relative; }
 .tier-label { width: 74px; flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: var(--head); font-size: 15px; font-weight: 700; border-right: 1px solid var(--line); gap: 2px; letter-spacing: .02em; }
