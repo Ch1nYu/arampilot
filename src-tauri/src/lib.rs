@@ -1084,6 +1084,7 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
         return;
     }
     let (app, lcu) = (app.clone(), Arc::clone(lcu));
+    SAVE_BACKFILL_PENDING.store(true, std::sync::atomic::Ordering::SeqCst);
     spawn(async move {
         for wait_secs in [10, 60, 180] {
             tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
@@ -1094,9 +1095,10 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
                 .iter()
                 .any(|r| r.game_id == record.game_id && match_history::needs_detail(r));
             if resolved {
-                return;
+                break;
             }
         }
+        SAVE_BACKFILL_PENDING.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 
@@ -1111,20 +1113,25 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     let records = match_history::read_records(&path);
     let mut wanted: Vec<i64> = records
         .iter()
-        .filter(|record| match_history::needs_detail(record))
+        .filter(|record| match_history::needs_detail(record) && !backfill_gave_up(record.game_id))
         .filter_map(|record| record.game_id)
         .collect();
-    let unknown = records
-        .iter()
-        .any(|r| r.result == match_history::MatchResult::Unknown && r.game_id.is_some());
-    let unowned = records.iter().any(match_history::needs_owner);
-    if wanted.is_empty() && !unknown && !unowned {
+    if !records.iter().any(wants_backfill) {
         return false;
     }
     let Some(list) = lcu.fetch_match_history().await else {
         return false;
     };
     let listed = match_history::listed_game_ids(&list);
+    if let Ok(mut gave_up) = BACKFILL_GAVE_UP.lock() {
+        gave_up.extend(
+            records
+                .iter()
+                .filter(|r| match_history::needs_detail(r) || r.result == match_history::MatchResult::Unknown)
+                .filter_map(|r| r.game_id)
+                .filter(|id| match_history::left_match_list(*id, &listed)),
+        );
+    }
     let summoner = lcu.fetch_current_summoner().await;
     let current_puuid = summoner
         .as_ref()
@@ -1176,6 +1183,27 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
 
 /// Set while a page-open backfill runs, so reopening the page does not stack them.
 static BACKFILL_RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set while `save_match_record` retries the backfill for the game that just
+/// ended: a page reload then must not send the same LCU requests again (the
+/// reload fires right at EndOfGame, while the client heads back to the lobby).
+static SAVE_BACKFILL_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Games the client no longer lists ([`match_history::left_match_list`]): their
+/// result and detail can never be filled, so they stop triggering backfills.
+/// In memory only: a restart tries each of them once more.
+static BACKFILL_GAVE_UP: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn backfill_gave_up(game_id: Option<i64>) -> bool {
+    game_id.is_some_and(|id| BACKFILL_GAVE_UP.lock().is_ok_and(|set| set.contains(&id)))
+}
+
+/// Whether a record still waits for something the client's match history can give.
+fn wants_backfill(record: &match_history::MatchRecord) -> bool {
+    match_history::needs_owner(record)
+        || ((match_history::needs_detail(record)
+            || (record.result == match_history::MatchResult::Unknown && record.game_id.is_some()))
+            && !backfill_gave_up(record.game_id))
+}
 
 /// Recorded games, oldest first, straight from the file. Results and per-game
 /// details the client now knows are filled in the background (each LCU request
@@ -1186,12 +1214,8 @@ async fn get_match_history(
     lcu: State<'_, SharedLcu>,
 ) -> Result<Vec<match_history::MatchRecord>, String> {
     let records = match_history::read_records(&match_history_path());
-    let wants_backfill = records.iter().any(|r| {
-        match_history::needs_detail(r)
-            || match_history::needs_owner(r)
-            || (r.result == match_history::MatchResult::Unknown && r.game_id.is_some())
-    });
-    if wants_backfill
+    if records.iter().any(wants_backfill)
+        && !SAVE_BACKFILL_PENDING.load(std::sync::atomic::Ordering::SeqCst)
         && BACKFILL_RUNNING
             .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
             .is_ok()

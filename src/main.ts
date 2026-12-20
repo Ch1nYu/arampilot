@@ -530,7 +530,9 @@ document.addEventListener("keydown", (e) => {
 
 /* ---------- Log Engine ---------- */
 initLogFilter();
-initMatchHistory(renderTiers);
+// The hero page no longer shows match stats (5034ff9), so a new record must
+// not rebuild its 170+ chips: no stats hook here.
+initMatchHistory();
 
 /* ---------- Overview Tiles ---------- */
 // Tiles were removed from the overview per user feedback (duplicated by the

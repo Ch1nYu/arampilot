@@ -611,7 +611,8 @@ export function setLogView(view: LogView): void {
 
 /**
  * Registers the 對戰 / 英雄戰績 / 執行紀錄 switch and the first load; called from main.ts.
- * `statsChanged` runs whenever the per-champion stats change (the hero page shows them).
+ * `statsChanged` runs whenever the per-champion stats change (optional hook; the
+ * hero page stopped showing them, so main.ts passes none).
  */
 export function initMatchHistory(statsChanged: () => void = () => {}) {
   onStatsChanged = statsChanged;
@@ -673,8 +674,11 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
     }
   });
 
+  // A record lands at EndOfGame and its detail ~10 s later, while the player
+  // heads back to the lobby: reload only when the page is on screen. Opening
+  // the page loads anyway (the nav handler above).
   listen("match-history-updated", () => {
-    void loadMatches();
+    if (document.getElementById("p-log")?.classList.contains("on")) void loadMatches();
   }).catch(() => {});
   void loadMatches();
 }

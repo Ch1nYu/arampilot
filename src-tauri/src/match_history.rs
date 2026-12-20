@@ -361,6 +361,13 @@ pub fn apply_match_history(records: &mut [MatchRecord], games: &serde_json::Valu
 
 /// Game ids of the client's recent match-history payload, read from the same
 /// JSON path as [`apply_match_history`]. Malformed payloads list no games.
+/// Whether `game_id` has dropped out of the client's match list for good: not
+/// listed, and older than every game that is. A game that just ended is newer
+/// than all of them (the list lags the end of the game), so it still counts.
+pub fn left_match_list(game_id: i64, listed: &std::collections::HashSet<i64>) -> bool {
+    !listed.contains(&game_id) && listed.iter().min().is_some_and(|&oldest| game_id < oldest)
+}
+
 pub fn listed_game_ids(list: &serde_json::Value) -> std::collections::HashSet<i64> {
     let games = list
         .get("games")
@@ -1416,4 +1423,13 @@ mod tests {
         let back: MatchRecord = serde_json::from_value(value).unwrap();
         assert_eq!(back, record);
     }
+    #[test]
+    fn test_left_match_list_only_for_games_older_than_the_list() {
+        let listed: std::collections::HashSet<i64> = [500, 510, 520].into_iter().collect();
+        assert!(left_match_list(400, &listed), "fell out of the last 20 games");
+        assert!(!left_match_list(510, &listed), "still listed");
+        assert!(!left_match_list(530, &listed), "just ended, not listed yet");
+        assert!(!left_match_list(400, &std::collections::HashSet::new()), "an empty list proves nothing");
+    }
+
 }
