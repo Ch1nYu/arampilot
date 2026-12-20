@@ -1,6 +1,6 @@
 [package]
 name = "tauri-app"
-version = "0.7.1"
+version = "0.7.2-rc.1"
 description = "League of Legends ARAM / Mayhem champ-select assistant (local LCU API only)"
 authors = ["Ch1nYu"]
 edition = "2024"
