@@ -16,6 +16,7 @@ describe("settingsFormat", () => {
 
   it("labels known backup reasons and falls back to the raw one", () => {
     expect(backupReasonLabel("before-restore")).toBe("還原備份前");
+    expect(backupReasonLabel("discard-ranking")).toBe("捨棄未儲存排序前");
     expect(backupReasonLabel("daily")).toBe("每日自動備份");
     expect(backupReasonLabel("manual")).toBe("手動備份");
     expect(backupReasonLabel("something-new")).toBe("something-new");
