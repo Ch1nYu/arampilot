@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chipHtml, dragTierIds, renderTiers, searchHits, stepHit } from "./heroPage";
 import { state } from "./state";
-import { beforeIdFor, cellPos, insertIndexAt, moveChampion, previewOrders, type TierGrid } from "./tierDrag";
+import { beforeIdFor, cardInsertIndex, cellPos, moveChampion, previewOrders, type TierGrid } from "./tierDrag";
 import { calculateScores } from "./tiers";
 import type { TierChampion } from "./types";
 
@@ -174,7 +174,7 @@ describe("search locates instead of filtering", () => {
     const ownSlot = ids.indexOf(15);
     const pos = cellPos(grid, ownSlot);
     const others = ids.filter((id) => id !== 15).length;
-    const index = insertIndexAt(grid, others, pos.x + 20, pos.y + 18);
+    const index = cardInsertIndex(grid, others, pos.x + 20, pos.y + 18, pos.x, pos.y, ownSlot);
     const target = { tier: "愛角", index };
     const orders = previewOrders([grid], 15, target);
     moveChampion(list, 15, "愛角", beforeIdFor(orders, target, 15));

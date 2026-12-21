@@ -11,13 +11,13 @@ import { editRanking } from "./rankingStore";
 import { state } from "./state";
 import {
   beforeIdFor,
+  cardInsertIndex,
   cellPos,
   cellShifts,
   edgeScrollSpeed,
   moveChampion,
   pickTier,
   previewOrders,
-  stableInsertIndex,
   tierOffsets,
   type DropTarget,
   type TierGrid,
@@ -346,6 +346,10 @@ function startDrag(d: ChipDrag) {
   // A menu opened from a chip describes the board before the drag.
   closeMenu(false);
   measure(d);
+  // The card starts in its own slot, so the first move is judged from there.
+  const home = d.grids.find((g) => g.ids.includes(d.id));
+  d.tier = home?.tier ?? null;
+  d.index = home ? home.ids.indexOf(d.id) : null;
   const r = d.chip.getBoundingClientRect();
   const ghost = d.chip.cloneNode(true) as HTMLElement;
   ghost.className = "chip chip-ghost";
@@ -406,7 +410,8 @@ function updateTarget(d: ChipDrag) {
     const g = d.grids[gi];
     const n = g.ids.filter((id) => id !== d.id).length;
     // The grid is drawn shifted by its row offset; compare in its own frame.
-    const index = stableInsertIndex(g, n, p.x, p.y - d.offsets[gi], d.tier === tier ? d.index : null);
+    const py = p.y - d.offsets[gi];
+    const index = cardInsertIndex(g, n, p.x, py, p.x - d.offsetX, py - d.offsetY, d.tier === tier ? d.index : null);
     target = { tier, index };
   }
   d.tier = tier;

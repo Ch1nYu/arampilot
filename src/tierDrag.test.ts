@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  beforeIdFor, cellShifts, edgeScrollSpeed, insertIndexAt, moveChampion, pickTier, previewOrders, rowsFor,
-  stableInsertIndex, tierOffsets, type TierGrid,
+  beforeIdFor, cardInsertIndex, cellShifts, edgeScrollSpeed, moveChampion, pickTier, previewOrders, rowsFor,
+  tierOffsets, type TierGrid,
 } from "./tierDrag";
 import type { TierChampion } from "./types";
 
@@ -25,32 +25,48 @@ const grid = (tier: string, ids: number[], top = 0, extra: Partial<TierGrid> = {
 });
 
 describe("insert index", () => {
-  const g = grid("本命", [1, 2, 3, 4, 5]);
-  // Cell centres: x 250 / 356 / 462; rows at y 10 and 52.
-  it("goes in front of the first cell whose centre is right of the pointer", () => {
-    expect(insertIndexAt(g, 5, 210, 20)).toBe(0);
-    expect(insertIndexAt(g, 5, 300, 20)).toBe(1);
-    expect(insertIndexAt(g, 5, 470, 20)).toBe(3);
-    expect(insertIndexAt(g, 5, 260, 60)).toBe(4);
+  // Six slots (the dragged card plus 5 others), 3 per row. Slot pitch is 106 x 42; a card takes a
+  // neighbour's slot once an edge passes that neighbour's middle: just over 56px across, 24px down.
+  const g = grid("本命", [1, 2, 3, 4, 5, 6]);
+  const n = 5;
+  /** Index for a card whose top-left is (cx, cy), held 80px in from its left edge. */
+  const at = (cx: number, cy: number, prev: number | null, gg = g, nn = n) =>
+    cardInsertIndex(gg, nn, cx + 80, cy + 18, cx, cy, prev);
+
+  it("stays put however the card is held, until an edge passes a neighbour's middle", () => {
+    // Slot 1 sits at (306, 10). Grabbing the right side no longer swaps on pickup.
+    expect(at(306, 10, 1)).toBe(1);
+    expect(at(306 + 55, 10, 1)).toBe(1);
+    expect(at(306 + 57, 10, 1)).toBe(2);
+    expect(at(306 - 55, 10, 1)).toBe(1);
+    expect(at(306 - 57, 10, 1)).toBe(0);
+    expect(at(306, 10 + 23, 1)).toBe(1);
+    expect(at(306, 10 + 25, 1)).toBe(4);
   });
 
-  it("clamps past the last cell and sends the label column to the end", () => {
-    expect(insertIndexAt(g, 5, 500, 60)).toBe(5);
-    expect(insertIndexAt(g, 5, 300, 400)).toBe(5);
-    expect(insertIndexAt(g, 5, 300, -50)).toBe(1);
-    expect(insertIndexAt(g, 5, 40, 20)).toBe(5);
-    expect(insertIndexAt({ ...g, collapsed: true }, 5, 260, 20)).toBe(5);
-    expect(insertIndexAt(grid("勉強", []), 0, 300, 20)).toBe(0);
+  it("goes two slots over only past the second neighbour's middle", () => {
+    expect(at(200 + 161, 10, 0)).toBe(1);
+    expect(at(200 + 163, 10, 0)).toBe(2);
   });
 
-  it("keeps the previous index near a boundary (hysteresis)", () => {
-    // 252 is just right of the first centre (250): raw index 1, but 0 is within 8px.
-    expect(insertIndexAt(g, 5, 252, 20)).toBe(1);
-    expect(stableInsertIndex(g, 5, 252, 20, 0)).toBe(0);
-    expect(stableInsertIndex(g, 5, 270, 20, 0)).toBe(1);
-    expect(stableInsertIndex(g, 5, 252, 20, null)).toBe(1);
-    // A stale index past the end is dropped.
-    expect(stableInsertIndex(g, 2, 252, 20, 4)).toBe(1);
+  it("does not flip back on a small move the other way", () => {
+    expect(at(306 + 52, 10, 2)).toBe(2);
+    expect(at(306 + 40, 10, 2)).toBe(1);
+  });
+
+  it("takes the nearest slot when it enters the tier", () => {
+    expect(at(355, 10, null)).toBe(1);
+    expect(at(360, 10, null)).toBe(2);
+    // A stale index past the end counts as entering.
+    expect(at(355, 10, 9)).toBe(1);
+  });
+
+  it("clamps past the last cell and sends the label column, bottom padding and folded tiers to the end", () => {
+    expect(at(500, 60, null)).toBe(5);
+    expect(cardInsertIndex(g, n, 40, 20, -40, 2, 1)).toBe(5);
+    expect(cardInsertIndex(g, n, 300, 400, 220, 382, 1)).toBe(5);
+    expect(at(306, 10, 1, { ...g, collapsed: true })).toBe(5);
+    expect(at(220, 10, null, grid("勉強", []), 0)).toBe(0);
   });
 });
 

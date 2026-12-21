@@ -52,34 +52,50 @@ export function cellPos(g: TierGrid, index: number): { x: number; y: number } {
 }
 
 /**
- * Insertion index for a pointer at (x, y) among `n` cells: in front of the
- * first cell in the pointer's row whose centre is to its right. Left of the
- * grid (the tier label), below its last row or on a folded tier means the end
- * of the tier.
+ * Slot along one axis for a card at fractional slot position `f`, starting
+ * from slot `s0`: it moves one slot over only once its leading edge passes the
+ * middle of the next cell (`a` = that distance in slots), so a small wobble of
+ * the hand never shuffles the neighbours.
  */
-export function insertIndexAt(g: TierGrid, n: number, x: number, y: number): number {
-  if (g.collapsed || x < g.x0 - g.gapX) return n;
-  const cols = Math.max(1, g.cols);
-  const rows = rowsFor(n, cols);
-  // Below the last row (the tier's bottom padding) means the end of the tier.
-  if (y > g.y0 + rows * (g.cellH + g.gapY) - g.gapY / 2) return n;
-  const row = clamp(Math.floor((y - g.y0 + g.gapY / 2) / (g.cellH + g.gapY)), 0, rows - 1);
-  const p = clamp(Math.floor((x - g.x0 - g.cellW / 2) / (g.cellW + g.gapX)) + 1, 0, cols);
-  return clamp(row * cols + p, 0, n);
+function stepSlot(f: number, s0: number, a: number): number {
+  const d = f - s0;
+  if (d >= a) return s0 + 1 + Math.floor(d - a);
+  if (d <= -a) return s0 - 1 - Math.floor(-d - a);
+  return s0;
 }
 
 /**
- * Like `insertIndexAt`, but the previous index sticks while the pointer is
- * within `h` px of a spot that still gives it, so a pointer resting on a
- * boundary does not make the cells flicker back and forth.
+ * Insertion index (among the `n` other cells) for the dragged card whose
+ * top-left is at (cx, cy) in the grid's frame. From the slot it holds now
+ * (`prev`), the card takes a neighbour's slot only when one of its edges goes
+ * past the middle of that neighbour, whatever part of the card the pointer
+ * holds. Entering the tier (`prev` null) takes the slot nearest the card. The
+ * pointer (px, py) over the tier label, below the last row or on a folded tier
+ * means the end of the tier.
  */
-export function stableInsertIndex(g: TierGrid, n: number, x: number, y: number, prev: number | null, h = 8): number {
-  const raw = insertIndexAt(g, n, x, y);
-  if (prev === null || raw === prev || prev > n) return raw;
-  for (const [dx, dy] of [[-h, 0], [h, 0], [0, -h], [0, h]]) {
-    if (insertIndexAt(g, n, x + dx, y + dy) === prev) return prev;
+export function cardInsertIndex(
+  g: TierGrid, n: number, px: number, py: number, cx: number, cy: number, prev: number | null,
+): number {
+  if (g.collapsed || px < g.x0 - g.gapX) return n;
+  const cols = Math.max(1, g.cols);
+  const pitchX = g.cellW + g.gapX;
+  const pitchY = g.cellH + g.gapY;
+  // Below the last row (the tier's bottom padding) means the end of the tier.
+  if (py > g.y0 + rowsFor(n, cols) * pitchY - g.gapY / 2) return n;
+  const fc = (cx - g.x0) / pitchX;
+  const fr = (cy - g.y0) / pitchY;
+  let row: number;
+  let col: number;
+  if (prev === null || prev > n) {
+    row = Math.round(fr);
+    col = Math.round(fc);
+  } else {
+    row = stepSlot(fr, Math.floor(prev / cols), (g.gapY + g.cellH / 2) / pitchY);
+    col = stepSlot(fc, prev % cols, (g.gapX + g.cellW / 2) / pitchX);
   }
-  return raw;
+  row = clamp(row, 0, rowsFor(n + 1, cols) - 1);
+  col = clamp(col, 0, cols - 1);
+  return clamp(row * cols + col, 0, n);
 }
 
 /**
