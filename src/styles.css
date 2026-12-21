@@ -784,328 +784,147 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 .spell-mem-row .sp { color: var(--muted); min-width: 40px; }
 .btn.mini { height: 24px; padding: 0 8px; font-size: 12px; }
 
-/* 紀錄 page, 對戰 view: one card per game with clear divider, hover, chevron and header row. */
+/* ---------- 紀錄 page: one row per game on the page ground; an open game is the only lighter layer ---------- */
 #matchList {
   container: match-list / inline-size;
-  --match-cols: 14px 82px 52px minmax(60px, 1fr) 60px 44px 46px 106px 40px minmax(64px, 1.35fr);
-  --match-inset: 10px;
+  /* Shared by .mhead and .mrow: champion | KDA | damage | share | app actions | result. */
+  --mcols: minmax(150px, 1.6fr) 72px 56px 34px minmax(0, 1.2fr) 44px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  font-variant-numeric: tabular-nums;
+  gap: 2px;
 }
-.match-list-hd,
-.match > summary {
-  display: grid;
-  grid-template-columns: var(--match-cols);
-  gap: 6px;
-  align-items: center;
-  padding-inline: var(--match-inset);
-}
-.match-list-hd {
-  padding-bottom: 6px;
-  font-size: 12px;
-  color: var(--dim);
-  /* Match the card border even when the webview rounds it at fractional zoom. */
-  border-inline: 1px solid transparent;
-  border-bottom: 1px solid var(--line);
-}
-.match-list-hd span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.match-list-hd .kda, .match-list-hd .dmg, .match-list-hd .gold { text-align: right; }
-.match-list-hd .gold { padding-right: 4px; }
-
-.match {
-  container: match-card / inline-size;
-  border: 1px solid var(--line2);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg) 42%, var(--panel));
-  overflow: hidden;
-  transition: border-color .15s ease;
-}
-.match:hover { border-color: color-mix(in srgb, var(--dim) 55%, var(--line2)); }
-.match[open] {
-  background: var(--bg);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--line2));
-}
-.match > summary {
-  padding-block: var(--match-inset);
-  font-size: 12px;
-  cursor: pointer;
-  list-style: none;
-  transition: background .15s ease, color .15s ease;
-}
-.match > summary::-webkit-details-marker { display: none; }
-.match > summary:focus-visible { outline-offset: -3px; }
-@media (prefers-reduced-motion: no-preference) {
-  .match[open]::details-content { animation: matchContentIn .14s ease-out; }
-}
-@keyframes matchContentIn { from { opacity: .72; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
-.match > summary:hover { background: var(--panel2); }
-.match[open] > summary {
-  background: color-mix(in srgb, var(--panel2) 72%, var(--panel));
-  border-bottom: 1px solid var(--line2);
-  color: var(--text);
-}
-.match[open] > summary:hover { background: var(--panel2); }
-.match > summary .chev {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--muted);
-  transition: transform .15s ease, color .15s ease;
-}
-.match[open] > summary .chev { transform: rotate(90deg); color: var(--text); }
-.match .t { color: var(--dim); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
-.match .champ, .match .acts { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.match .acts { color: var(--muted); }
+#p-log .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mhead, .mrow { display: grid; grid-template-columns: var(--mcols); align-items: center; column-gap: 12px; }
+.mhead { padding: 0 12px 6px; font-size: 12px; color: var(--dim); }
+.match { border-radius: var(--radius); content-visibility: auto; contain-intrinsic-size: auto 54px; }
+.match[open] { background: var(--surface); }
+.mrow { min-height: 54px; padding: 8px 12px; border-radius: var(--radius); cursor: pointer; list-style: none; transition: background .12s ease; }
+.mrow::-webkit-details-marker { display: none; }
+.mrow:hover { background: var(--surface); }
+.match[open] > .mrow:hover { background: var(--hover); }
+.mrow:focus-visible { outline-offset: -2px; }
+.mchamp { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mchamp .av { width: 34px; height: 34px; border-radius: 8px; flex: none; object-fit: cover; }
+.mchamp .mt { display: flex; flex-direction: column; min-width: 0; }
+.mchamp b { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mchamp small { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mrow .kda, .mrow .dmg { font-size: 13px; }
+.mrow .pct { font-size: 12px; color: var(--dim); }
+.mrow .acts { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mrow .res { text-align: right; font-size: 13px; font-weight: 600; }
 .res { white-space: nowrap; }
 .res.win { color: var(--ok); }
 .res.loss { color: var(--danger); }
 .res.other { color: var(--muted); }
-.match > .card-desc { padding: 10px 12px 2px; }
-.match > .log { padding: 6px 12px 10px; }
+.mmore { align-self: center; margin-top: 10px; }
+.match-filter { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 12px 10px; font-size: 13px; color: var(--muted); }
+.match-filter > span { overflow-wrap: anywhere; }
+.match-filter > button { flex: none; }
 
-/* Summary line: own KDA, damage, gold and up to six augment icons, all mono except the icons. */
-.match > summary .kda, .match > summary .dmg, .match > summary .gold {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* A container query styles only descendants, so the narrow tracks go on the rows themselves. */
+@container match-list (max-width: 600px) {
+  .mhead, .mrow { --mcols: minmax(0, 1fr) 68px 52px 32px 44px; }
+  .mhead > :nth-child(5), .mrow .acts { display: none; }
 }
-.match > summary .gold { padding-right: 4px; }
-.match > summary .augs { display: flex; align-items: center; gap: 2px; overflow: hidden; }
-.match > summary .augs img, .match > summary .augs .ph {
-  width: 16px;
-  height: 16px;
-  border-radius: 3px;
-  flex: none;
-  border: 1px solid var(--line);
-}
-.match > summary .augs img { display: block; }
-.match > summary .augs .ph { line-height: 1; overflow: hidden; }
-.match > summary .augs .aug-silver { border-color: #A9B1BA; }
-.match > summary .augs .aug-gold { border-color: #D9B45A; }
-.match > summary .augs .aug-prismatic { border-color: #B98BF0; }
-
-/* Expanded detail: personal summary, match duration, team tables and execution log. */
-.match .match-dur { font-size: 12px; color: var(--muted); padding: 4px 10px; }
-.match .match-save { font-size: 11px; color: var(--muted); padding: 2px 10px; }
-.match .match-dur b { font-family: var(--mono); font-weight: 600; color: var(--text); }
-.match .team {
-  --build-icon-size: 20px;
-  --build-icon-gap: 2px;
-  --build-width: calc(7 * var(--build-icon-size) + 6 * var(--build-icon-gap));
-  --player-row-padding: 2px;
-  display: grid;
-  grid-template-columns: 34px minmax(64px, 165px) minmax(60px, 1fr) minmax(50px, 1.15fr) minmax(42px, .85fr) minmax(42px, .85fr) var(--build-width);
-  column-gap: clamp(8px, 1.5cqi, 16px);
-  padding-inline: 10px;
-}
-.match .team + .team { margin-top: 4px; }
-.match .team-hd { grid-column: 1 / -1; justify-self: start; font-size: 12px; line-height: 16px; color: var(--muted); }
-.match .team-hd b { color: var(--text); font-weight: 600; }
-.match .team > .hd, .match .team > .pl {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: subgrid;
-  align-items: center;
-}
-.match .team > .hd { font-size: 12px; line-height: 16px; color: var(--dim); border-bottom: 1px solid var(--line); }
-.match .team > .hd span { white-space: nowrap; }
-.match .team > .hd .num { text-align: right; }
-.match .team > .pl { font-size: 12px; padding-block: var(--player-row-padding); border-radius: 4px; }
-.match .team > .pl.me { background: var(--panel2); }
-.match .pl .champ-ic { width: 32px; height: 32px; border-radius: 4px; object-fit: cover; flex: none; }
-.match .pl img.champ-ic { display: block; }
-.match .pl .champ-ic.ph { line-height: 1; overflow: hidden; }
-.match .pl .champ-cell { position: relative; justify-self: start; }
-.match .pl .lv-badge {
-  position: absolute;
-  bottom: -2px;
-  right: -2px;
-  padding: 0 2px;
-  border: 1px solid var(--line2);
-  border-radius: 3px;
-  background: var(--bg);
-  color: var(--text);
-  font: 10px/1.1 var(--mono);
-}
-.match .pl .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.match .pl .riot-tag { color: var(--dim); }
-.match .pl .kda, .match .pl .taken, .match .pl .gold {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.match .pl .dmg { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.match .pl .dmg .n {
-  font-family: var(--mono);
-  font-size: 12px;
-  color: var(--muted);
-  text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.match .pl .bar { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.match .pl .bar i { display: block; height: 100%; background: var(--muted); }
-.match .pl .build { display: grid; gap: 2px; }
-.match .pl .build > span { display: flex; align-items: center; gap: var(--build-icon-gap); min-height: var(--build-icon-size); }
-.match .pl .build :is(img, .ph, .item-empty) {
-  width: var(--build-icon-size);
-  height: var(--build-icon-size);
-  border-radius: 4px;
-  flex: none;
-}
-.match .pl .item-empty { border: 1px solid var(--line); }
-.match .pl .augs img, .match .pl .items img { display: block; }
-.match .pl .augs .ph, .match .pl .items .ph { line-height: 1; overflow: hidden; }
-.match .pl .augs img, .match .pl .augs .ph { border: 1px solid var(--line); }
-.match .pl .augs .aug-silver { border-color: #A9B1BA; }
-.match .pl .augs .aug-gold { border-color: #D9B45A; }
-.match .pl .augs .aug-prismatic { border-color: #B98BF0; }
-.match .match-log {
-  margin: 6px 12px 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.match .match-log > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted);
-  padding: 7px 10px;
-  cursor: pointer;
-  list-style: none;
-  transition: background .15s ease, color .15s ease;
-}
-.match .match-log > summary::-webkit-details-marker { display: none; }
-.match .match-log > summary::before {
-  content: "▸";
-  display: inline-block;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--dim);
-  transition: transform .15s ease, color .15s ease;
-}
-.match .match-log[open] > summary::before { transform: rotate(90deg); color: var(--text); }
-.match .match-log > summary:hover { background: var(--panel2); color: var(--text); }
-.match .match-log[open] > summary { border-bottom: 1px solid var(--line); color: var(--text); }
-.match .match-log .log { padding: 6px 10px 8px; }
-
-/* Personal card above the tables: loading-screen art on the left, my numbers on the right. */
-.me-card { position: relative; display: grid; grid-template-columns: 150px minmax(0, 1fr); min-height: 180px; margin: 12px 12px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); overflow: hidden; }
-.me-card > .me-art { position: absolute; left: 0; top: 0; display: block; width: 150px; height: 100%; object-fit: cover; object-position: center top; opacity: .55; -webkit-mask-image: linear-gradient(to right, #000 55%, transparent); mask-image: linear-gradient(to right, #000 55%, transparent); }
-.me-card > .me-art.ph { display: flex; align-items: center; justify-content: center; font-size: 48px; opacity: .35; background: var(--line2); }
-.me-card > .me-body { grid-column: 2; display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 14px 16px; }
-.me-card .me-line { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.me-card .me-kda { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
-.me-card .me-kda b { font-family: var(--mono); font-size: 28px; font-weight: 700; color: var(--text); letter-spacing: -.02em; }
-.me-card .me-kda span { font-size: 12px; color: var(--muted); }
-.me-card .me-hl { font-size: 13px; color: var(--text); padding-left: 8px; border-left: 2px solid var(--line2); }
-.me-card.win .me-hl { border-left-color: var(--ok); }
-.me-card.loss .me-hl { border-left-color: var(--danger); }
-.me-card .me-cmps { display: flex; flex-direction: column; gap: 8px; }
-.me-card .me-cmp { display: grid; grid-template-columns: 36px minmax(0, 1fr) 48px 54px; gap: 8px; align-items: center; }
-.me-card .me-cmp .k { font-size: 12px; color: var(--muted); }
-.me-card .me-cmp .trk { position: relative; height: 8px; border-radius: 4px; background: var(--line2); overflow: visible; cursor: help; }
-.me-card .me-cmp .fill { display: block; height: 100%; border-radius: 4px; opacity: .75; background: var(--ok); }
-.me-card.loss .me-cmp .fill { background: var(--danger); }
-.me-card .me-cmp .avg {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 14px;
-  transform: translateX(-50%);
-  cursor: help;
-  z-index: 2;
-}
-.me-card .me-cmp .avg::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 1px;
-  bottom: 1px;
-  width: 2.5px;
-  transform: translateX(-50%);
-  border-radius: 2px;
-  background: var(--text);
-  box-shadow: 0 0 0 1px var(--ground);
-  transition: transform .12s ease, background-color .12s ease;
-}
-.me-card .me-cmp .avg:hover::after { transform: translateX(-50%) scaleX(1.4); background: var(--text); }
-.me-card .me-cmp .v { font-family: var(--mono); font-size: 12px; color: var(--text); text-align: right; white-space: nowrap; }
-.me-card .me-cmp .rk { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
-.me-card .me-icons { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: auto; }
-.me-card .me-icon-group { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px; }
-.me-card .me-icon-sep { width: 1px; height: 16px; background: color-mix(in srgb, var(--dim) 50%, var(--line2)); flex: none; }
-.me-card .me-icons img, .me-card .me-icons .ph { width: 22px; height: 22px; border-radius: 4px; flex: none; }
-.me-card .me-icons img { display: block; }
-.me-card .me-icons .ph { line-height: 1; overflow: hidden; }
-.me-card .me-icons .aug { border: 1px solid var(--line); }
-.me-card .me-icons .aug-silver { border-color: #A9B1BA; }
-.me-card .me-icons .aug-gold { border-color: #D9B45A; }
-.me-card .me-icons .aug-prismatic { border-color: #B98BF0; }
-
-@container match-list (max-width: 680px) {
-  .match-list-hd, .match {
-    --match-cols: 14px 82px 52px minmax(64px, 1fr) 60px 44px 46px 106px 40px;
-  }
-  .match-list-hd .acts { display: none; }
-  .match > summary { row-gap: 4px; }
-  .match > summary .acts { grid-column: 2 / -1; }
+@container match-list (max-width: 400px) {
+  .mhead, .mrow { --mcols: minmax(0, 1fr) 64px 44px; }
+  .mhead > :is(:nth-child(3), :nth-child(4)), .mrow :is(.dmg, .pct) { display: none; }
 }
 
-@container match-list (max-width: 565px) {
-  .match-list-hd, .match {
-    --match-cols: 14px 82px 50px minmax(0, 1fr) 60px 44px 40px;
-    --match-inset: 8px;
-  }
-  .match-list-hd :is(.gold, .augs), .match > summary :is(.gold, .augs) { display: none; }
+/* Open game: personal block, both team tables, then one muted footer line. */
+.mdetail { container: match-card / inline-size; padding: 2px 16px 14px; }
+@media (prefers-reduced-motion: no-preference) {
+  .mdetail:not(.still) { animation: detailIn .14s ease-out; }
 }
+@keyframes detailIn { from { opacity: 0; transform: translateY(-3px); } }
+.mdetail .mnote { margin: 4px 0 8px; }
+.mdetail > .mlog { margin-top: 6px; }
+.mfoot { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.mlog-btn { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none; color: var(--dim); font: inherit; cursor: pointer; }
+.mlog-btn:hover { color: var(--text); }
+.mlog-btn svg { width: 14px; height: 14px; transition: transform .14s ease; }
+.mlog-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
 
-@container match-list (max-width: 370px) {
-  .match-list-hd, .match { --match-cols: 14px 76px 46px minmax(0, 1fr) 52px 38px; }
-  .match-list-hd .dmg, .match > summary .dmg { display: none; }
+.me-card { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 18px; padding: 8px 0 16px; }
+.me-card > .me-art { display: block; width: 76px; height: 138px; border-radius: 10px; object-fit: cover; object-position: center 20%; }
+.me-card > .me-art.ph { display: grid; font-size: 28px; }
+.me-card > .me-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.me-card .me-kda { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; }
+.me-card .me-kda b { font-size: 26px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.me-card .me-kda span { font-size: 13px; color: var(--muted); }
+.me-card .me-hl { font-size: 13px; color: var(--text); }
+.me-card .me-cmps { display: grid; gap: 6px; max-width: 520px; margin-top: 4px; }
+.me-card .me-cmp { display: grid; grid-template-columns: 34px minmax(0, 1fr) 52px 44px; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.me-card .me-cmp .trk { position: relative; height: 4px; border-radius: 4px; background: var(--line); cursor: help; }
+.me-card .me-cmp .fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--muted); }
+.me-card .me-cmp .avg { position: absolute; top: -3px; width: 2px; height: 10px; border-radius: 1px; background: var(--text); transform: translateX(-50%); }
+.me-card .me-cmp .v { text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.me-card .me-cmp .rk { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.me-card .me-icons { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.me-card .me-icon-group { display: inline-flex; align-items: center; gap: 4px; }
+.me-card .me-icon-sep { width: 4px; flex: none; }
+.me-card .me-icons :is(img, .ph) { display: block; width: 22px; height: 22px; border-radius: 5px; flex: none; }
+
+.teams {
+  --icon: 20px;
+  --icon-gap: 2px;
+  --augs-w: calc(var(--augs, 0) * (var(--icon) + var(--icon-gap)));
+  --build-w: calc(var(--augs-w) + 6px + 7 * var(--icon) + 6 * var(--icon-gap));
+  /* Shared by both tables, title rows included: icon | name | KDA | damage | taken | gold | build. */
+  --pcols: 28px minmax(72px, 1fr) 64px 84px 52px 52px var(--build-w);
 }
+.team { padding-top: 10px; border-top: 1px solid var(--line); }
+.team + .team { margin-top: 10px; }
+.prow { display: grid; grid-template-columns: var(--pcols); align-items: center; column-gap: 10px; min-height: 36px; padding: 2px 6px; border-radius: 6px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.prow.team-hd { min-height: 22px; font-size: 12px; color: var(--dim); }
+.prow.team-hd .tt { grid-column: 1 / 3; min-width: 0; color: var(--muted); }
+.prow.team-hd .tt b { color: var(--text); font-weight: 600; }
+.prow.team-hd .build { text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow.me { background: color-mix(in oklch, var(--accent) 9%, transparent); }
+.prow .champ-cell { position: relative; width: 26px; height: 26px; }
+.prow .champ-ic { display: block; width: 26px; height: 26px; border-radius: 6px; object-fit: cover; }
+.prow .lv-badge { position: absolute; right: -4px; bottom: -3px; min-width: 13px; padding: 0 2px; border-radius: 4px; background: var(--ground); color: var(--muted); font-size: 9px; line-height: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.prow .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prow .riot-tag { color: var(--dim); font-size: 12px; }
+.prow > .taken, .prow > .gold { color: var(--muted); }
+.prow .dmg { display: grid; gap: 3px; min-width: 0; }
+.prow .bar { height: 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.prow .bar i { display: block; height: 100%; background: var(--muted); }
+.prow .build { display: flex; align-items: center; justify-content: flex-end; gap: 6px; min-width: 0; }
+.prow .build > span { display: flex; gap: var(--icon-gap); }
+.prow .build :is(img, .ph, .item-empty) { display: block; width: var(--icon); height: var(--icon); border-radius: 4px; flex: none; }
+.prow .build .ph { line-height: 1; overflow: hidden; }
+.prow .item-empty { box-shadow: inset 0 0 0 1px var(--line); }
 
-@container match-card (min-width: 800px) {
-  .match .team { --build-icon-size: 21px; --build-icon-gap: 3px; --player-row-padding: 3px; }
+/* Augment icons are white line art: keep a dark disc under them in both themes. */
+.mdetail :is(.me-icons, .build) .aug { border-radius: 50%; background: var(--aug-bg); padding: 2px; box-sizing: border-box; }
+.mdetail .aug.aug-silver { box-shadow: 0 0 0 1px #A9B1BA; }
+.mdetail .aug.aug-gold { box-shadow: 0 0 0 1px #D9B45A; }
+.mdetail .aug.aug-prismatic { box-shadow: 0 0 0 1px #B98BF0; }
+
+/* Narrow detail: augments stack over the items, then the lesser columns go. */
+@container match-card (max-width: 700px) {
+  .teams { --build-w: calc(7 * var(--icon) + 6 * var(--icon-gap)); --pcols: 28px minmax(64px, 1fr) 60px 76px 48px 48px var(--build-w); }
+  .prow .build { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .prow .build .augs:empty { display: none; }
+  .prow.team-hd .build { display: block; }
 }
-
-@container match-card (max-width: 520px) {
-  .match .team { grid-template-columns: 34px minmax(48px, 165px) minmax(54px, 1fr) minmax(44px, 1fr) minmax(36px, .8fr) minmax(36px, .8fr) var(--build-width); column-gap: 6px; }
+/* Too narrow for the team totals beside the labels: the totals take their own line above them. */
+@container match-card (max-width: 560px) {
+  .teams { --icon: 18px; --pcols: 28px minmax(56px, 1fr) 58px 70px 46px var(--build-w); }
+  .prow > .taken { display: none; }
+  .prow.team-hd .tt { grid-column: 1 / -1; }
+  .prow.team-hd > .kda { grid-column: 3; }
+  .prow.team-hd > .dmg { grid-column: 4; }
+  .prow.team-hd > .gold { grid-column: 5; }
+  .prow.team-hd > .build { grid-column: 6; }
 }
-
-@container match-card (max-width: 470px) {
-  .match .team { grid-template-columns: 34px minmax(0, 165px) minmax(54px, 1fr) minmax(44px, 1fr) minmax(36px, .8fr) var(--build-width); }
-  .match .team .taken { display: none; }
-}
-
-@container match-card (max-width: 375px) {
-  .match .team { grid-template-columns: 34px minmax(0, 1fr) 52px 44px var(--build-width); padding-inline: 8px; column-gap: 4px; }
-  .match .team .gold { display: none; }
-}
-
-@container match-card (max-width: 430px) {
-  .me-card { margin: 8px 8px 8px; grid-template-columns: 112px minmax(0, 1fr); }
-  .me-card > .me-art { width: 112px; }
-  .me-card > .me-body { padding: 12px 14px; }
-  .me-card .me-kda b { font-size: 24px; }
+@container match-card (max-width: 440px) {
+  .teams { --pcols: 28px minmax(0, 1fr) 56px 64px var(--build-w); }
+  .prow > .gold { display: none; }
+  .prow.team-hd > .build { grid-column: 5; }
+  .me-card { grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
+  .me-card > .me-art { width: 56px; height: 100px; }
 }
 
 /* ---------- Responsive layout for built-in display scales (120% ≈ 867px, 150% ≈ 693px) ---------- */
@@ -1147,24 +966,22 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 .backup-meta span { font-size: 12px; color: var(--muted); }
 .backup-more { align-self: flex-start; }
 
-/* ---------- Hero chip record badge + 英雄戰績 table ---------- */
-.cs-scope { margin: 0 0 10px; }
+/* ---------- 英雄戰績 table: one grid for the header and rows, numbers right-aligned ---------- */
+.cs-scope { margin: 0 0 10px 10px; }
+.cs-note { margin: 0 0 10px 10px; }
 .cs-table { display: flex; flex-direction: column; font-size: 13px; font-variant-numeric: tabular-nums; }
-.cs-hd, .cs-row { display: grid; grid-template-columns: minmax(96px, 1.4fr) repeat(5, minmax(56px, 1fr)) minmax(64px, .9fr); align-items: center; gap: 8px; padding: 7px 10px; }
-.cs-hd { color: var(--muted); font-size: 12px; border-bottom: 1px solid var(--line2); }
+.cs-hd, .cs-row { display: grid; grid-template-columns: minmax(96px, 1.4fr) repeat(6, minmax(56px, 1fr)); align-items: center; gap: 8px; padding: 0 10px; }
+.cs-hd { min-height: 30px; color: var(--dim); font-size: 12px; }
 .cs-hd button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 2px 0; text-align: right; }
-.cs-hd button.t { text-align: left; }
 .cs-hd button:hover, .cs-hd button.on { color: var(--text); }
-.cs-row { border-bottom: 1px solid var(--line); cursor: pointer; border-radius: 6px; }
-.cs-row:hover, .cs-row:focus-visible { background: var(--panel2); }
-.cs-row .num { text-align: right; font-family: var(--mono); }
+.cs-row { min-height: 38px; cursor: pointer; border-radius: 8px; transition: background .12s ease; }
+.cs-row:hover, .cs-row:focus-visible { background: var(--surface); }
+.cs-row .num { text-align: right; }
 .cs-row .wr.up { color: var(--ok); }
 .cs-row .wr.down { color: var(--muted); }
-.cs-row.low { opacity: .55; }
-.cs-row .champ { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.match-filter { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px var(--match-inset) 10px; border-inline: 1px solid transparent; font-size: 13px; color: var(--muted); }
-.match-filter > span { overflow-wrap: anywhere; }
-.match-filter > button { flex: none; }
+.cs-row.low { color: var(--dim); }
+.cs-row.low .wr { color: inherit; }
+.cs-row .champ { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 760px) {
   .cs-hd, .cs-row { grid-template-columns: minmax(80px, 1.3fr) repeat(3, minmax(44px, 1fr)); }
   .cs-hd > :nth-child(n+5), .cs-row > :nth-child(n+5) { display: none; }

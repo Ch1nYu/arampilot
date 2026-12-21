@@ -7,7 +7,9 @@ import {
   formatMatchTime,
   initMatchHistory,
   matchCardOpen,
-  matchListHtml,
+  matchDetailHtml,
+  matchListHeadHtml,
+  matchRowHtml,
   personalHighlight,
   resultLabel,
   setLogView,
@@ -167,53 +169,75 @@ describe("actionsText", () => {
   });
 });
 
-describe("matchListHtml", () => {
-  it("lists the newest game first without touching the input order", () => {
-    const records = [
-      rec({ date: "2026-11-24", championId: 1 }),
-      rec({ date: "2026-11-25", championId: 2 }),
-    ];
-    const html = matchListHtml(records, nameOf);
-    expect(html.indexOf("11/25")).toBeLessThan(html.indexOf("11/24"));
-    expect(html.indexOf("英雄2")).toBeLessThan(html.indexOf("英雄1"));
-    expect(records.map((r) => r.championId)).toEqual([1, 2]);
-  });
+describe("matchRowHtml", () => {
+  const row = (r: MatchRecord) => matchRowHtml(r, nameOf);
 
-  it("shows the empty state when nothing was recorded", () => {
-    const html = matchListHtml([], nameOf);
-    expect(html).toContain("還沒有對戰紀錄。");
-    expect(html).not.toContain("<details");
-  });
-
-  it("renders the line: time, mode, champion, result and actions", () => {
-    const html = matchListHtml([rec({ queueId: 2400 })], nameOf);
-    expect(html).toContain('<span class="t">11/25 20:31</span>');
-    expect(html).toContain('<span class="mode">Mayhem</span>');
-    expect(html).toContain('<span class="champ">英雄1</span>');
-    expect(html).toContain('<span class="res win">勝</span>');
+  it("renders avatar, champion, mode · time, actions and result", () => {
+    const html = row(rec({ queueId: 2400 }));
+    expect(html).toContain('<img class="av" src="http://icon.localhost/champion/1.png" data-n="英雄1"');
+    expect(html).toContain('<b class="champ">英雄1</b><small>Mayhem · 11/25 20:31</small>');
     expect(html).toContain('<span class="acts">自動選卡</span>');
+    expect(html).toContain('<span class="res win">勝</span>');
   });
 
-  it("names the ranking save in one muted line inside the details, when the record has one", () => {
-    const detail = { version: 2, durationSec: 600, players: [player({ isMe: true })] };
-    for (const r of [rec({ rankingSave: "<tmp>" }), rec({ rankingSave: "<tmp>", detail })]) {
-      const html = matchListHtml([r], nameOf);
-      expect(html).toContain('<div class="match-save">排序存檔：&lt;tmp&gt;</div>');
-      expect(html.indexOf("match-save")).toBeGreaterThan(html.indexOf("</summary>"));
+  it("keeps the cells in the header's order: champion, KDA, damage, share, actions, result", () => {
+    const html = row(detailed());
+    const order = ['class="mchamp"', 'class="num kda"', 'class="num dmg"', 'class="num pct"', 'class="acts"', 'class="res'];
+    const at = order.map((cls) => html.indexOf(cls));
+    expect(at.every((i) => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    // the header has one cell per column, the numeric ones right-aligned the same way
+    const head = matchListHeadHtml.match(/<span[^>]*>[^<]*<\/span>/g) ?? [];
+    expect(head).toHaveLength(order.length);
+    expect(head.slice(1, 4).every((cell) => cell.includes('class="num"'))).toBe(true);
+  });
+
+  it("puts damage and its share in separate cells so the numbers stay aligned", () => {
+    const html = row(detailed());
+    expect(html).toContain('<span class="num kda">19/13/25</span>');
+    expect(html).toContain('<span class="num dmg">70.8k</span>');
+    expect(html).toContain('<span class="num pct">38%</span>');
+    // gold and augments live in the detail now
+    expect(html).not.toContain("19.7k");
+    expect(html).not.toContain("/augment/");
+  });
+
+  it("dashes the numbers and leaves the share empty without detail", () => {
+    const html = row(rec());
+    expect(html).toContain('<span class="num kda">—</span>');
+    expect(html).toContain('<span class="num dmg">—</span>');
+    expect(html).toContain('<span class="num pct"></span>');
+  });
+
+  it("shows an em dash and a placeholder when champ select saw no champion", () => {
+    const html = matchRowHtml(rec({ championId: null }), (id: number) => `不該用到${id}`);
+    expect(html).toContain('<b class="champ">—</b>');
+    expect(html).toContain('<span class="av ph" aria-hidden="true">?</span>');
+    expect(html).not.toContain("不該用到");
+  });
+
+  it("escapes the champion name", () => {
+    const html = matchRowHtml(rec(), () => "<b>壞</b>");
+    expect(html).toContain("&lt;b&gt;壞&lt;/b&gt;");
+    expect(html).not.toContain("<b>壞");
+  });
+});
+
+describe("matchDetailHtml", () => {
+  const detailOf = (r: MatchRecord, names: Record<number, string> = {}) => matchDetailHtml(r, nameOf, names);
+
+  it("names the ranking save in the footer line, when the record has one", () => {
+    for (const name of ["<tmp>"]) {
+      const r = rec({ rankingSave: name });
+      expect(detailOf(r)).toContain('<span class="match-save">排序存檔：&lt;tmp&gt;</span>');
+      expect(detailOf(detailed({ rankingSave: name }))).toContain("排序存檔：&lt;tmp&gt;");
     }
-    expect(matchListHtml([rec()], nameOf)).not.toContain("排序存檔");
-  });
-
-  it("shows an em dash instead of a name when champ select saw no champion", () => {
-    const html = matchListHtml([rec({ championId: null })], (id) => `不該用到${id}`);
-    expect(html).toContain('<span class="champ">—</span>');
+    expect(detailOf(rec())).not.toContain("排序存檔");
+    expect(detailOf(detailed())).not.toContain("排序存檔");
   });
 
   it("escapes the title of a log line", () => {
-    const html = matchListHtml(
-      [rec({ log: [{ date: "2026-11-25", time: "20:31:07", kind: "act", title: "<b>選卡</b>", reason: "a & b" }] })],
-      nameOf,
-    );
+    const html = detailOf(rec({ log: [{ date: "2026-11-25", time: "20:31:07", kind: "act", title: "<b>選卡</b>", reason: "a & b" }] }));
     expect(html).toContain("&lt;b&gt;選卡&lt;/b&gt;");
     expect(html).toContain("a &amp; b");
     expect(html).not.toContain("<b>");
@@ -221,51 +245,53 @@ describe("matchListHtml", () => {
   });
 
   it("marks a game with no log lines", () => {
-    expect(matchListHtml([rec({ log: [] })], nameOf)).toContain("這場沒有紀錄。");
-    const withLog = matchListHtml(
-      [rec({ log: [{ date: "2026-11-25", time: "20:31:07", kind: "skip", title: "略過選卡", reason: "" }] })],
-      nameOf,
-    );
+    expect(detailOf(rec({ log: [] }))).toContain("這場沒有紀錄。");
+    const withLog = detailOf(rec({ log: [{ date: "2026-11-25", time: "20:31:07", kind: "sys", title: "x", reason: "" }] }));
     expect(withLog).not.toContain("這場沒有紀錄。");
   });
-});
 
-describe("matchListHtml with detail", () => {
-  it("puts the own KDA, damage, gold and augment icons on the summary line", () => {
-    const html = matchListHtml([detailed()], nameOf);
-    const summary = html.slice(0, html.indexOf("</summary>"));
-    expect(summary).toContain("19/13/25");
-    expect(summary).toContain("70.8k");
-    expect(summary).toContain("19.7k");
-    expect(summary).toContain('src="http://icon.localhost/augment/123.png"');
-  });
-
-  it("renders both team tables newest-game-open with duration, totals and 10 rows", () => {
-    const html = matchListHtml([detailed()], nameOf);
-    expect(html).toContain("18:47");
-    expect(html.indexOf("我方")).toBeLessThan(html.indexOf("敵方"));
-    expect(html.match(/class="pl( me)?"/g) ?? []).toHaveLength(10);
-    expect(html.match(/class="pl me"/g) ?? []).toHaveLength(1);
+  it("renders both team tables with their totals, 10 rows and the duration in the footer", () => {
+    const html = detailOf(detailed());
     const plain = text(html);
-    expect(plain).toContain("我方 · 勝 · 擊殺 63 · 金錢 73.7k");
-    expect(plain).toContain("敵方 · 敗 · 擊殺 15 · 金錢 50.0k");
+    expect(plain).toContain("我方 勝 · 63 殺 · 73.7k 金");
+    expect(plain).toContain("敵方 敗 · 15 殺 · 50.0k 金");
+    expect(html).toMatch(/<div class="mfoot"><span>遊戲時間 18:47<\/span>/);
+    expect(html.match(/class="prow( me)?"/g) ?? []).toHaveLength(10);
+    expect(html.match(/class="prow me"/g) ?? []).toHaveLength(1);
     expect(html).toContain('style="width:100%"');
     expect(html).toMatch(/<span class="champ-cell"><img[^>]+><span class="lv-badge" aria-label="等級 18">18<\/span><\/span>/);
-    expect(html).not.toContain(">等級</span>");
     expect(html).toContain('src="http://icon.localhost/item/1001.png"');
     expect(html).toContain('src="http://icon.localhost/champion/1.png"');
   });
 
-  it("falls back to the champion name for an empty player name", () => {
-    const html = matchListHtml([detailed()], nameOf);
-    expect(html).toContain('<span class="nm" title="英雄3">英雄3</span>');
+  it("labels the columns in each team's title row, on the same grid as the players", () => {
+    const html = detailOf(detailed());
+    const heads = html.match(/<div class="prow team-hd">.*?<\/div>/g) ?? [];
+    expect(heads).toHaveLength(2);
+    for (const head of heads) {
+      const labels = ["KDA", "傷害", "承受", "金錢"].map((l) => head.indexOf(`">${l}</span>`));
+      expect(labels.every((i) => i > 0)).toBe(true);
+      expect(head).toContain('<span class="num kda">KDA</span>');
+    }
+    // every number cell of a player row is right-aligned through the shared class
+    expect(html).toContain('<span class="num kda">19/13/25</span>');
+    expect(html).toContain('<span class="num taken">40.0k</span><span class="num gold">19.7k</span>');
   });
 
-  it("puts augments above items and escapes the full Riot ID and item tooltip", () => {
-    const record = detailed();
-    const player = record.detail!.players[0];
-    player.name = '玩家"<#TAG';
-    const html = matchListHtml([record], nameOf, { 1001: '裝備 "A"' });
+  it("sizes the build column for the most augments anyone picked", () => {
+    expect(detailOf(detailed())).toContain('<div class="teams" style="--augs:1">');
+    const noAugs = tenPlayers().map((p) => ({ ...p, augments: [] }));
+    expect(detailOf(rec({ detail: { durationSec: 1127, players: noAugs } }))).toContain('style="--augs:0"');
+  });
+
+  it("falls back to the champion name for an empty player name", () => {
+    expect(detailOf(detailed())).toContain('<span class="nm" title="英雄3">英雄3</span>');
+  });
+
+  it("puts augments before items and escapes the full Riot ID and item tooltip", () => {
+    const players = tenPlayers();
+    players[1] = { ...players[1], name: '玩家"<#TAG', items: [1001] };
+    const html = matchDetailHtml(rec({ detail: { durationSec: 1127, players } }), nameOf, { 1001: '裝備 "A"' });
     expect(html).toContain('title="玩家&quot;&lt;#TAG">玩家&quot;&lt;<span class="riot-tag">#TAG</span>');
     expect(html).toContain('<span class="build"><span class="augs">');
     expect(html).toMatch(/<span class="items"><img [^>]*title="裝備 &quot;A&quot;"/);
@@ -273,58 +299,43 @@ describe("matchListHtml with detail", () => {
 
   it("uses 藍方 and 紅方 when the game has no isMe player", () => {
     const players = tenPlayers().map((p) => ({ ...p, isMe: false }));
-    const html = matchListHtml([rec({ detail: { durationSec: 1127, players } })], nameOf);
-    expect(html.indexOf("藍方")).toBeLessThan(html.indexOf("紅方"));
+    const html = detailOf(rec({ detail: { durationSec: 1127, players } }));
+    expect(text(html)).toContain("藍方 勝");
+    expect(text(html)).toContain("紅方 敗");
     expect(html).not.toContain("我方");
     expect(html).not.toContain("敵方");
   });
 
   it("shows #id as the augment tooltip when the name is unknown and keeps the rarity class", () => {
-    const players = tenPlayers().map((p, i) =>
-      i === 0 ? { ...p, augments: [{ id: 1234, name: "", rarity: "gold" as const }] } : p,
-    );
-    const html = matchListHtml([rec({ detail: { durationSec: 1127, players } })], nameOf);
+    const players = tenPlayers();
+    players[0] = { ...players[0], augments: [{ id: 1234, name: " ", rarity: "gold" }] };
+    const html = detailOf(rec({ detail: { durationSec: 1127, players } }));
     expect(html).toContain('title="#1234"');
     expect(html).toContain("aug-gold");
     expect(html).toContain("http://icon.localhost/augment/1234.png");
   });
 
-  it("folds the execution log into a collapsed sub-section when the detail is there", () => {
-    const html = matchListHtml(
-      [
-        detailed({
-          log: [{ date: "2026-11-25", time: "20:31:07", kind: "act", title: "選卡", reason: "" }],
-        }),
-      ],
-      nameOf,
-    );
-    expect(html).toContain('<details class="match-log"><summary>App 做了什麼（1 行）</summary>');
+  it("folds the app's log behind the footer button when the detail is there", () => {
+    const html = detailOf(detailed({ log: [{ date: "2026-11-25", time: "20:31:07", kind: "act", title: "選卡", reason: "" }] }));
+    expect(html).toContain('<button type="button" class="mlog-btn" data-mlog aria-expanded="false">App 做了什麼<svg');
+    expect(html).toContain('<div class="log mlog" hidden>');
     expect(html).toContain('<span class="tag act">執行</span>');
-    // collapsed: the sub-section is not rendered open
-    expect(html).not.toContain('class="match-log" open');
+    expect(html).not.toContain("1 行");
   });
 
   it("escapes a player name", () => {
     const players = tenPlayers().map((p, i) => (i === 1 ? { ...p, name: "<b>壞</b>" } : p));
-    const html = matchListHtml([rec({ detail: { durationSec: 1127, players } })], nameOf);
+    const html = detailOf(rec({ detail: { durationSec: 1127, players } }));
     expect(html).toContain("&lt;b&gt;壞&lt;/b&gt;");
     expect(html).not.toContain("<b>壞");
   });
-});
 
-describe("matchListHtml without detail", () => {
-  it("dashes the summary numbers and shows no augment icons", () => {
-    const summary = matchListHtml([rec()], nameOf).split("</summary>")[0];
-    expect(summary).toContain('<span class="kda">—</span>');
-    expect(summary).toContain('<span class="dmg">—</span>');
-    expect(summary).toContain('<span class="gold">—</span>');
-    expect(summary).not.toContain("/augment/");
-  });
-
-  it("says the client no longer has the game", () => {
-    expect(matchListHtml([rec({ result: "win" })], nameOf)).toContain("用戶端已沒有這場的詳細資料。");
-    expect(matchListHtml([rec({ result: "notPlayed" })], nameOf)).not.toContain("用戶端已沒有這場的詳細資料。");
-    expect(matchListHtml([rec({ result: "notPlayed" })], nameOf)).not.toContain('class="match-log"');
+  it("says the client no longer has the game and shows the log directly", () => {
+    const html = detailOf(rec({ result: "win" }));
+    expect(html).toContain("用戶端已沒有這場的詳細資料。");
+    expect(html).toContain('<div class="log mlog">');
+    expect(html).not.toContain("data-mlog");
+    expect(detailOf(rec({ result: "notPlayed" }))).not.toContain("用戶端已沒有這場的詳細資料。");
   });
 });
 
@@ -461,21 +472,20 @@ describe("teamCompare", () => {
 });
 
 describe("the personal card", () => {
-  /** The duration line follows the personal card. */
-  const cardOf = (html: string) =>
-    html.slice(html.indexOf('<div class="me-card'), html.indexOf('<div class="match-dur">'));
+  /** The team tables follow the personal card. */
+  const cardOf = (html: string) => html.slice(html.indexOf('<div class="me-card'), html.indexOf('<div class="teams"'));
+  const detailOf = (r: MatchRecord, names: (id: number) => string = nameOf) => matchDetailHtml(r, names);
 
   const withKda = (kills: number, deaths: number, assists: number): PlayerStats[] =>
     tenPlayers().map((p, i) => (i === 0 ? { ...p, kills, deaths, assists } : p));
 
   it("sits above both tables with my art, KDA, highlight and picks", () => {
-    const html = matchListHtml([rec({ detail: { durationSec: 1127, players: withKda(9, 8, 39) } })], nameOf);
+    const html = detailOf(rec({ detail: { durationSec: 1127, players: withKda(9, 8, 39) } }));
     const card = cardOf(html);
-    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf('class="match-dur"'));
-    expect(html.indexOf('class="match-dur"')).toBeLessThan(html.indexOf('class="team"'));
+    expect(html.indexOf('class="me-card')).toBeLessThan(html.indexOf('class="teams"'));
+    expect(html.indexOf('class="teams"')).toBeLessThan(html.indexOf('class="mfoot"'));
     expect(card).toContain('<div class="me-card win">');
-    expect(card).toContain('<img class="me-art" src="http://icon.localhost/loadscreen/1.jpg" data-n="英雄1" alt="">');
-    expect(card).toContain('<span class="res win">勝</span> · ARAM · 18:47 · 英雄1');
+    expect(card).toContain('<img class="me-art" src="http://icon.localhost/loadscreen/1.jpg" data-n="英雄1" alt="" decoding="async">');
     expect(card).toContain("<b>9 / 8 / 39</b>");
     expect(card).toContain("傷害佔 38%");
     expect(card).toContain('<div class="me-hl">全場最高輸出，佔全隊傷害 38%</div>');
@@ -484,7 +494,7 @@ describe("the personal card", () => {
   });
 
   it("gives each compare row a bar, my value, the team average and my rank", () => {
-    const card = cardOf(matchListHtml([detailed()], nameOf));
+    const card = cardOf(detailOf(detailed()));
     expect(card.match(/class="me-cmp"/g) ?? []).toHaveLength(3);
     expect(card).toContain('<span class="k">傷害</span>');
     expect(card).toContain('<span class="k">承受</span>');
@@ -493,58 +503,45 @@ describe("the personal card", () => {
     expect(card.indexOf("承受")).toBeLessThan(card.indexOf("金錢"));
     expect(card).toContain('<i class="fill" style="width:100%"></i>');
     expect(card).toContain('<i class="avg" style="left:52%" title="隊上平均 37.2k"></i>');
+    expect(card).toContain('<span class="trk" title="隊上平均 37.2k">');
     expect(card).toContain('<span class="v">70.8k</span>');
     expect(card).toContain('<span class="v">40.0k</span>');
     expect(card).toContain('<span class="v">19.7k</span>');
-    expect(card).toContain('<span class="rk">第 1 / 5</span>');
+    expect(card).toContain('<span class="rk" title="隊上第 1 名，共 5 人">1 / 5</span>');
   });
 
-  it("uses the loss class and 敗 on a lost game", () => {
+  it("uses the loss class on a lost game", () => {
     const players = tenPlayers().map((p, i) => (i === 0 ? { ...p, win: false } : p));
-    const card = cardOf(matchListHtml([rec({ result: "loss", detail: { durationSec: 1127, players } })], nameOf));
+    const card = cardOf(detailOf(rec({ result: "loss", detail: { durationSec: 1127, players } })));
     expect(card).toContain('<div class="me-card loss">');
-    expect(card).toContain('<span class="res loss">敗</span>');
   });
 
   it("is left out when the record has no detail or no isMe player", () => {
-    expect(matchListHtml([rec()], nameOf)).not.toContain("me-card");
+    expect(detailOf(rec())).not.toContain("me-card");
     const players = tenPlayers().map((p) => ({ ...p, isMe: false }));
-    const html = matchListHtml([rec({ detail: { durationSec: 1127, players } })], nameOf);
-    expect(html).not.toContain("me-card");
+    expect(detailOf(rec({ detail: { durationSec: 1127, players } }))).not.toContain("me-card");
   });
 
   it("escapes the champion name it borrows from the profile", () => {
-    const html = matchListHtml([detailed()], (id) => (id === 1 ? "<b>壞</b>" : `英雄${id}`));
+    const html = detailOf(detailed(), (id) => (id === 1 ? "<b>壞</b>" : `英雄${id}`));
     expect(html).toContain("&lt;b&gt;壞&lt;/b&gt;");
     expect(html).not.toContain("<b>壞");
   });
 
-  it("opens only the newest game", () => {
-    const html = matchListHtml([rec({ date: "2026-11-24" }), detailed({ date: "2026-11-25" })], nameOf);
-    expect(html.match(/class="match" open/g) ?? []).toHaveLength(1);
-    expect(html.indexOf('class="match" open')).toBeLessThan(html.indexOf('class="match">'));
-  });
-
-  it("renders list column header, expand chevron, icon grouping, team-avg track tooltip, and data-n fallbacks", () => {
-    const html = matchListHtml([detailed()], nameOf);
-    expect(html).toContain('<div class="match-list-hd"');
-    expect(html).toContain('<span class="chev" aria-hidden="true">▸</span>');
+  it("groups my augments and items and gives every image a data-n fallback", () => {
+    const html = matchRowHtml(detailed(), nameOf) + detailOf(detailed());
     expect(html).toContain('<span class="me-icon-group me-augs">');
     expect(html).toContain('<span class="me-icon-sep" aria-hidden="true"></span>');
     expect(html).toContain('<span class="me-icon-group me-items">');
-    expect(html).toContain('<span class="trk" title="隊上平均 37.2k">');
     expect(html).toContain('<img class="champ-ic" src="http://icon.localhost/champion/1.png" data-n="英雄1"');
-    // Every <img> in matchListHtml must carry a non-empty data-n fallback.
     const imgs = html.match(/<img\b[^>]*>/g) ?? [];
     expect(imgs.length).toBeGreaterThan(0);
-    for (const tag of imgs) {
-      expect(tag).toMatch(/\bdata-n="[^"]+"/);
-    }
+    for (const tag of imgs) expect(tag).toMatch(/\bdata-n="[^"]+"/);
   });
 
   it("omits the icon group separator when a player only has items", () => {
     const players = tenPlayers().map((p, i) => (i === 0 ? { ...p, augments: [] } : p));
-    const card = cardOf(matchListHtml([rec({ detail: { durationSec: 1127, players } })], nameOf));
+    const card = cardOf(detailOf(rec({ detail: { durationSec: 1127, players } })));
     expect(card).toContain('class="me-icon-group me-items"');
     expect(card).not.toContain("me-icon-sep");
   });
@@ -630,7 +627,7 @@ describe("initMatchHistory log view routing (#14)", () => {
 
     // Click overview's 查看完整紀錄 -> should activate 執行紀錄 view and show logFilter
     const trigger = { dataset: { go: "log", logView: "exec" } };
-    docClick?.({ target: { closest: (sel: string) => (sel === '[data-go="log"]' ? trigger : null) } });
+    docClick?.({ target: { closest: (sel: string) => (sel === "[data-go]" ? trigger : null) } });
 
     expect((els.matchView as { style: { display: string } }).style.display).toBe("none");
     expect((els.execView as { style: { display: string } }).style.display).toBe("");

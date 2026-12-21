@@ -210,25 +210,26 @@ export function teamCompare(detail: GameDetail, key: CompareKey): TeamCompare {
 /** Shared augment icons; each view controls their size in CSS. */
 function augmentIconsHtml(augments: AugmentPick[]): string {
   return augments
-    .slice(0, 6)
+    .slice(0, MAX_AUGMENTS)
     .map((a) => {
       const rarity = a.rarity ? ` aug-${a.rarity}` : "";
       const label = a.name.trim() || `#${a.id}`;
-      return `<img class="aug${rarity}" src="${escapeHtml(augmentIconUrl(a.id))}" data-n="${escapeHtml(label)}" alt="" loading="lazy" title="${escapeHtml(label)}">`;
+      return `<img class="aug${rarity}" src="${escapeHtml(augmentIconUrl(a.id))}" data-n="${escapeHtml(label)}" alt="" loading="lazy" decoding="async" title="${escapeHtml(label)}">`;
     })
     .join("");
 }
 
-/** The same grid as `.pl` so the numbers line up. */
-const tableHeadHtml = `<div class="hd"><span>英雄</span><span>玩家</span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num taken">承受</span><span class="num gold">金錢</span><span>海克斯／裝備</span></div>`;
+/** The most augment icons one player shows; the build column is sized for this many. */
+const MAX_AUGMENTS = 6;
+const ITEM_SLOTS = 7;
 
 type ItemNames = Readonly<Record<number, string>>;
 
 function itemIconsHtml(items: number[], names: ItemNames): string {
-  return items.slice(0, 7).map((id) => {
+  return items.slice(0, ITEM_SLOTS).map((id) => {
     const name = names[id];
     const title = name ? ` title="${escapeHtml(name)}"` : "";
-    return `<img src="${escapeHtml(itemIconUrl(id))}" data-n="${escapeHtml(name || "裝")}" alt="" loading="lazy"${title}>`;
+    return `<img src="${escapeHtml(itemIconUrl(id))}" data-n="${escapeHtml(name || "裝")}" alt="" loading="lazy" decoding="async"${title}>`;
   }).join("");
 }
 
@@ -246,19 +247,22 @@ function playerRowHtml(
     ? `${escapeHtml(name.slice(0, tagAt))}<span class="riot-tag">${escapeHtml(name.slice(tagAt))}</span>`
     : escapeHtml(name);
   const items = itemIconsHtml(p.items, itemNames);
-  const emptySlots = `<span class="item-empty" aria-hidden="true"></span>`.repeat(Math.max(0, 7 - p.items.length));
-  const cls = p.isMe ? "pl me" : "pl";
+  const emptySlots = `<span class="item-empty" aria-hidden="true"></span>`.repeat(Math.max(0, ITEM_SLOTS - p.items.length));
+  const cls = p.isMe ? "prow me" : "prow";
   return `<div class="${cls}">
-    <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
+    <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy" decoding="async"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
     <span class="nm" title="${escapeHtml(name)}">${displayName}</span>
-    <span class="kda">${p.kills}/${p.deaths}/${p.assists}</span>
-    <span class="dmg"><span class="n">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span>
-    <span class="taken">${formatK(p.damageTaken)}</span><span class="gold">${formatK(p.gold)}</span>
+    <span class="num kda">${p.kills}/${p.deaths}/${p.assists}</span>
+    <span class="dmg"><span class="num">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span>
+    <span class="num taken">${formatK(p.damageTaken)}</span><span class="num gold">${formatK(p.gold)}</span>
     <span class="build"><span class="augs">${augmentIconsHtml(p.augments)}</span><span class="items">${items}${emptySlots}</span></span>
   </div>`;
 }
 
-/** One team table; the title carries the result and the team totals. */
+/**
+ * One team table. Its title row doubles as the column header and uses the player rows' grid, so both
+ * tables (and every number in them) share one set of columns.
+ */
 function teamBlockHtml(
   title: string,
   players: PlayerStats[],
@@ -270,7 +274,8 @@ function teamBlockHtml(
   const gold = players.reduce((sum, p) => sum + p.gold, 0);
   const win = players.some((p) => p.win);
   const rows = players.map((p) => playerRowHtml(p, maxDamage, nameOf, itemNames)).join("");
-  return `<div class="team"><div class="team-hd"><b>${escapeHtml(title)}</b> · <span class="res ${win ? "win" : "loss"}">${win ? "勝" : "敗"}</span> · 擊殺 ${kills} · 金錢 ${formatK(gold)}</div>${tableHeadHtml}${rows}</div>`;
+  const head = `<div class="prow team-hd"><span class="tt"><b>${escapeHtml(title)}</b> <span class="res ${win ? "win" : "loss"}">${win ? "勝" : "敗"}</span> · ${kills} 殺 · ${formatK(gold)} 金</span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num taken">承受</span><span class="num gold">金錢</span><span class="build">海克斯・裝備</span></div>`;
+  return `<div class="team">${head}${rows}</div>`;
 }
 
 /** isMe's team first (我方/敵方); without isMe the lower team id first (藍方/紅方). */
@@ -285,7 +290,7 @@ function teamBlocks(players: PlayerStats[]): { title: string; players: PlayerSta
   ];
 }
 
-/** The three compare rows the card shows. */
+/** The three compare rows the personal block shows. */
 const compareRows: { key: CompareKey; label: string }[] = [
   { key: "damageToChampions", label: "傷害" },
   { key: "damageTaken", label: "承受" },
@@ -297,12 +302,11 @@ function compareRowHtml(detail: GameDetail, key: CompareKey, label: string, size
   const c = teamCompare(detail, key);
   const pct = (v: number) => (c.max > 0 ? Math.round((v / c.max) * 100) : 0);
   const avgTip = `隊上平均 ${formatK(c.avg)}`;
-  return `<div class="me-cmp"><span class="k">${label}</span><span class="trk" title="${escapeHtml(avgTip)}"><i class="fill" style="width:${pct(c.mine)}%"></i><i class="avg" style="left:${pct(c.avg)}%" title="${escapeHtml(avgTip)}"></i></span><span class="v">${escapeHtml(formatK(c.mine))}</span><span class="rk">第 ${c.rank} / ${size}</span></div>`;
+  return `<div class="me-cmp"><span class="k">${label}</span><span class="trk" title="${escapeHtml(avgTip)}"><i class="fill" style="width:${pct(c.mine)}%"></i><i class="avg" style="left:${pct(c.avg)}%" title="${escapeHtml(avgTip)}"></i></span><span class="v">${escapeHtml(formatK(c.mine))}</span><span class="rk" title="隊上第 ${c.rank} 名，共 ${size} 人">${c.rank} / ${size}</span></div>`;
 }
 
-/** Personal summary above the tables: champion art, KDA, ranks and picks. */
+/** Personal block above the tables: a narrow art strip, the big KDA, the highlight, the bars and my picks. */
 function personalCardHtml(
-  r: MatchRecord,
   detail: GameDetail,
   me: PlayerStats,
   nameOf: (id: number) => string,
@@ -321,61 +325,69 @@ function personalCardHtml(
     .filter(Boolean)
     .join(`<span class="me-icon-sep" aria-hidden="true"></span>`);
   const rows = compareRows.map((c) => compareRowHtml(detail, c.key, c.label, team.length)).join("");
-  const line = [
-    `<span class="res ${res}">${me.win ? "勝" : "敗"}</span>`,
-    escapeHtml(queueModeLabel(r.queueId)),
-    formatDuration(detail.durationSec),
-    escapeHtml(champName),
-  ].join(" · ");
-  return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt=""><div class="me-body"><div class="me-line">${line}</div><div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span></div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div><div class="me-icons">${iconGroups}</div></div></div>`;
+  return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt="" decoding="async"><div class="me-body"><div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span></div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div>${iconGroups ? `<div class="me-icons">${iconGroups}</div>` : ""}</div></div>`;
 }
 
-/** One muted line naming the ranking save the game was played with; "" for older records. */
-function rankingSaveNoteHtml(r: MatchRecord): string {
-  return r.rankingSave ? `<div class="match-save">排序存檔：${escapeHtml(r.rankingSave)}</div>` : "";
+/**
+ * The muted line at the bottom of an open game: duration, the ranking save it was played with, and the
+ * button that shows the app's log. Older records have no save name, and games without stats show their
+ * log directly, so any part may be missing.
+ */
+function matchFootHtml(r: MatchRecord, durationSec: number | null, logButton: boolean): string {
+  const parts = [
+    durationSec == null ? "" : `<span>遊戲時間 ${formatDuration(durationSec)}</span>`,
+    r.rankingSave ? `<span class="match-save">排序存檔：${escapeHtml(r.rankingSave)}</span>` : "",
+    logButton
+      ? `<button type="button" class="mlog-btn" data-mlog aria-expanded="false">App 做了什麼<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></button>`
+      : "",
+  ].filter(Boolean);
+  return parts.length ? `<div class="mfoot">${parts.join("")}</div>` : "";
 }
 
-/** Body of one `<details class="match">`: the log alone, or the two tables plus the folded log. */
-function matchBodyHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames): string {
-  const log = `<div class="log">${logLinesHtml(r.log)}</div>`;
+/**
+ * Everything under an open game's row. Built only when the row opens (see `syncCardBody`), so a long
+ * list of folded games costs one row each.
+ */
+export function matchDetailHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames = {}): string {
+  const log = logLinesHtml(r.log);
   const detail = r.detail;
   const players = detail?.players ?? [];
   if (!detail || !players.length) {
-    const note = r.result === "notPlayed" ? "" : `<div class="card-desc">用戶端已沒有這場的詳細資料。</div>`;
-    return `${note}${rankingSaveNoteHtml(r)}${log}`;
+    const note = r.result === "notPlayed" ? "" : `<div class="card-desc mnote">用戶端已沒有這場的詳細資料。</div>`;
+    return `<div class="mdetail">${note}${matchFootHtml(r, null, false)}<div class="log mlog">${log}</div></div>`;
   }
   const me = players.find((p) => p.isMe);
-  const card = me ? personalCardHtml(r, detail, me, nameOf, itemNames) : "";
+  const card = me ? personalCardHtml(detail, me, nameOf, itemNames) : "";
   const maxDamage = Math.max(...players.map((p) => p.damageToChampions));
+  const augCount = Math.min(MAX_AUGMENTS, Math.max(...players.map((p) => p.augments.length)));
   const teams = teamBlocks(players)
     .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf, itemNames))
     .join("");
-  return `${card}<div class="match-dur">遊戲時間 <b>${formatDuration(detail.durationSec)}</b></div>${teams}${rankingSaveNoteHtml(r)}<details class="match-log"><summary>App 做了什麼（${r.log.length} 行）</summary>${log}</details>`;
+  return `<div class="mdetail">${card}<div class="teams" style="--augs:${augCount}">${teams}</div>${matchFootHtml(r, detail.durationSec, true)}<div class="log mlog" hidden>${log}</div></div>`;
 }
 
-/** Column header row above the collapsed match list; matches `.match > summary`'s grid tracks. */
-const matchListHeadHtml = `<div class="match-list-hd" aria-hidden="true"><span class="chev"></span><span class="t">時間</span><span class="mode">模式</span><span class="champ">英雄</span><span class="kda">KDA</span><span class="dmg">傷害</span><span class="gold">金錢</span><span class="augs">海克斯</span><span class="res">勝負</span><span class="acts">App 動作</span></div>`;
+/** Column header above the folded rows; `.mhead` and `.mrow` share one `grid-template-columns`. */
+export const matchListHeadHtml = `<div class="mhead" aria-hidden="true"><span></span><span class="num">KDA</span><span class="num">傷害</span><span class="num"></span><span>App 動作</span><span></span></div>`;
 const emptyMatchListHtml = `<div class="card-desc">還沒有對戰紀錄。打完一場 ARAM 或 Mayhem 後會出現在這裡。</div>`;
 
-function matchCardContentsHtml(r: MatchRecord, nameOf: (id: number) => string, itemNames: ItemNames): string {
+/**
+ * One folded game: avatar, champion, mode · time, then KDA, damage and its share (two columns, so the
+ * numbers stay right-aligned whatever the percent's width), what the app did, and the result.
+ */
+export function matchRowHtml(r: MatchRecord, nameOf: (id: number) => string): string {
   const res = resultLabel(r.result);
   const champ = r.championId == null ? "—" : nameOf(r.championId);
-  const me = r.detail?.players.find((p) => p.isMe);
+  const detail = r.detail;
+  const me = detail?.players.find((p) => p.isMe);
   const kda = me ? `${me.kills}/${me.deaths}/${me.assists}` : "—";
   const dmg = me ? formatK(me.damageToChampions) : "—";
-  const gold = me ? formatK(me.gold) : "—";
-  const augs = me ? augmentIconsHtml(me.augments) : "";
-  return `<summary><span class="chev" aria-hidden="true">▸</span><span class="t">${escapeHtml(formatMatchTime(r.date, r.time))}</span><span class="mode">${escapeHtml(queueModeLabel(r.queueId))}</span><span class="champ">${escapeHtml(champ)}</span><span class="kda">${kda}</span><span class="dmg">${dmg}</span><span class="gold">${gold}</span><span class="augs">${augs}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span></summary>${matchBodyHtml(r, nameOf, itemNames)}`;
-}
-
-/** One line per game, newest first and opened; the record's own log lines expand below it. */
-export function matchListHtml(records: MatchRecord[], nameOf: (id: number) => string, itemNames: ItemNames = {}): string {
-  if (!records.length) return emptyMatchListHtml;
-  const items = [...records]
-    .reverse()
-    .map((r, i) => `<details class="match"${i === 0 ? " open" : ""}>${matchCardContentsHtml(r, nameOf, itemNames)}</details>`)
-    .join("");
-  return `${matchListHeadHtml}${items}`;
+  const share = me && detail ? `${damageShare(me, teamOf(detail, me))}%` : "";
+  const avatar =
+    r.championId == null
+      ? `<span class="av ph" aria-hidden="true">?</span>`
+      : `<img class="av" src="${escapeHtml(ICON(r.championId))}" data-n="${escapeHtml(champ)}" alt="" loading="lazy" decoding="async">`;
+  const when = `${escapeHtml(queueModeLabel(r.queueId))} · ${escapeHtml(formatMatchTime(r.date, r.time))}`;
+  return `<summary class="mrow"><span class="mchamp">${avatar}<span class="mt"><b class="champ">${escapeHtml(champ)}</b><small>${when}</small></span></span><span class="num kda">${kda}</span><span class="num dmg">${dmg}</span><span class="num pct">${share}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span></summary>`;
 }
 
 /* ---------- 紀錄 page wiring ---------- */
@@ -397,7 +409,7 @@ const statColumns: { key: StatSortKey; label: string; cls: string }[] = [
   { key: "kda", label: "KDA", cls: "num" },
   { key: "damageShare", label: "傷害佔比", cls: "num" },
   { key: "topDamage", label: "輸出第一", cls: "num" },
-  { key: "last", label: "最近一場", cls: "t" },
+  { key: "last", label: "最近一場", cls: "num" },
 ];
 
 /** `2026-11-30 20:31:07` -> `11/30`. */
@@ -435,20 +447,21 @@ export function championStatsHtml(
     .map((s) => {
       const kda = kdaRatio(s);
       const share = avgDamageShare(s);
-      const low = s.games < MIN_SAMPLE ? " low" : "";
+      const few = s.games < MIN_SAMPLE;
       const wr = Math.round(winRate(s) * 100);
-      return `<div class="cs-row${low}" data-champ="${s.championId}" role="button" tabindex="0" title="只看這隻的對戰"><span class="champ">${escapeHtml(
+      const tip = few ? `只看這隻的對戰（不到 ${MIN_SAMPLE} 場，參考就好）` : "只看這隻的對戰";
+      return `<div class="cs-row${few ? " low" : ""}" data-champ="${s.championId}" role="button" tabindex="0" title="${tip}"><span class="champ">${escapeHtml(
         nameOf(s.championId)
       )}</span><span class="num">${s.games}</span><span class="num wr${wr >= 50 ? " up" : " down"}">${wr}%</span><span class="num">${
         kda == null ? "—" : kda.toFixed(2)
       }</span><span class="num">${share == null ? "—" : `${Math.round(share)}%`}</span><span class="num">${
         s.detailGames ? s.topDamage : "—"
-      }</span><span class="t">${shortDate(s.last)}</span></div>`;
+      }</span><span class="num">${shortDate(s.last)}</span></div>`;
     })
     .join("");
   return `<div class="card-desc cs-scope">${escapeHtml(scopeText)} · ${total} 場 ${wins} 勝（${Math.round(
     (100 * wins) / total
-  )}%）· 少於 ${MIN_SAMPLE} 場的灰色顯示 · 點一列只看那隻的對戰</div>${noteHtml}<div class="cs-table"><div class="cs-hd"><span class="champ">英雄</span>${head}</div>${rows}</div>`;
+  )}%）</div>${noteHtml}<div class="cs-table"><div class="cs-hd"><span class="champ">英雄</span>${head}</div>${rows}</div>`;
 }
 
 /* ---------- 紀錄 page wiring (state) ---------- */
@@ -463,17 +476,28 @@ let matchesReloadRequested = false;
 let champFilter: number | null = null;
 let statSort: { key: StatSortKey; desc: boolean } = { key: "games", desc: true };
 let onStatsChanged: () => void = () => {};
+
+/** Games the list shows at first; 顯示更早的 adds this many more. */
+export const MATCH_PAGE = 20;
+let matchLimit = MATCH_PAGE;
+/** Open games build their detail only while the 紀錄 page is on screen; leaving it drops them. */
+let logPageShown = false;
+
 interface MatchCard {
   element: HTMLDetailsElement;
-  html: string;
+  record: MatchRecord;
   recordSnapshot: string;
-  itemNames: ItemNames;
+  rowHtml: string;
+  /** What the built detail shows; null while the card has none (folded, or the page is hidden). */
+  body: { recordSnapshot: string; itemNames: ItemNames } | null;
 }
 
 let matchCards = new Map<string, MatchCard>();
+const cardOfElement = new WeakMap<Element, MatchCard>();
 let renderedChampFilter: number | null = null;
 let matchListHeadingHtml = "";
 let matchListHeading: Element[] = [];
+let moreButton: HTMLButtonElement | null = null;
 /** Card of the newest game shown, the one opened on its own. */
 let newestCard: HTMLDetailsElement | null = null;
 /** Cards the user opened or folded during this visit of the page; a new game leaves them alone. */
@@ -497,13 +521,59 @@ export function matchCardOpen(card: {
   return card.wasOpen;
 }
 
-/** Back to the default: only the newest game open. Runs whenever the 紀錄 page is opened. */
+/** Shows or hides the app's log under an open game, keeping its button's state in step. */
+function setMatchLogOpen(detail: Element, open: boolean) {
+  detail.querySelector("[data-mlog]")?.setAttribute("aria-expanded", String(open));
+  const log = detail.querySelector<HTMLElement>(".mlog");
+  if (log) log.hidden = !open;
+}
+
+/**
+ * Builds the detail of an open card (or rebuilds it when its record changed) and drops the detail of a
+ * folded one. A rebuild keeps the log's open state and skips the entry animation.
+ */
+function syncCardBody(card: MatchCard) {
+  const { element } = card;
+  const current = element.querySelector(":scope > .mdetail");
+  if (!element.open || !logPageShown) {
+    current?.remove();
+    card.body = null;
+    return;
+  }
+  if (current && card.body?.recordSnapshot === card.recordSnapshot && card.body.itemNames === lastItemNames) return;
+  const template = document.createElement("template");
+  template.innerHTML = matchDetailHtml(card.record, championName, lastItemNames);
+  const next = template.content.firstElementChild;
+  if (!next) return;
+  if (current) {
+    next.classList.add("still");
+    if (current.querySelector('[data-mlog][aria-expanded="true"]')) setMatchLogOpen(next, true);
+    current.replaceWith(next);
+  } else {
+    element.append(next);
+  }
+  card.body = { recordSnapshot: card.recordSnapshot, itemNames: lastItemNames };
+}
+
+function setCardOpen(element: HTMLDetailsElement, open: boolean) {
+  if (element.open !== open) element.open = open;
+  const card = cardOfElement.get(element);
+  if (card) syncCardBody(card);
+}
+
+/** Back to the default: the first page of games with only the newest open. Runs whenever the 紀錄 page opens. */
 function foldToNewest() {
   touchedCards = new WeakSet();
-  for (const { element } of matchCards.values()) {
-    const open = element === newestCard;
-    if (element.open !== open) element.open = open;
+  if (matchLimit !== MATCH_PAGE) {
+    matchLimit = MATCH_PAGE;
+    renderMatchList();
   }
+  for (const { element } of matchCards.values()) setCardOpen(element, element === newestCard);
+}
+
+/** Leaving the 紀錄 page: every built detail goes, so its tables and icons stop holding memory. */
+function releaseMatchDetails() {
+  for (const card of matchCards.values()) syncCardBody(card);
 }
 
 function renderMatchListHeading(box: HTMLElement, html: string) {
@@ -520,10 +590,12 @@ function renderMatchList() {
   const box = document.getElementById("matchList");
   if (!box) return;
   // The same games the stats row counts, so the two numbers always match.
-  const shown = champFilter == null ? lastRecords : championGames(lastRecords, state.activePuuid, champFilter);
+  const all = champFilter == null ? lastRecords : championGames(lastRecords, state.activePuuid, champFilter);
+  if (renderedChampFilter !== champFilter) matchLimit = MATCH_PAGE;
+  const shown = all.slice(Math.max(0, all.length - matchLimit));
   const scope = state.activePuuid ? "目前帳號" : "全部帳號";
   const filter = champFilter == null ? "" : `<div class="match-filter"><span>只看 ${escapeHtml(championName(champFilter))} 在${scope}分出勝負的 ${
-    shown.length
+    all.length
   } 場</span><button class="btn" data-clear-filter>顯示全部</button></div>`;
   renderMatchListHeading(box, filter + (shown.length ? matchListHeadHtml : emptyMatchListHtml));
 
@@ -550,18 +622,20 @@ function renderMatchList() {
     });
     if (element.open !== open) element.open = open;
 
-    const recordSnapshot = JSON.stringify(record);
-    if (current?.recordSnapshot === recordSnapshot && current.itemNames === lastItemNames) {
-      nextCards.set(key, current);
-      continue;
+    const recordSnapshot = recordSnapshotOf(record, current);
+    const rowHtml = current?.recordSnapshot === recordSnapshot ? current.rowHtml : matchRowHtml(record, championName);
+    if (current?.rowHtml !== rowHtml) {
+      const template = document.createElement("template");
+      template.innerHTML = rowHtml;
+      const summary = element.querySelector(":scope > summary");
+      if (summary) summary.replaceWith(template.content);
+      else element.prepend(template.content);
     }
-    const html = matchCardContentsHtml(record, championName, lastItemNames);
-    if (current?.html !== html) {
-      const logWasOpen = element.querySelector(".match-log[open]") !== null;
-      element.innerHTML = html;
-      if (logWasOpen) element.querySelector(".match-log")?.setAttribute("open", "");
-    }
-    nextCards.set(key, { element, html, recordSnapshot, itemNames: lastItemNames });
+    const card: MatchCard = current ?? { element, record, recordSnapshot, rowHtml, body: null };
+    Object.assign(card, { record, recordSnapshot, rowHtml });
+    cardOfElement.set(element, card);
+    syncCardBody(card);
+    nextCards.set(key, card);
   }
   for (const [key, card] of matchCards) {
     if (!nextCards.has(key)) card.element.remove();
@@ -571,9 +645,22 @@ function renderMatchList() {
     if (element === nextSibling) nextSibling = nextSibling.nextElementSibling;
     else box.insertBefore(element, nextSibling);
   }
+  const hidden = all.length - shown.length;
+  if (hidden > 0) {
+    moreButton ??= Object.assign(document.createElement("button"), { type: "button", className: "btn ghost mmore" });
+    moreButton.textContent = `顯示更早的 ${Math.min(MATCH_PAGE, hidden)} 場`;
+    box.append(moreButton);
+  } else {
+    moreButton?.remove();
+  }
   matchCards = nextCards;
   newestCard = nextNewest;
   renderedChampFilter = champFilter;
+}
+
+/** A card's record as text, reusing the old text when the record object did not change. */
+function recordSnapshotOf(record: MatchRecord, current: MatchCard | undefined): string {
+  return current?.record === record ? current.recordSnapshot : JSON.stringify(record);
 }
 
 function renderChampionStats() {
@@ -702,23 +789,58 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
       row.click();
     }
   });
-  document.getElementById("matchList")?.addEventListener("click", (e) => {
+  const matchList = document.getElementById("matchList");
+  matchList?.addEventListener("click", (e) => {
     const target = e.target as HTMLElement;
     if (target.closest("[data-clear-filter]")) {
       champFilter = null;
       renderMatchList();
       return;
     }
-    // A click (or Enter/Space) on a card's own summary is the user choosing that card's state.
-    const card = target.closest("summary")?.parentElement;
-    if (card instanceof HTMLDetailsElement && card.classList.contains("match")) touchedCards.add(card);
+    if (target.closest(".mmore")) {
+      matchLimit += MATCH_PAGE;
+      renderMatchList();
+      return;
+    }
+    const logBtn = target.closest("[data-mlog]");
+    const detail = logBtn?.closest(".mdetail");
+    if (logBtn && detail) {
+      setMatchLogOpen(detail, logBtn.getAttribute("aria-expanded") !== "true");
+      return;
+    }
+    // A click (or Enter/Space) on a card's own row is the user choosing that card's state. The card is
+    // toggled here rather than by the browser so its detail exists before the next frame paints.
+    const summary = target.closest("summary.mrow");
+    const card = summary?.parentElement;
+    if (card instanceof HTMLDetailsElement && card.classList.contains("match")) {
+      e.preventDefault();
+      touchedCards.add(card);
+      setCardOpen(card, !card.open);
+    }
   });
+  // Anything else that opens a card (find-in-page, a refresh) still gets its detail built.
+  matchList?.addEventListener(
+    "toggle",
+    (e) => {
+      const card = cardOfElement.get(e.target as Element);
+      if (card) syncCardBody(card);
+    },
+    true,
+  );
 
-  // The nav item and the overview's 查看完整紀錄 link both open this page.
+  // The nav item and the overview's 查看完整紀錄 link both open this page; every other page drops the details.
   document.addEventListener("click", (e) => {
     const target = e.target as HTMLElement | null;
-    const trigger = target?.closest<HTMLElement>('[data-go="log"]');
+    const trigger = target?.closest<HTMLElement>("[data-go]");
     if (!trigger) return;
+    if (trigger.dataset.go !== "log") {
+      if (logPageShown) {
+        logPageShown = false;
+        releaseMatchDetails();
+      }
+      return;
+    }
+    logPageShown = true;
     foldToNewest();
     const requested = trigger.dataset.logView;
     if (requested === "exec" || requested === "matches" || requested === "champs") {
