@@ -384,13 +384,78 @@ pub fn left_match_list(game_id: i64, listed: &std::collections::HashSet<i64>) ->
     !listed.contains(&game_id) && listed.iter().min().is_some_and(|&oldest| game_id < oldest)
 }
 
+/// What `GET /lol-match-history/v1/games/{gameId}` said about one game.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GameLookup {
+    Found(serde_json::Value),
+    /// HTTP 404: the client's match history has no such game.
+    NotFound,
+    /// No answer, another status or an unusable body: try again another run.
+    Failed(String),
+}
+
+/// Classifies the games endpoint's reply for `game_id`. Only a 404 is "not
+/// found"; a 200 counts only when it is that game with its participants.
+pub fn classify_game_lookup(status: u16, body: Option<serde_json::Value>, game_id: i64) -> GameLookup {
+    match status {
+        404 => GameLookup::NotFound,
+        200..=299 => match body {
+            Some(game)
+                if game.get("gameId").and_then(|v| v.as_i64()) == Some(game_id)
+                    && game
+                        .get("participants")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|p| !p.is_empty()) =>
+            {
+                GameLookup::Found(game)
+            }
+            _ => GameLookup::Failed(format!("HTTP {status}，內容不是這場對戰")),
+        },
+        _ => GameLookup::Failed(format!("HTTP {status}")),
+    }
+}
+
+/// How many games one run looks up by id outside the client's match list.
+pub const MAX_DIRECT_LOOKUPS: usize = 20;
+
+/// Games of the logged-in account (`current_puuid`, whose match list `listed`
+/// is) that left that list while still missing their result or detail, newest
+/// first. The client may still answer for them by id, so they are looked up
+/// one by one instead of being given up on.
+pub fn direct_lookup_ids(
+    records: &[MatchRecord],
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+) -> Vec<i64> {
+    if current_puuid.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut ids: Vec<i64> = records
+        .iter()
+        .filter(|r| r.puuid.as_deref() == Some(current_puuid))
+        .filter(|r| needs_detail(r) || r.result == MatchResult::Unknown)
+        .filter_map(|r| r.game_id)
+        .filter(|id| left_match_list(*id, listed))
+        .collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.dedup();
+    ids.truncate(MAX_DIRECT_LOOKUPS);
+    ids
+}
+
 /// A record that can never get a result or per-game detail, so it would show
-/// "result unknown" forever: it reached the game, has neither, and either has
-/// no game id to look up, or names a game of the logged-in account
+/// "result unknown" forever: it reached the game and has neither, and either
+/// has no game id to look up, or names a game of the logged-in account
 /// (`current_puuid`, whose match list `listed` is) that has dropped out of that
-/// list. Records of another account, or with no account, are not judged by
-/// this list; dodges (`NotPlayed`) are never unfillable.
-pub fn is_unfillable(record: &MatchRecord, listed: &std::collections::HashSet<i64>, current_puuid: &str) -> bool {
+/// list and that the client answered 404 for when asked by id (`not_found`).
+/// Records of another account or with no account are never judged; dodges
+/// (`NotPlayed`) are never unfillable.
+pub fn is_unfillable(
+    record: &MatchRecord,
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+    not_found: &std::collections::HashSet<i64>,
+) -> bool {
     if record.result != MatchResult::Unknown || record.detail.is_some() {
         return false;
     }
@@ -399,7 +464,7 @@ pub fn is_unfillable(record: &MatchRecord, listed: &std::collections::HashSet<i6
         Some(game_id) => {
             let mine = !current_puuid.trim().is_empty()
                 && record.puuid.as_deref() == Some(current_puuid);
-            mine && left_match_list(game_id, listed)
+            mine && left_match_list(game_id, listed) && not_found.contains(&game_id)
         }
     }
 }
@@ -409,10 +474,11 @@ pub fn take_unfillable(
     records: &mut Vec<MatchRecord>,
     listed: &std::collections::HashSet<i64>,
     current_puuid: &str,
+    not_found: &std::collections::HashSet<i64>,
 ) -> Vec<MatchRecord> {
     let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(records)
         .into_iter()
-        .partition(|r| is_unfillable(r, listed, current_puuid));
+        .partition(|r| is_unfillable(r, listed, current_puuid, not_found));
     *records = kept;
     gone
 }
@@ -1533,37 +1599,113 @@ mod tests {
         // client closed (or the app quit) before their result was fetched, and
         // they later fell out of the client's last 20 games.
         let listed: std::collections::HashSet<i64> = [472_000_000, 473_000_000].into_iter().collect();
+        let gone_404: std::collections::HashSet<i64> = [470_901_267, 472_000_000, 474_000_000].into_iter().collect();
         let mine = |game_id: Option<i64>, result: MatchResult| MatchRecord {
             puuid: Some("me".into()),
             ..sample_record(game_id, result)
         };
-        assert!(is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "me"));
-        assert!(is_unfillable(&mine(None, MatchResult::Unknown), &listed, "me"), "no id to look up");
+        let dead = |r: &MatchRecord| is_unfillable(r, &listed, "me", &gone_404);
+        assert!(dead(&mine(Some(470_901_267), MatchResult::Unknown)), "left the list, then 404 by id");
+        assert!(dead(&mine(None, MatchResult::Unknown)), "no id to look up");
 
-        assert!(!is_unfillable(&mine(Some(474_000_000), MatchResult::Unknown), &listed, "me"), "just ended");
-        assert!(!is_unfillable(&mine(Some(472_000_000), MatchResult::Unknown), &listed, "me"), "still listed");
-        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &Default::default(), "me"));
-        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Win), &listed, "me"));
-        assert!(!is_unfillable(&mine(None, MatchResult::NotPlayed), &listed, "me"), "a dodge stays");
+        assert!(
+            !is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "me", &Default::default()),
+            "not asked by id yet, or the lookup failed: keep it"
+        );
+        assert!(!dead(&mine(Some(474_000_000), MatchResult::Unknown)), "just ended");
+        assert!(!dead(&mine(Some(472_000_000), MatchResult::Unknown)), "still listed");
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &Default::default(), "me", &gone_404));
+        assert!(!dead(&mine(Some(470_901_267), MatchResult::Win)));
+        assert!(!dead(&mine(None, MatchResult::NotPlayed)), "a dodge stays");
         let detailed = MatchRecord { detail: Some(fixture_detail("me")), ..mine(Some(470_901_267), MatchResult::Unknown) };
-        assert!(!is_unfillable(&detailed, &listed, "me"));
+        assert!(!dead(&detailed));
         // Another account's list says nothing about this account's games.
-        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "alt"));
-        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, ""));
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "alt", &gone_404));
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "", &gone_404));
         let legacy = sample_record(Some(470_901_267), MatchResult::Unknown);
-        assert!(!is_unfillable(&legacy, &listed, "me"), "no account on the record");
+        assert!(!dead(&legacy), "no account on the record");
+    }
 
-        let mut records = vec![
-            mine(Some(470_000_000), MatchResult::Win),
-            mine(Some(470_901_267), MatchResult::Unknown),
-            mine(None, MatchResult::NotPlayed),
-            mine(Some(471_031_233), MatchResult::Unknown),
-            mine(Some(474_000_000), MatchResult::Unknown),
+    #[test]
+    fn test_direct_lookup_asks_only_for_this_accounts_games_off_the_list() {
+        let listed: std::collections::HashSet<i64> = [500, 510].into_iter().collect();
+        let mine = |game_id: Option<i64>, result: MatchResult| MatchRecord {
+            puuid: Some("me".into()),
+            ..sample_record(game_id, result)
+        };
+        let records = vec![
+            mine(Some(400), MatchResult::Unknown),
+            mine(Some(450), MatchResult::Win),              // result, but no detail yet
+            MatchRecord { detail: Some(fixture_detail("me")), ..mine(Some(460), MatchResult::Win) },
+            mine(Some(470), MatchResult::NotPlayed),
+            mine(None, MatchResult::Unknown),
+            mine(Some(505), MatchResult::Unknown),          // inside the list's range
+            mine(Some(520), MatchResult::Unknown),          // just ended
+            MatchRecord { puuid: Some("alt".into()), ..sample_record(Some(300), MatchResult::Unknown) },
+            sample_record(Some(310), MatchResult::Unknown), // no account
         ];
-        let gone = take_unfillable(&mut records, &listed, "me");
-        let ids = |list: &[MatchRecord]| list.iter().map(|r| r.game_id).collect::<Vec<_>>();
-        assert_eq!(ids(&gone), vec![Some(470_901_267), Some(471_031_233)]);
-        assert_eq!(ids(&records), vec![Some(470_000_000), None, Some(474_000_000)]);
+        assert_eq!(direct_lookup_ids(&records, &listed, "me"), vec![450, 400]);
+        assert!(direct_lookup_ids(&records, &listed, "").is_empty());
+        assert!(direct_lookup_ids(&records, &Default::default(), "me").is_empty());
+        let many: Vec<_> = (0..30).map(|i| mine(Some(100 + i), MatchResult::Unknown)).collect();
+        let ids = direct_lookup_ids(&many, &listed, "me");
+        assert_eq!(ids.len(), MAX_DIRECT_LOOKUPS);
+        assert_eq!(ids[0], 129, "newest first");
+    }
+
+    #[test]
+    fn test_classify_game_lookup_only_trusts_404_and_the_right_game() {
+        let game = fixture();
+        let id = game["gameId"].as_i64().unwrap();
+        assert_eq!(classify_game_lookup(200, Some(game.clone()), id), GameLookup::Found(game.clone()));
+        assert_eq!(classify_game_lookup(404, None, id), GameLookup::NotFound);
+        assert!(matches!(classify_game_lookup(200, Some(game), id + 1), GameLookup::Failed(_)), "another game");
+        assert!(matches!(classify_game_lookup(200, Some(serde_json::json!({})), id), GameLookup::Failed(_)));
+        assert!(matches!(classify_game_lookup(200, None, id), GameLookup::Failed(_)));
+        assert!(matches!(classify_game_lookup(500, None, id), GameLookup::Failed(_)));
+        assert!(matches!(classify_game_lookup(0, None, id), GameLookup::Failed(_)), "no answer");
+    }
+
+    #[test]
+    fn test_off_list_games_are_filled_by_id_and_only_404s_are_dropped() {
+        // Mock of one backfill run on the owner's case: the list holds newer
+        // games only; the games endpoint answers per id.
+        let fixture_id = fixture()["gameId"].as_i64().unwrap();
+        let listed: std::collections::HashSet<i64> = [fixture_id + 10, fixture_id + 20].into_iter().collect();
+        let mine = |game_id: i64| MatchRecord {
+            puuid: Some("puuid-6".into()),
+            ..sample_record(Some(game_id), MatchResult::Unknown)
+        };
+        let (found, gone, flaky) = (fixture_id, fixture_id - 1, fixture_id - 2);
+        let mut records = vec![mine(flaky), mine(gone), mine(found)];
+        let lookups = |id: i64| match id {
+            id if id == found => classify_game_lookup(200, Some(fixture()), id),
+            id if id == gone => classify_game_lookup(404, None, id),
+            id => classify_game_lookup(503, None, id),
+        };
+        let asked = direct_lookup_ids(&records, &listed, "puuid-6");
+        assert_eq!(asked, vec![found, gone, flaky]);
+        let mut details = Vec::new();
+        let mut not_found = std::collections::HashSet::new();
+        for id in asked {
+            match lookups(id) {
+                GameLookup::Found(game) => {
+                    details.push((id, parse_game_detail(&game, "puuid-6", &no_augments()).unwrap()))
+                }
+                GameLookup::NotFound => {
+                    not_found.insert(id);
+                }
+                GameLookup::Failed(_) => {}
+            }
+        }
+        assert!(apply_details(&mut records, details));
+        let dropped = take_unfillable(&mut records, &listed, "puuid-6", &not_found);
+        assert_eq!(dropped.iter().map(|r| r.game_id).collect::<Vec<_>>(), vec![Some(gone)]);
+        let kept: Vec<_> = records.iter().map(|r| (r.game_id, r.result)).collect();
+        assert_eq!(kept[0], (Some(flaky), MatchResult::Unknown), "a failed lookup keeps the record");
+        assert_eq!(kept[1].0, Some(found));
+        assert_ne!(kept[1].1, MatchResult::Unknown, "filled from the game by id");
+        assert!(records[1].detail.is_some());
     }
 
     #[test]

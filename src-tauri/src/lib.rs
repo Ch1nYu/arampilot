@@ -1128,11 +1128,12 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
 /// match history, and tags pre-0.5 records with the logged-in account when it
 /// played them; true when the file changed.
 ///
-/// Records that can never be filled ([`match_history::is_unfillable`]) are
-/// removed after the whole file is copied to `backups/`; one log line counts them.
-///
-/// Only games the client still lists are fetched: older ids would answer 404 on
-/// every page open.
+/// Games the client still lists are fetched every time. Games of this account
+/// that left the list still missing data are asked for by id once per run
+/// (older ids answered on every page open would only repeat the same 404s).
+/// An unknown game the client answers 404 for, or one without a game id, can
+/// never be filled ([`match_history::is_unfillable`]): it is removed after the
+/// whole file is copied to `backups/`, with one log line.
 async fn backfill_match_results(app: &tauri::AppHandle, lcu: &SharedLcu) -> bool {
     let path = match_history_path();
     let records = match_history::read_records(&path);
@@ -1171,6 +1172,40 @@ async fn backfill_match_results(app: &tauri::AppHandle, lcu: &SharedLcu) -> bool
             games.push((game_id, game));
         }
     }
+    let direct: Vec<i64> = {
+        let mut tried = DIRECT_LOOKUP_TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        match_history::direct_lookup_ids(&records, &listed, &current_puuid)
+            .into_iter()
+            .filter(|id| tried.insert(*id))
+            .collect()
+    };
+    let mut not_found = std::collections::HashSet::new();
+    let (mut found, mut failed) = (0usize, Vec::new());
+    for &game_id in &direct {
+        match lcu.lookup_game(game_id).await {
+            match_history::GameLookup::Found(game) => {
+                found += 1;
+                games.push((game_id, game));
+            }
+            match_history::GameLookup::NotFound => {
+                not_found.insert(game_id);
+            }
+            match_history::GameLookup::Failed(why) => failed.push(format!("{game_id}：{why}")),
+        }
+    }
+    if !direct.is_empty() {
+        let mut reason = format!(
+            "{} 場已不在用戶端最近 20 場：查回 {found} 場、用戶端查無 {} 場、查詢失敗 {} 場",
+            direct.len(),
+            not_found.len(),
+            failed.len()
+        );
+        if !failed.is_empty() {
+            reason.push_str(&format!("（{}）", failed.join("；")));
+        }
+        let kind = if failed.is_empty() { "sys" } else { "err" };
+        let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": "用 gameId 補對戰紀錄", "reason": reason }));
+    }
     let details = if games.is_empty() {
         Vec::new()
     } else {
@@ -1200,26 +1235,30 @@ async fn backfill_match_results(app: &tauri::AppHandle, lcu: &SharedLcu) -> bool
     let detailed = match_history::apply_details(&mut records, details);
     // Records from before 0.5 get the account that played them, once known.
     let claimed = match_history::claim_records(&mut records, &listed, &current_puuid, &current_name);
-    let pruned = prune_unfillable_records(app, &path, &mut records, &listed, &current_puuid);
+    let pruned = prune_unfillable_records(app, &path, &mut records, &listed, &current_puuid, &not_found);
     if !(resolved || detailed || claimed || pruned) {
         return false;
     }
     match_history::write_records(&path, &records, match_history::KEEP_RECORDS).is_ok()
 }
 
+/// Games already asked for by id this run ([`match_history::direct_lookup_ids`]).
+static DIRECT_LOOKUP_TRIED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
 /// Drops records whose result and detail can never be filled: played games
-/// with no game id, or games of this account that left its match list before
-/// their result was fetched (client or app closed right after the game, then
-/// 20 more games). Backs the file up first and keeps everything when that
-/// fails. True when records were dropped.
+/// with no game id, or games of this account that left its match list and that
+/// the client answered 404 for by id. Backs the file up first and keeps
+/// everything when that fails. True when records were dropped.
 fn prune_unfillable_records(
     app: &tauri::AppHandle,
     path: &std::path::Path,
     records: &mut Vec<match_history::MatchRecord>,
     listed: &std::collections::HashSet<i64>,
     current_puuid: &str,
+    not_found: &std::collections::HashSet<i64>,
 ) -> bool {
-    if !records.iter().any(|r| match_history::is_unfillable(r, listed, current_puuid)) {
+    if !records.iter().any(|r| match_history::is_unfillable(r, listed, current_puuid, not_found)) {
         return false;
     }
     let backups = config::app_data_dir().join("backups");
@@ -1227,7 +1266,7 @@ fn prune_unfillable_records(
     let (kind, title, reason, pruned) =
         match match_history::backup_records_file(path, &backups, &stamp, "before-prune") {
             Ok(copy) => {
-                let gone = match_history::take_unfillable(records, listed, current_puuid);
+                let gone = match_history::take_unfillable(records, listed, current_puuid, not_found);
                 let games = gone
                     .iter()
                     .map(|r| format!("{} {}", r.date, r.time))

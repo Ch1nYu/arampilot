@@ -1271,6 +1271,23 @@ impl LcuManager {
             .await
     }
 
+    /// [`Self::fetch_game`] for a game outside the recent list: tells "the client
+    /// has no such game" (404) apart from a request that failed.
+    pub async fn lookup_game(&self, game_id: i64) -> crate::match_history::GameLookup {
+        use crate::match_history::{GameLookup, classify_game_lookup};
+        let path = format!("/lol-match-history/v1/games/{game_id}");
+        let Some(req) = self.request(reqwest::Method::GET, &path, None).await else {
+            return GameLookup::Failed(NOT_CONNECTED.to_string());
+        };
+        let res = match req.send().await {
+            Ok(res) => res,
+            Err(e) => return GameLookup::Failed(e.to_string()),
+        };
+        let status = res.status().as_u16();
+        let body = if res.status().is_success() { res.json().await.ok() } else { None };
+        classify_game_lookup(status, body, game_id)
+    }
+
     /// Honor ballot of the just-finished game; `None` when unavailable
     /// (the ballot only exists between the end of the game and `play_again`).
     pub async fn fetch_honor_ballot(&self) -> Option<serde_json::Value> {
