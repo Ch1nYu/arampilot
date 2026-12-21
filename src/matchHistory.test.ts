@@ -186,10 +186,14 @@ describe("matchRowHtml", () => {
     const at = order.map((cls) => html.indexOf(cls));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    // the header has one cell per column, the numeric ones right-aligned the same way
+    // the header has one cell per column, each with the class of the cell under it
     const head = matchListHeadHtml.match(/<span[^>]*>[^<]*<\/span>/g) ?? [];
     expect(head).toHaveLength(order.length);
-    expect(head.slice(1, 4).every((cell) => cell.includes('class="num"'))).toBe(true);
+    head.forEach((cell, i) => expect(cell).toContain(order[i]));
+  });
+
+  it("labels the share column, so 傷害 heads the damage numbers alone", () => {
+    expect(matchListHeadHtml).toContain('<span class="num dmg">傷害</span><span class="num pct">佔比</span>');
   });
 
   it("puts damage and its share in separate cells so the numbers stay aligned", () => {

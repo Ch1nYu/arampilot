@@ -366,8 +366,11 @@ export function matchDetailHtml(r: MatchRecord, nameOf: (id: number) => string, 
   return `<div class="mdetail">${card}<div class="teams" style="--augs:${augCount}">${teams}</div>${matchFootHtml(r, detail.durationSec, true)}<div class="log mlog" hidden>${log}</div></div>`;
 }
 
-/** Column header above the folded rows; `.mhead` and `.mrow` share one `grid-template-columns`. */
-export const matchListHeadHtml = `<div class="mhead" aria-hidden="true"><span></span><span class="num">KDA</span><span class="num">傷害</span><span class="num"></span><span>App 動作</span><span></span></div>`;
+/**
+ * Column header above the folded rows. `.mhead` and `.mrow` share one `grid-template-columns`, and each header
+ * cell carries the class of the row cell under it; numbers and their headers are right-aligned (`#p-log .num`).
+ */
+export const matchListHeadHtml = `<div class="mhead" aria-hidden="true"><span class="mchamp"></span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num pct">佔比</span><span class="acts">App 動作</span><span class="res"></span></div>`;
 const emptyMatchListHtml = `<div class="card-desc">還沒有對戰紀錄。打完一場 ARAM 或 Mayhem 後會出現在這裡。</div>`;
 
 /**
