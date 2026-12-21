@@ -224,6 +224,8 @@ pub struct AppConfig {
     /// Persisted opt-out. Legacy files used `master_enabled` as a load guard.
     pub automation_paused: bool,
     pub accent_color: String, // "ivory", "crimson", "amber", "emerald", "violet"
+    /// "dark", "light" or "system" (follow Windows). Missing in older files = dark.
+    pub theme: String,
     /// Webview zoom for the whole UI; `set_ui_scale` applies it and `sanitize`
     /// keeps it inside `UI_SCALE_MIN..=UI_SCALE_MAX`.
     pub ui_scale: f64,
@@ -362,6 +364,7 @@ impl Default for AppConfig {
             master_enabled: true,
             automation_paused: false,
             accent_color: "ivory".to_string(),
+            theme: "dark".to_string(),
             ui_scale: 1.0,
             auto_summoner_spells: true,
             remember_champion_spells: true,
@@ -451,6 +454,9 @@ impl AppConfig {
     /// unify ARAM and Mayhem into one shared ranking so both modes use the same champion order.
     pub fn sanitize(&mut self) {
         self.ui_scale = clamp_ui_scale(self.ui_scale);
+        if !matches!(self.theme.as_str(), "dark" | "light" | "system") {
+            self.theme = "dark".to_string();
+        }
         merge_ff_lead(self);
         // Hand-edited huge or NaN delays would panic `Duration::from_secs_f64`.
         self.accept_delay_sec = clamp_secs(self.accept_delay_sec, 10.0);
@@ -1589,6 +1595,7 @@ mod tests {
         let cfg = AppConfig::default();
         assert!(cfg.master_enabled);
         assert_eq!(cfg.accent_color, "ivory");
+        assert_eq!(cfg.theme, "dark");
         assert!(cfg.auto_accept);
         assert_eq!(cfg.accept_delay_sec, 2.0);
         assert_eq!(cfg.accept_notify, "sound");
@@ -2137,6 +2144,17 @@ mod tests {
         assert!(!is_backup_stamp("2026119-232920"));
         assert!(!is_backup_stamp("20261109_232920"));
         assert!(!is_backup_stamp("../../evil-0000"));
+    }
+
+    #[test]
+    fn test_theme_defaults_to_dark_and_sanitizes_unknown_values() {
+        let old: AppConfig = serde_json::from_str(r#"{"accent_color":"amber"}"#).unwrap();
+        assert_eq!(old.theme, "dark");
+        for (raw, kept) in [("light", "light"), ("system", "system"), ("dark", "dark"), ("neon", "dark"), ("", "dark")] {
+            let mut cfg = AppConfig { theme: raw.to_string(), ..AppConfig::default() };
+            cfg.sanitize();
+            assert_eq!(cfg.theme, kept, "{raw}");
+        }
     }
 
     #[test]

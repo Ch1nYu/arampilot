@@ -25,6 +25,7 @@ import {
 } from "./overview";
 import { state } from "./state";
 import { initConfigTransfer } from "./configTransfer";
+import { currentAccent, initTheme, onThemeChange, setAccent, setThemePref, themePref, toggleTheme } from "./theme";
 import {
   fillTradeOptions,
   initPriorityToolbar,
@@ -453,34 +454,30 @@ document.getElementById("btnResetSpellOverrides")?.addEventListener("click", () 
   );
 });
 
-/* ---------- Accent Themes ---------- */
-// ink: text on an accent background. text: accent-colored text on an accent-tinted background.
-const ACCENTS: Record<string, { accent: string; ink: string; text?: string }> = {
-  ivory: { accent: "#EDE8DF", ink: "#141416" },
-  crimson: { accent: "#EF4444", ink: "#141416", text: "#F87171" },
-  amber: { accent: "#E5A93C", ink: "#0E0E11" },
-  emerald: { accent: "#34D399", ink: "#061C14" },
-  violet: { accent: "#C084FC", ink: "#160826" },
-};
-function setAccent(a: string) {
-  const cfg = ACCENTS[a] || ACCENTS.ivory;
-  document.documentElement.style.setProperty("--accent", cfg.accent);
-  document.documentElement.style.setProperty("--accent-ink", cfg.ink);
-  document.documentElement.style.setProperty("--accent2", cfg.accent);
-  document.documentElement.style.setProperty("--accent-text", cfg.text ?? cfg.accent);
-  document.querySelectorAll("#accentPicker button").forEach((b) =>
-    b.classList.toggle("on", (b as HTMLElement).dataset.accent === a)
-  );
-  localStorage.setItem("app-accent", a);
+/* ---------- Theme & Accent (src/theme.ts) ---------- */
+initTheme();
+function renderThemeControls() {
+  setSegValue("cfgTheme", themePref());
+  document.querySelectorAll<HTMLElement>("#accentPicker [data-accent]").forEach((b) => {
+    const on = b.dataset.accent === currentAccent();
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
 }
-document.querySelectorAll("#accentPicker button").forEach((b) =>
-  b.addEventListener("click", () => {
-    const chosen = (b as HTMLElement).dataset.accent || "ivory";
-    setAccent(chosen);
-    debouncedSaveConfig();
-  })
-);
-setAccent(localStorage.getItem("app-accent") || "ivory");
+onThemeChange(renderThemeControls);
+renderThemeControls();
+document.getElementById("cfgTheme")?.addEventListener("change", () => setThemePref(activeSegValue("cfgTheme")));
+document.getElementById("btnTheme")?.addEventListener("click", () => {
+  toggleTheme();
+  renderThemeControls();
+  debouncedSaveConfig();
+});
+document.getElementById("accentPicker")?.addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-accent]");
+  if (!b) return;
+  setAccent(b.dataset.accent);
+  debouncedSaveConfig();
+});
 
 /* ---------- Display Scale ---------- */
 /** Current dropdown value in percent (80–200), already snapped to the grid. */
@@ -672,7 +669,8 @@ function collectConfig(): AppConfig {
   return {
     master_enabled: checkboxValue("cfgMasterEnabled", true),
     automation_paused: !checkboxValue("cfgMasterEnabled", true),
-    accent_color: localStorage.getItem("app-accent") || "ivory",
+    accent_color: currentAccent(),
+    theme: themePref(),
     ui_scale: uiScalePercent() / 100,
     auto_summoner_spells: checkboxValue("cfgAutoSpells", true),
     remember_champion_spells: checkboxValue("cfgRememberSpells", true),
@@ -913,7 +911,9 @@ async function pollLiveOverviewStatus(initial: boolean) {
 }
 
 function applyConfigToUI(cfg: AppConfig) {
-  if (cfg.accent_color) setAccent(cfg.accent_color);
+  setAccent(cfg.accent_color);
+  setThemePref(cfg.theme);
+  renderThemeControls();
   applyUiScale((cfg.ui_scale ?? 1) * 100);
 
   setCheckbox("cfgMasterEnabled", cfg.master_enabled ?? true);
