@@ -891,9 +891,21 @@ impl LcuManager {
         self.send_unit(reqwest::Method::POST, path, None).await
     }
 
+    /// Decline the ready check (the player's own button on the accept panel).
+    pub async fn decline_ready_check(&self) -> Result<(), String> {
+        self.send_unit(reqwest::Method::POST, "/lol-matchmaking/v1/ready-check/decline", None)
+            .await
+    }
+
     /// Minimize the League client window (the client pops itself up on a ready check).
     pub async fn minimize_client(&self) -> Result<(), String> {
         self.send_unit(reqwest::Method::POST, "/riotclient/ux-minimize", None).await
+    }
+
+    /// Show the League client window ("Shows the ux process if it exists;
+    /// create and show if it does not."); only on the player's request.
+    pub async fn show_client(&self) -> Result<(), String> {
+        self.send_unit(reqwest::Method::POST, "/riotclient/ux-show", None).await
     }
 
     /// Champions the local player may play in this champ select

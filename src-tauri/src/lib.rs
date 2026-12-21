@@ -1,4 +1,5 @@
 pub mod app_update;
+mod client_panel;
 mod client_window;
 pub mod config;
 pub mod dev_restart;
@@ -601,6 +602,56 @@ async fn save_app_config(
 #[tauri::command]
 async fn get_active_account(state: State<'_, SharedAccount>) -> Result<Option<ActiveAccount>, String> {
     Ok(state.read().await.clone())
+}
+
+/// 打開 LoL 用戶端 (overview button and tray).
+#[tauri::command]
+async fn open_lol_client(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
+    minimize::open_client(&app, &lcu).await
+}
+
+/// Accept the ready check from the app's panel.
+#[tauri::command]
+async fn ready_check_accept(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
+    let result = lcu.accept_ready_check().await;
+    let (kind, title, reason) = match &result {
+        Ok(()) => ("act", "已手動接受對戰", "POST /lol-matchmaking/v1/ready-check/accept".to_string()),
+        Err(e) => ("err", "手動接受對戰失敗", e.clone()),
+    };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+    result
+}
+
+/// Decline the ready check from the app's panel.
+#[tauri::command]
+async fn ready_check_decline(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
+    let result = lcu.decline_ready_check().await;
+    let (kind, title, reason) = match &result {
+        Ok(()) => ("act", "已拒絕對戰", "POST /lol-matchmaking/v1/ready-check/decline".to_string()),
+        Err(e) => ("err", "拒絕對戰失敗", e.clone()),
+    };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+    result
+}
+
+/// What the overview's client panel needs when the page opens.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientPanelState {
+    /// 藏起客戶端 can work on this computer (Windows, hooks installed).
+    hide_supported: bool,
+    /// Client windows the app hid right now.
+    hidden_windows: usize,
+    ready_check: client_panel::ReadyCheckView,
+}
+
+#[tauri::command]
+fn get_client_panel_state() -> ClientPanelState {
+    ClientPanelState {
+        hide_supported: minimize::hide_supported(),
+        hidden_windows: client_window::hidden_windows().len(),
+        ready_check: client_panel::current(),
+    }
 }
 
 /// Snapshot the live config into `backups/` before a destructive edit (PK apply).
@@ -1775,6 +1826,8 @@ fn build_tray(
     )?;
     let sep_actions = PredefinedMenuItem::separator(app)?;
     let action_show = MenuItem::with_id(app, "action_show", "開啟主視窗", true, None::<&str>)?;
+    let action_client =
+        MenuItem::with_id(app, "action_open_client", "打開 LoL 用戶端", true, None::<&str>)?;
     let action_restart =
         MenuItem::with_id(app, "action_restart", "重新啟動", true, None::<&str>)?;
     let action_quit = MenuItem::with_id(app, "action_quit", "結束程式", true, None::<&str>)?;
@@ -1793,6 +1846,7 @@ fn build_tray(
             &ff,
             &sep_actions,
             &action_show,
+            &action_client,
             &action_restart,
             &action_quit,
         ],
@@ -1806,6 +1860,15 @@ fn build_tray(
             let id = event.id().0.clone();
             match id.as_str() {
                 "action_show" => show_main_window(app),
+                "action_open_client" => {
+                    let app = app.clone();
+                    spawn(async move {
+                        if let Some(lcu) = app.try_state::<SharedLcu>() {
+                            let lcu = Arc::clone(lcu.inner());
+                            let _ = minimize::open_client(&app, &lcu).await;
+                        }
+                    });
+                }
                 "action_restart" => dev_restart::request_restart(app.clone()),
                 "action_quit" => app.exit(0),
                 toggle if toggle.starts_with("toggle_") => {
@@ -1949,6 +2012,19 @@ pub fn run() {
         })
         .setup(move |app| {
             persist_backend_logs(app.handle(), exec_log_path());
+            // Client windows a crashed run left hidden come back minimized.
+            client_window::set_state_file(config::app_data_dir().join("hidden-client-windows.json"));
+            let left_hidden = client_window::show_windows_left_hidden();
+            if left_hidden > 0 {
+                let _ = app.handle().emit(
+                    "lcu-log",
+                    serde_json::json!({
+                        "kind": "act",
+                        "title": "還原用戶端",
+                        "reason": format!("上次 ARAMPilot 沒有正常關閉：把藏起的 {left_hidden} 個用戶端視窗還原成最小化"),
+                    }),
+                );
+            }
             dev_restart::cleanup_old_exe_on_startup();
             if let single_instance::Instance::Primary(listener, earlier) = instance {
                 let handle = app.handle().clone();
@@ -2180,13 +2256,20 @@ pub fn run() {
                     let _ = app_h2.emit("lcu-event", &event);
 
                     if event.uri == "/lol-matchmaking/v1/ready-check" {
+                        let queue = update_ready_check_panel(
+                            &event.data,
+                            &app_h2,
+                            &lcu_for_worker,
+                            &config_for_worker,
+                        )
+                        .await;
                         handle_ready_check_event(
                             &event.data,
                             &app_h2,
                             &lcu_for_worker,
                             &config_for_worker,
                             &rc_tracker,
-                            None,
+                            queue,
                         )
                         .await;
                     } else if event.uri == "/lol-champ-select/v1/session" {
@@ -2251,7 +2334,9 @@ pub fn run() {
                         let kind = queue.kind();
                         if phase != "ReadyCheck" {
                             rc_tracker.lock().await.reset();
+                            end_ready_check_panel(&app_h2);
                         } else if let Some(rc_data) = lcu_for_worker.fetch_ready_check().await {
+                            let _ = update_ready_check_panel(&rc_data, &app_h2, &lcu_for_worker, &config_for_worker).await;
                             handle_ready_check_event(
                                 &rc_data,
                                 &app_h2,
@@ -2417,19 +2502,22 @@ pub fn run() {
             open_data_folder,
             get_data_folder,
             list_config_backups,
-            restore_config_backup
+            restore_config_backup,
+            open_lol_client,
+            ready_check_accept,
+            ready_check_decline,
+            get_client_panel_state
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|error| {
             fatal::show_error(&fatal::startup_error_text(&error.to_string()));
             std::process::exit(1);
         })
-        .run(|_app, event| {
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event
-                && code.is_none()
-            {
-                api.prevent_exit();
-            }
+        .run(|_app, event| match event {
+            tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            // Nothing the app hid stays hidden behind it.
+            tauri::RunEvent::Exit => minimize::on_exit(),
+            _ => {}
         });
 }
 
@@ -2986,6 +3074,78 @@ fn auto_queue_allowed(cfg: &AppConfig, lobby: &serde_json::Value) -> bool {
     modes::feature_allows(cfg, modes::Feature::AutoStartQueue, modes::queue_kind(queue_id, is_ranked))
 }
 
+/// Brings the app to the front over everything for the ready-check panel,
+/// with the alert sound; [`client_panel`] keeps it on top until the ready
+/// check ends.
+fn raise_ready_check_panel(app: &tauri::AppHandle, why: &str) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        show_main_window(&handle);
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.set_always_on_top(true);
+            let _ = window.set_focus();
+        }
+    });
+    sound::play_alert();
+    minimize::note_panel_shown();
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({ "kind": "act", "title": "跳出手動接受面板", "reason": why }),
+    );
+}
+
+/// The app's ready-check panel: follows every ready-check event, and on a new
+/// ready check decides whether the app must come forward (the client is about
+/// to be hidden and auto accept will not answer). Returns the queue it looked
+/// up for a new ready check, so the auto-accept handler need not ask again.
+async fn update_ready_check_panel(
+    data: &serde_json::Value,
+    app: &tauri::AppHandle,
+    lcu: &SharedLcu,
+    config: &SharedConfig,
+) -> Option<modes::QueueInfo> {
+    let (active, response, _) = client_panel::read(data);
+    let mut queue = None;
+    if active && !client_panel::is_active() {
+        let info = lcu.fetch_current_queue().await;
+        let cfg = config.read().await.clone();
+        let kind = info.kind();
+        let raise = response == "None" && minimize::should_raise_panel(&cfg, kind);
+        client_panel::begin(minimize::auto_accept_applies(&cfg, kind), raise);
+        if raise {
+            raise_ready_check_panel(app, "自動接受沒開，用戶端會藏起來；請在 ARAMPilot 接受或拒絕");
+        }
+        queue = Some(info);
+    }
+    let was_raised = client_panel::current().raised;
+    let view = client_panel::update(data);
+    if !view.active && was_raised {
+        unpin_main_window(app);
+    }
+    let _ = app.emit("client-ready-check", &view);
+    queue
+}
+
+/// The phase left the ready check without a closing ready-check event.
+fn end_ready_check_panel(app: &tauri::AppHandle) {
+    if !client_panel::is_active() {
+        return;
+    }
+    let raised = client_panel::current().raised;
+    client_panel::clear();
+    if raised {
+        unpin_main_window(app);
+    }
+    let _ = app.emit("client-ready-check", client_panel::current());
+}
+
+/// The ready check is over: the app stops staying on top of other windows.
+fn unpin_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_always_on_top(false);
+    }
+}
+
 /// Handle ReadyCheck events directly in the Rust backend so minimizing to the system
 /// tray never suffers from WebView2 background timer throttling.
 async fn handle_ready_check_event(
@@ -3167,6 +3327,7 @@ async fn handle_ready_check_event(
                 }
                 let mut rc = rc_clone.lock().await;
                 rc.accepted_this_phase = false;
+                drop(rc);
                 let _ = app_h.emit(
                     "lcu-log",
                     serde_json::json!({
@@ -3175,6 +3336,10 @@ async fn handle_ready_check_event(
                         "reason": e,
                     }),
                 );
+                // The client may be hidden: the player answers in the app.
+                if config_clone.read().await.hide_client_window && minimize::hide_supported() {
+                    raise_ready_check_panel(&app_h, "自動接受失敗，請在 ARAMPilot 接受或拒絕");
+                }
             }
         }
     });

@@ -93,6 +93,8 @@ export interface AppConfig {
   accept_notify: string; // "mute", "sound", "notification"
   accept_minimize_client?: boolean;
   champ_select_minimize_client?: boolean;
+  /** Windows only: hide the client window instead of minimizing it. */
+  hide_client_window?: boolean;
   auto_play_again?: boolean;
   auto_start_queue?: boolean;
   auto_start_queue_solo?: boolean;

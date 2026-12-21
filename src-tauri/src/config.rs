@@ -262,6 +262,9 @@ pub struct AppConfig {
     pub accept_minimize_client: bool,
     /// Opt-in: minimize the League client again when champ select starts (it pops up there too).
     pub champ_select_minimize_client: bool,
+    /// Opt-in, Windows only: where the two switches above minimize the client,
+    /// hide its window instead so it never pops up (`minimize::hide_allowed`).
+    pub hide_client_window: bool,
     /// Opt-in: skip the post-game stats screen and return to the lobby after a finished game.
     pub auto_play_again: bool,
     /// Opt-in: as party leader, start matchmaking once every party member is back in the lobby.
@@ -375,6 +378,7 @@ impl Default for AppConfig {
             accept_notify: "sound".to_string(),
             accept_minimize_client: false,
             champ_select_minimize_client: false,
+            hide_client_window: false,
             auto_play_again: false,
             auto_start_queue: false,
             auto_start_queue_solo: false,
@@ -1610,6 +1614,7 @@ mod tests {
         assert!(!cfg.auto_play_again);
         assert!(!cfg.accept_minimize_client);
         assert!(!cfg.champ_select_minimize_client);
+        assert!(!cfg.hide_client_window);
         assert!(!cfg.auto_start_queue);
         assert!(!cfg.auto_honor_party);
         // A config written before these switches existed must load with them off.
@@ -1617,6 +1622,7 @@ mod tests {
         assert!(!legacy.auto_play_again);
         assert!(!legacy.accept_minimize_client);
         assert!(!legacy.champ_select_minimize_client);
+        assert!(!legacy.hide_client_window, "hiding the client is opt-in");
         assert!(!legacy.auto_start_queue);
         assert!(!legacy.auto_honor_party);
         assert!(legacy.auto_accept);
