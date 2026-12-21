@@ -49,7 +49,3 @@ export function showToast(text: string, button: { label: string; run: () => void
   el.classList.add("in");
   arm();
 }
-
-export function hideToast() {
-  hide();
-}

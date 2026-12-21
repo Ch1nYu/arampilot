@@ -54,14 +54,14 @@ pub(crate) fn log_bench_swap_outcome(
             "已自動換成板凳英雄",
             if p.ignored_sends == 0 {
                 format!(
-                    "已換到【{}】，板凳解鎖後 {} ms 確認到手（第 {} 次嘗試）",
+                    "已換到{}，板凳解鎖後 {} ms 確認到手（第 {} 次嘗試）",
                     name_of(p.champ_id),
                     p.unlocked_at.elapsed().as_millis(),
                     p.attempt + 1
                 )
             } else {
                 format!(
-                    "已換到【{}】，板凳解鎖後 {} ms 確認到手（前 {} 次請求 LCU 有接受但沒換到）",
+                    "已換到{}，板凳解鎖後 {} ms 確認到手（前 {} 次請求 LCU 有接受但沒換到）",
                     name_of(p.champ_id),
                     p.unlocked_at.elapsed().as_millis(),
                     p.ignored_sends
@@ -72,7 +72,7 @@ pub(crate) fn log_bench_swap_outcome(
             "skip",
             "沒換到板凳英雄",
             format!(
-                "【{}】被隊友先換走，改找下一個順位（板凳解鎖後 {} ms 確認）",
+                "{}被隊友先換走，改找下一個順位（板凳解鎖後 {} ms 確認）",
                 name_of(p.champ_id),
                 p.unlocked_at.elapsed().as_millis()
             ),
@@ -321,7 +321,7 @@ pub(crate) async fn run_auto_bench_swap(
     // never applies it (Quinn, 2026-11-20): say why instead of resending.
     if !is_pickable(&lcu, champion_id).await {
         tracker.lock().await.bench_given_up.insert(champion_id);
-        let reason = format!("【{}】不在本場可選清單（帳號沒有這隻英雄），本場不換它", champ_name);
+        let reason = format!("{}不在本場可選清單（帳號沒有這隻英雄），本場不換它", champ_name);
         abort_auto_bench_swap(&app, &tracker, champion_id, token, "skip", "沒換到板凳英雄", &reason).await;
         return;
     }
@@ -330,7 +330,7 @@ pub(crate) async fn run_auto_bench_swap(
             // The new job owns the bench now; leave the tracker to it.
             BenchWaitError::Retargeted => {}
             BenchWaitError::LeftBench => {
-                let reason = format!("【{}】還在 3 秒鎖內就被隊友換走，改找下一個順位", champ_name);
+                let reason = format!("{}還在 3 秒鎖內就被隊友換走，改找下一個順位", champ_name);
                 abort_auto_bench_swap(&app, &tracker, champion_id, token, "skip", "沒換到板凳英雄", &reason)
                     .await
             }
@@ -379,7 +379,7 @@ pub(crate) async fn run_auto_bench_swap(
                 // The player is deciding on a trade: leave the champion alone.
                 // The next snapshot after the trade settles suggests again.
                 drop(tr);
-                let reason = format!("隊友換角請求還沒結束，先不自動換【{}】", champ_name);
+                let reason = format!("隊友換角請求還沒結束，先不自動換{}", champ_name);
                 abort_auto_bench_swap(&app, &tracker, champion_id, token, "skip", "暫停自動換板凳", &reason)
                     .await;
                 return;
@@ -407,7 +407,7 @@ pub(crate) async fn run_auto_bench_swap(
             &app,
             "送出耗時",
             format!(
-                "【{}】解鎖後 {} ms 送出，LCU {} ms 後回應（{}）",
+                "{} 解鎖後 {} ms 送出，LCU {} ms 後回應（{}）",
                 champ_name,
                 sent_at.duration_since(unlocked_at).as_millis(),
                 sent_at.elapsed().as_millis(),
@@ -444,7 +444,7 @@ pub(crate) async fn run_auto_bench_swap(
                     &app,
                     "上次請求沒生效",
                     format!(
-                        "【{}】LCU 接受過 {} 次換角請求但都沒換到，已重送（距第一次解鎖 {} ms）",
+                        "{} 的換角：LCU 接受過 {} 次換角請求但都沒換到，已重送（距第一次解鎖 {} ms）",
                         champ_name,
                         previous.ignored_sends + 1,
                         previous.unlocked_at.elapsed().as_millis()
@@ -478,7 +478,7 @@ pub(crate) async fn run_auto_bench_swap(
                     &app,
                     "沒換到時的選角狀態",
                     format!(
-                        "【{}】{}、可選清單有它：{}",
+                        "{}：{}、可選清單有它：{}",
                         champ_name,
                         bench_swap_debug(session, champion_id),
                         pickable
@@ -502,7 +502,7 @@ pub(crate) async fn run_auto_bench_swap(
                     "err",
                     "自動換角已停止",
                     &format!(
-                        "【{}】LCU 接受了 {} 次換角請求都沒換到，本場不再自動換它",
+                        "{} 的換角：LCU 接受了 {} 次換角請求都沒換到，本場不再自動換它",
                         champ_name,
                         unlanded_resends + 1
                     ),
@@ -543,7 +543,7 @@ pub(crate) async fn run_auto_bench_swap(
                 token,
                 "skip",
                 "沒換到板凳英雄",
-                &format!("【{}】被隊友先換走，改找下一個順位", champ_name),
+                &format!("{}被隊友先換走，改找下一個順位", champ_name),
             )
             .await;
             return;

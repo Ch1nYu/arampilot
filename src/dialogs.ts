@@ -1,5 +1,4 @@
 import { escapeHtml } from "./html";
-import { isImeKey } from "./keyboard";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
@@ -153,91 +152,5 @@ export function choiceDialog(
     document.addEventListener("keydown", onKey, true);
     document.body.appendChild(overlay);
     pickDefaultChoiceFocus(box)?.focus();
-  });
-}
-
-/**
- * In-app text prompt on the confirm-dialog overlay (native prompt() is not
- * dependable inside WebView2). Resolves the trimmed value, or null on cancel.
- */
-export function promptDialog(title: string, body: string, initial: string, okLabel = "確定"): Promise<string | null> {
-  return new Promise((resolve) => {
-    const prevFocus = capturePreviousFocus();
-    let settled = false;
-    const overlay = document.createElement("div");
-    overlay.className = "confirm-overlay";
-    overlay.innerHTML = `
-      <div class="card confirm-box" role="dialog" aria-modal="true">
-        <h3>${escapeHtml(title)}</h3>
-        <div class="card-desc">${escapeHtml(body)}</div>
-        <input class="input" maxlength="40" value="${escapeHtml(initial)}">
-        <div class="confirm-error" role="alert" hidden>請輸入內容，不可為空白</div>
-        <div class="confirm-actions">
-          <button class="btn" data-answer="no">取消</button>
-          <button class="btn primary" data-answer="yes">${escapeHtml(okLabel)}</button>
-        </div>
-      </div>`;
-    const box = overlay.querySelector<HTMLElement>(".confirm-box");
-    const input = overlay.querySelector<HTMLInputElement>("input");
-    const errorEl = overlay.querySelector<HTMLElement>(".confirm-error");
-    const cancelBtn = overlay.querySelector<HTMLButtonElement>('[data-answer="no"]');
-    const okBtn = overlay.querySelector<HTMLButtonElement>('[data-answer="yes"]');
-    const syncValidation = (showErrorWhenEmpty: boolean): boolean => {
-      const valid = (input?.value ?? "").trim().length > 0;
-      if (okBtn) okBtn.disabled = !valid;
-      const showError = !valid && showErrorWhenEmpty;
-      if (errorEl) errorEl.hidden = !showError;
-      if (input) {
-        input.classList.toggle("invalid", showError);
-        input.setAttribute("aria-invalid", String(showError));
-      }
-      return valid;
-    };
-    const finish = (answer: string | null) => {
-      if (settled) return;
-      settled = true;
-      overlay.remove();
-      document.removeEventListener("keydown", onKey, true);
-      restorePreviousFocus(prevFocus);
-      resolve(answer);
-    };
-    const commit = () => {
-      if (!syncValidation(true)) {
-        input?.focus();
-        return;
-      }
-      finish((input?.value ?? "").trim());
-    };
-    const onKey = (e: KeyboardEvent) => {
-      // Captured at document level so page shortcuts never fire underneath,
-      // while typing in the input still works.
-      e.stopPropagation();
-      if (isImeKey(e)) return;
-      if (e.key === "Tab") {
-        trapTabKey(e, box);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        finish(null);
-      } else if (e.key === "Enter") {
-        if (document.activeElement === cancelBtn) return;
-        e.preventDefault();
-        commit();
-      }
-    };
-    input?.addEventListener("input", () => {
-      syncValidation(true);
-    });
-    overlay.addEventListener("click", (e) => {
-      const btn = (e.target as HTMLElement).closest("[data-answer]") as HTMLElement | null;
-      if (!btn) {
-        if (e.target === overlay) finish(null);
-      } else if (btn.dataset.answer === "yes") commit();
-      else finish(null);
-    });
-    syncValidation(false);
-    document.addEventListener("keydown", onKey, true);
-    document.body.appendChild(overlay);
-    input?.focus();
-    input?.select();
   });
 }

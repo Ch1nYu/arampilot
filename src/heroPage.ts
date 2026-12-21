@@ -621,10 +621,6 @@ export function setSortMode(on: boolean) {
   if (!on && boardStale) renderTiers();
 }
 
-export function isSortMode(): boolean {
-  return boardHidden;
-}
-
 /* ---------- Wiring ---------- */
 
 export function initHeroPage(d: HeroPageDeps) {

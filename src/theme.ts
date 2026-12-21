@@ -7,15 +7,6 @@ export type ThemeName = "dark" | "light";
 export const ACCENTS = ["ivory", "crimson", "amber", "emerald", "violet"] as const;
 export type Accent = (typeof ACCENTS)[number];
 
-/** Names shown as the swatch tooltips; ivory turns to ink on the light theme, hence 素色. */
-export const ACCENT_NAMES: Record<Accent, string> = {
-  ivory: "素色",
-  crimson: "緋紅",
-  amber: "琥珀",
-  emerald: "翡翠",
-  violet: "暮紫",
-};
-
 const THEME_KEY = "app-theme";
 const ACCENT_KEY = "app-accent";
 
@@ -76,10 +67,6 @@ function paint() {
 
 export function themePref(): ThemePref {
   return pref;
-}
-
-export function currentTheme(): ThemeName {
-  return resolveTheme(pref, systemQuery?.matches ?? false);
 }
 
 export function currentAccent(): Accent {

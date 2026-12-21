@@ -147,12 +147,12 @@ document.getElementById("btnClose")?.addEventListener("click", () => {
 });
 document.getElementById("btnDevStartTest")?.addEventListener("click", () => {
   invoke("dev_start_custom_test")
-    .then(() => addLog("sys", "🧪 已啟動自訂大亂鬥選角測試", "1 人自訂房已進入選角"))
+    .then(() => addLog("sys", "已啟動自訂大亂鬥選角測試", "1 人自訂房已進入選角"))
     .catch((err) => addLog("err", "啟動自訂測試失敗", String(err)));
 });
 document.getElementById("btnDevQuitTest")?.addEventListener("click", () => {
   invoke("dev_quit_champ_select")
-    .then(() => addLog("sys", "⏹ 已退出自訂房選角", "已安全退回自訂大廳（不啟動遊戲）"))
+    .then(() => addLog("sys", "已退出自訂房選角", "已安全退回自訂大廳（不啟動遊戲）"))
     .catch((err) => addLog("err", "退出選角失敗", String(err)));
 });
 
@@ -378,7 +378,7 @@ document.getElementById("spellMemList")?.addEventListener("click", (e) => {
   renderSpellOverrideCount();
   renderOverviewColumns();
   debouncedSaveConfig();
-  addLog("act", "已刪除英雄副技能記憶", `【${champ.n}】原本記住 ${was}，改回預設副技能`);
+  addLog("act", "已刪除英雄副技能記憶", `${champ.n} 原本記住 ${was}，改回預設副技能`);
 });
 
 document.getElementById("cfgDefaultSpellPicker")?.addEventListener("click", (e) => {

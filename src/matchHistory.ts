@@ -478,7 +478,7 @@ let statSort: { key: StatSortKey; desc: boolean } = { key: "games", desc: true }
 let onStatsChanged: () => void = () => {};
 
 /** Games the list shows at first; 顯示更早的 adds this many more. */
-export const MATCH_PAGE = 20;
+const MATCH_PAGE = 20;
 let matchLimit = MATCH_PAGE;
 /** Open games build their detail only while the 紀錄 page is on screen; leaving it drops them. */
 let logPageShown = false;

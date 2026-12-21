@@ -381,7 +381,7 @@ async function pickSecondarySpell(pickedId: number) {
 
   if (state.isLcuConnected && state.lastKnownPhase === "ChampSelect") {
     const [spell1Id, spell2Id] = resolveSpellPair(secId, deps.primarySpellKeyFromUI());
-    const label = `${champName ? `【${champName}】` : ""}D ${spellName(spell1Id)} ＋ F ${spellName(
+    const label = `${champName ? `${champName} ` : ""}D ${spellName(spell1Id)} ＋ F ${spellName(
       spell2Id
     )}（${isCustom ? "英雄專屬記憶" : "模式預設"}）`;
     try {

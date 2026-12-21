@@ -4,7 +4,7 @@ vi.mock("@tauri-apps/api/app", () => ({ getVersion: vi.fn(async () => "0.3.3") }
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch: vi.fn(async () => undefined) }));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check: vi.fn(async () => null), Update: class {} }));
 
-import { choiceDialog, confirmDialog, promptDialog } from "./dialogs";
+import { choiceDialog, confirmDialog } from "./dialogs";
 import { UPDATE_DIALOG_CHOICES } from "./updaterUi";
 
 type Listener = (e: any) => void;
@@ -296,90 +296,5 @@ describe("choiceDialog (#15)", () => {
     overlay2.dispatch("click", { target: overlay2.querySelector('[data-answer="install"]') });
     expect(await p2).toBe("install");
     expect(doc.activeElement).toBe(trigger);
-  });
-});
-
-describe("promptDialog (#15)", () => {
-  it("disables OK and shows inline feedback when trimmed input is empty, and skips disabled OK in focus trap", async () => {
-    const trigger = doc.createElement("button");
-    trigger.focus();
-
-    const promise = promptDialog("改名", "輸入新名稱", "原始名稱");
-    const overlay = doc.body.children[0];
-    const input = overlay.querySelector("input")!;
-    const errorEl = overlay.querySelector(".confirm-error")!;
-    const cancelBtn = overlay.querySelector('[data-answer="no"]')!;
-    const okBtn = overlay.querySelector('[data-answer="yes"]')!;
-
-    expect(doc.activeElement).toBe(input);
-    expect(input.selected).toBe(true);
-    expect(okBtn.disabled).toBe(false);
-    expect(errorEl.hidden).toBe(true);
-
-    // Clear input to whitespace only.
-    input.value = "   ";
-    input.dispatch("input", { target: input });
-    expect(okBtn.disabled).toBe(true);
-    expect(errorEl.hidden).toBe(false);
-    expect(input.getAttribute("aria-invalid")).toBe("true");
-
-    // Tab cycles only between input and cancel while OK is disabled.
-    doc.pressKey("Tab");
-    expect(doc.activeElement).toBe(cancelBtn);
-    doc.pressKey("Tab");
-    expect(doc.activeElement).toBe(input);
-
-    // Pressing Enter while empty keeps dialog open and keeps error visible.
-    doc.pressKey("Enter");
-    expect(doc.body.children).toHaveLength(1);
-    expect(errorEl.hidden).toBe(false);
-
-    // Entering valid text re-enables OK and clears error.
-    input.value = "  新排序  ";
-    input.dispatch("input", { target: input });
-    expect(okBtn.disabled).toBe(false);
-    expect(errorEl.hidden).toBe(true);
-    expect(input.getAttribute("aria-invalid")).toBe("false");
-
-    // Tab now reaches OK button too.
-    doc.pressKey("Tab");
-    expect(doc.activeElement).toBe(cancelBtn);
-    doc.pressKey("Tab");
-    expect(doc.activeElement).toBe(okBtn);
-    doc.pressKey("Tab");
-    expect(doc.activeElement).toBe(input);
-
-    doc.pressKey("Enter");
-    expect(await promise).toBe("新排序");
-    expect(doc.activeElement).toBe(trigger);
-  });
-
-  it("does not submit when Enter is pressed on the focused cancel button", async () => {
-    const promise = promptDialog("改名", "輸入新名稱", "有效名稱");
-    const overlay = doc.body.children[0];
-    const cancelBtn = overlay.querySelector('[data-answer="no"]')!;
-    cancelBtn.focus();
-
-    const res = doc.pressKey("Enter");
-    expect(res.prevented).toBe(false);
-    // Simulate native button activation closing the dialog as cancel.
-    overlay.dispatch("click", { target: cancelBtn });
-    expect(await promise).toBeNull();
-  });
-
-  it.each([
-    { isComposing: true, keyCode: 13 },
-    { isComposing: false, keyCode: 229 },
-  ])("lets IME confirm a candidate without submitting ($isComposing, $keyCode)", async (event) => {
-    const promise = promptDialog("改名", "輸入新名稱", "新排序");
-    const overlay = doc.body.children[0];
-    const input = overlay.querySelector("input");
-
-    expect(doc.pressKey("Enter", event)).toEqual({ prevented: false, stopped: true });
-    expect(doc.body.children).toEqual([overlay]);
-    expect(doc.activeElement).toBe(input);
-
-    doc.pressKey("Enter", { keyCode: 13 });
-    expect(await promise).toBe("新排序");
   });
 });

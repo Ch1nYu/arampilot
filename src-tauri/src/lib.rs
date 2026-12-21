@@ -262,17 +262,17 @@ async fn remember_client_spell(
         Ok(_) if is_default => (
             "act",
             "已記住英雄副技能",
-            format!("【{}】改回預設副技能 {}", champ_name, engine::spell_name(spell_id)),
+            format!("{}改回預設副技能 {}", champ_name, engine::spell_name(spell_id)),
         ),
         Ok(_) => (
             "act",
             "已記住英雄副技能",
-            format!("【{}】下次自動帶 {}", champ_name, engine::spell_name(spell_id)),
+            format!("{}下次自動帶 {}", champ_name, engine::spell_name(spell_id)),
         ),
         Err(err) => (
             "err",
             "英雄副技能未儲存",
-            format!("【{}】{} 本次執行已記住，但沒有寫入設定檔：{}", champ_name, engine::spell_name(spell_id), err),
+            format!("{} 的 {} 本次執行已記住，但沒有寫入設定檔：{}", champ_name, engine::spell_name(spell_id), err),
         ),
     };
     let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
@@ -3420,7 +3420,7 @@ async fn handle_champ_select_event(
                                 "kind": "act",
                                 "title": "已自動帶上召喚師技能",
                                 "reason": format!(
-                                    "【{}】D {} ＋ F {}（{}）",
+                                    "{} D {} ＋ F {}（{}）",
                                     champ_name,
                                     engine::spell_name(spell1_id),
                                     engine::spell_name(spell2_id),
@@ -3777,7 +3777,7 @@ async fn handle_champ_select_event(
                         serde_json::json!({
                             "kind": "skip",
                             "title": "暫停自動換板凳",
-                            "reason": format!("隊友換角請求還沒結束，先不自動換【{}】", name_of(target_champ_id))
+                            "reason": format!("隊友換角請求還沒結束，先不自動換{}", name_of(target_champ_id))
                         }),
                     );
                 }
@@ -3787,7 +3787,7 @@ async fn handle_champ_select_event(
                         app_handle,
                         "改追",
                         format!(
-                            "【{}】還沒送出，改追【{}】（+{}）",
+                            "{}還沒送出，改追{}（+{}）",
                             name_of(busy),
                             name_of(target_champ_id),
                             diff

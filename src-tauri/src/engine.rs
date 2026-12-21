@@ -191,7 +191,7 @@ impl ChampSelectRuleEngine {
                         my_champ_id,
                         diff: 0,
                         reason: format!(
-                            "🤝 組排/好友換角特權：自動同意讓出【{}】換取【{}】",
+                            "組排/好友換角特權：自動同意讓出{}換取{}",
                             my_name, offer_name
                         ),
                     };
@@ -200,7 +200,7 @@ impl ChampSelectRuleEngine {
                     return TradeDecision::Skip {
                         trade_id: Some(trade_id),
                         reason: format!(
-                            "🤝 組排/好友發起換角（想用【{}】換你的【{}】），保留由你手動決定",
+                            "組排/好友發起換角（想用{}換你的{}），保留由你手動決定",
                             offer_name, my_name
                         ),
                     };
@@ -217,7 +217,7 @@ impl ChampSelectRuleEngine {
                 trade_id,
                 offer_champ_id,
                 my_champ_id,
-                reason: format!("🔒 手上英雄【{}】標記為【不換出】", my_name),
+                reason: format!("手上英雄{}標記為不換出", my_name),
             };
         }
         if offer_flag == "nograb" {
@@ -225,7 +225,7 @@ impl ChampSelectRuleEngine {
                 trade_id,
                 offer_champ_id,
                 my_champ_id,
-                reason: format!("⛔ 對方英雄【{}】標記為【不搶】", offer_name),
+                reason: format!("對方英雄{}標記為不搶", offer_name),
             };
         }
         if my_flag == "give" {
@@ -234,7 +234,7 @@ impl ChampSelectRuleEngine {
                 offer_champ_id,
                 my_champ_id,
                 diff: 0,
-                reason: format!("🎁 手上英雄【{}】標記為【隨時可換】", my_name),
+                reason: format!("手上英雄{}標記為隨時可換", my_name),
             };
         }
 
@@ -250,14 +250,14 @@ impl ChampSelectRuleEngine {
                         offer_champ_id,
                         my_champ_id,
                         reason: format!(
-                            "手上已是【{}】等級英雄【{}】，自動拒絕未分類英雄【{}】",
+                            "手上已是{}等級英雄{}，自動拒絕未分類英雄{}",
                             my_tier, my_name, offer_name
                         ),
                     };
                 }
                 return TradeDecision::Skip {
                     trade_id: Some(trade_id),
-                    reason: format!("對方英雄【{}】未分類，保留手動決定", offer_name),
+                    reason: format!("對方英雄{}未分類，保留手動決定", offer_name),
                 };
             }
         };
@@ -270,7 +270,7 @@ impl ChampSelectRuleEngine {
                     return TradeDecision::Skip {
                         trade_id: Some(trade_id),
                         reason: format!(
-                            "手上【{}】未分類，對方【{}】為{}，保留手動決定",
+                            "手上{}未分類，對方{}為{}，保留手動決定",
                             my_name, offer_name, offer_tier
                         ),
                     };
@@ -286,7 +286,7 @@ impl ChampSelectRuleEngine {
             return TradeDecision::Skip {
                 trade_id: Some(trade_id),
                 reason: format!(
-                    "⚠️ 規則衝突：對方【{}】(+{}分)達接受門檻，但手上為【{}】等級，保留手動決定！",
+                    "規則衝突：對方{}(+{}分)達接受門檻，但手上為{}等級，保留手動決定！",
                     offer_name, diff, my_tier
                 ),
             };
@@ -300,7 +300,7 @@ impl ChampSelectRuleEngine {
                 my_champ_id,
                 diff,
                 reason: format!(
-                    "【{}】({}) − 【{}】({}) = +{} 分，達門檻 {} 分",
+                    "{}({}) − {}({}) = +{} 分，達門檻 {} 分",
                     offer_name, offer_score, my_name, my_score, diff, settings.trade_accept_diff
                 ),
             };
@@ -312,7 +312,7 @@ impl ChampSelectRuleEngine {
                 trade_id,
                 offer_champ_id,
                 my_champ_id,
-                reason: format!("手上已是【{}】等級英雄【{}】，自動拒絕", my_tier, my_name),
+                reason: format!("手上已是{}等級英雄{}，自動拒絕", my_tier, my_name),
             };
         }
 
@@ -320,7 +320,7 @@ impl ChampSelectRuleEngine {
         TradeDecision::Skip {
             trade_id: Some(trade_id),
             reason: format!(
-                "【{}】({}) − 【{}】({}) = {} 分，未達門檻 {} 分，條件外由手動決定",
+                "{}({}) − {}({}) = {} 分，未達門檻 {} 分，條件外由手動決定",
                 offer_name, offer_score, my_name, my_score, diff, settings.trade_accept_diff
             ),
         }
@@ -370,7 +370,7 @@ impl ChampSelectRuleEngine {
 
         if settings.lock_stop_bench && my_flag == "lock" {
             return BenchDecision::Skip {
-                reason: format!("🔒 手上英雄【{}】已標記為【不換出】，停止搶板凳", my_name),
+                reason: format!("手上英雄{}已標記為不換出，停止搶板凳", my_name),
             };
         }
 
@@ -420,7 +420,7 @@ impl ChampSelectRuleEngine {
                 target_champ_id: target_id,
                 diff,
                 reason: format!(
-                    "🎯 板凳英雄【{}】分差 +{} 分達標 (門檻: {} 分)",
+                    "板凳英雄{}分差 +{} 分達標 (門檻: {} 分)",
                     target_name, diff, settings.bench_diff_threshold
                 ),
             }
@@ -498,7 +498,7 @@ impl ChampSelectRuleEngine {
         if let Some((best_id, score, name, tier)) = best {
             CardDecision::Select {
                 champ_id: best_id,
-                reason: format!("開局卡池挑選【{}】(階層: {}, 分數: {})", name, tier, score),
+                reason: format!("開局卡池挑選{}(階層: {}, 分數: {})", name, tier, score),
             }
         } else {
             CardDecision::Skip {
