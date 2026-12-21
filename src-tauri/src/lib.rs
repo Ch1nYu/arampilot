@@ -3074,11 +3074,10 @@ fn auto_queue_allowed(cfg: &AppConfig, lobby: &serde_json::Value) -> bool {
     modes::feature_allows(cfg, modes::Feature::AutoStartQueue, modes::queue_kind(queue_id, is_ranked))
 }
 
-/// Brings the app to the front over everything for the ready-check panel,
-/// with the alert sound; [`client_panel`] keeps it on top until the ready
-/// check ends.
+/// Brings the app to the front for the ready-check panel, with the alert
+/// sound. It is not kept on top, so another window the player picks covers it.
 fn raise_ready_check_panel(app: &tauri::AppHandle, why: &str) {
-    // Only for a ready check that is still on: the pin is lifted when it ends.
+    // Only for a ready check that is still on.
     let Some(view) = client_panel::mark_raised() else {
         return;
     };
@@ -3087,7 +3086,6 @@ fn raise_ready_check_panel(app: &tauri::AppHandle, why: &str) {
     let _ = app.run_on_main_thread(move || {
         show_main_window(&handle);
         if let Some(window) = handle.get_webview_window("main") {
-            let _ = window.set_always_on_top(true);
             let _ = window.set_focus();
         }
     });
@@ -3120,11 +3118,7 @@ async fn update_ready_check_panel(
         client_panel::begin(minimize::auto_accept_applies(&cfg, kind), false);
         queue = Some(info);
     }
-    let was_raised = client_panel::current().raised;
     let view = client_panel::update(data);
-    if !view.active && was_raised {
-        unpin_main_window(app);
-    }
     if raise {
         // Emits the view itself, marked raised.
         raise_ready_check_panel(app, "自動接受沒開，用戶端會藏起來；請在 ARAMPilot 接受或拒絕");
@@ -3139,19 +3133,8 @@ fn end_ready_check_panel(app: &tauri::AppHandle) {
     if !client_panel::is_active() {
         return;
     }
-    let raised = client_panel::current().raised;
     client_panel::clear();
-    if raised {
-        unpin_main_window(app);
-    }
     let _ = app.emit("client-ready-check", client_panel::current());
-}
-
-/// The ready check is over: the app stops staying on top of other windows.
-fn unpin_main_window(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_always_on_top(false);
-    }
 }
 
 /// Handle ReadyCheck events directly in the Rust backend so minimizing to the system

@@ -62,7 +62,7 @@ pub fn begin(auto_accept: bool, raised: bool) {
 }
 
 /// The app came forward for the ready check that is on: remembered, so the
-/// window is unpinned when it ends. `None` when no ready check is on.
+/// overview switches to the accept panel. `None` when no ready check is on.
 pub fn mark_raised() -> Option<ReadyCheckView> {
     let mut current = view();
     let v = current.as_mut().filter(|v| v.active)?;
@@ -137,12 +137,12 @@ mod tests {
     fn a_late_raise_is_remembered_only_while_a_ready_check_is_on() {
         let _turn = VIEW_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
-        assert_eq!(mark_raised(), None, "nothing to answer, nothing to pin");
+        assert_eq!(mark_raised(), None, "nothing to answer, nothing to raise");
         begin(true, false);
         update(&json!({ "state": "InProgress", "playerResponse": "None", "timer": 3.0 }));
         let v = mark_raised().expect("auto accept failed during this ready check");
         assert!(v.raised && v.auto_accept && v.active);
-        assert!(current().raised, "kept, so the window is unpinned when it ends");
+        assert!(current().raised, "kept until the ready check ends");
         clear();
     }
 }
