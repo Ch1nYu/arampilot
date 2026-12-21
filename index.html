@@ -308,7 +308,6 @@
         <div class="hero-head">
           <h1>英雄</h1>
           <button type="button" class="savesw" id="saveMenuBtn" aria-haspopup="menu" aria-expanded="false" title="排序存檔"><span id="saveMenuName"></span><svg><use href="#i-chev"/></svg></button>
-          <span class="saved-note" id="rankSavedNote" aria-live="polite"></span>
           <div class="head-right" id="heroTools">
             <label class="search"><svg><use href="#i-search"/></svg><input id="search" placeholder="搜尋" aria-label="搜尋英雄" autocomplete="off" spellcheck="false"></label>
             <button type="button" class="btn" id="btnSortOpen"><svg><use href="#i-sort"/></svg>整理排序</button>
@@ -483,7 +482,7 @@
   <header><h2 id="historyTitle">版本紀錄</h2><button type="button" class="icon-btn" id="historyClose" aria-label="關閉"><svg><use href="#i-x"/></svg></button></header>
   <div class="sheet-body" id="historyBody"></div>
 </aside>
-<div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden><svg class="ok" aria-hidden="true"><use href="#i-check"/></svg><span id="toastText"></span><button type="button" id="toastAction" hidden></button></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

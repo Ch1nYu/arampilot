@@ -86,47 +86,33 @@ function initSegmentIndicators() {
   });
 }
 
-let recentHeading: HTMLElement | null = null;
-let pendingHeading: HTMLElement | null = null;
-let savedTimer: ReturnType<typeof setTimeout> | undefined;
-let savedNotice: HTMLElement | undefined;
+let recentTouch = false;
+let pendingTouch = false;
 
-/** Match a successful write to the title beside the control that triggered it. */
+/** Tell a write the player caused on a settings page from a background one, so only the first says 已儲存. */
 export function initSaveFeedback() {
-  const rememberHeading = (event: Event) => {
+  const rememberTouch = (event: Event) => {
     if (!(event.target instanceof HTMLElement)) return;
     const page = event.target.closest("#p-game, #p-settings");
     if (!page || event.target.closest(".af-chev, .af-adv-t, #simWho, [data-sheet], .af-sheet header, [data-go]")) return;
-    recentHeading = event.target.closest(".af-feat")?.querySelector<HTMLElement>(".af-ftitle")
-      ?? event.target.closest(".set-row")?.querySelector<HTMLElement>(".set-lab")
-      ?? page.querySelector("h1");
-    setTimeout(() => { recentHeading = null; }, 0);
+    recentTouch = true;
+    setTimeout(() => { recentTouch = false; }, 0);
   };
   for (const event of ["input", "change", "click"]) {
-    document.addEventListener(event, rememberHeading, true);
+    document.addEventListener(event, rememberTouch, true);
   }
 }
 
+/** A debounced save is queued: keep the touch until that save is written. */
 export function queueSaveFeedback() {
-  if (recentHeading) pendingHeading = recentHeading;
+  if (recentTouch) pendingTouch = true;
 }
 
-export function takeSaveFeedback(): HTMLElement | null {
-  const heading = recentHeading ?? pendingHeading;
-  pendingHeading = null;
-  return heading;
-}
-
-export function showSaved(heading: HTMLElement) {
-  clearTimeout(savedTimer);
-  savedNotice?.remove();
-  const notice = document.createElement("span");
-  notice.className = "setting-saved";
-  notice.setAttribute("role", "status");
-  heading.append(notice);
-  notice.textContent = "✓ 已儲存";
-  savedNotice = notice;
-  savedTimer = setTimeout(() => notice.remove(), 1200);
+/** Whether the write starting now came from the player (and forget it). */
+export function takeSaveFeedback(): boolean {
+  const touched = recentTouch || pendingTouch;
+  pendingTouch = false;
+  return touched;
 }
 
 export function setCheckbox(id: string, on: boolean) {

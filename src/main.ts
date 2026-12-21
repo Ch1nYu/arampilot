@@ -29,7 +29,7 @@ import {
 import { eloMap, pkComparisonsMap, replaceWeights } from "./rankingWeights";
 import { initSaveMenu, refreshSaveMenu } from "./saveMenu";
 import { initSortView, onRankingStep, openSort, renderSortView, resetSortProgress } from "./sortView";
-import { showToast } from "./toast";
+import { showSavedToast, showToast } from "./toast";
 import { isEditableTarget, sameSnapshot, undoShortcut } from "./undoHistory";
 import { initUpdaterUi } from "./updaterUi";
 import { initSettingsData, onSettingsShown } from "./settingsData";
@@ -63,7 +63,6 @@ import {
   setCheckbox,
   setSegValue,
   setStepperValue,
-  showSaved,
   stepperValue,
   takeSaveFeedback,
 } from "./formControls";
@@ -781,7 +780,7 @@ let lastSaveError: string | null = null;
 async function saveConfigReport(): Promise<SaveResult> {
   clearTimeout(saveTimer);
   saveTimer = undefined;
-  const heading = takeSaveFeedback();
+  const userCaused = takeSaveFeedback();
   const written: { config?: AppConfig } = {};
   try {
     // Collected when its turn in the queue comes, not when queued: a write that
@@ -798,8 +797,8 @@ async function saveConfigReport(): Promise<SaveResult> {
     savedInvitePuuids = written.config?.invite_friend_puuids ?? [];
     if (lastSaveError) addLog("sys", "設定已恢復正常寫入", "");
     lastSaveError = null;
-    if (heading) showSaved(heading);
-    if (takeRankingEdited()) showRankingSaved();
+    // Both the settings pages and ranking edits confirm in the shared toast.
+    if (takeRankingEdited() || userCaused) showSavedToast();
     return "saved";
   } catch (e) {
     console.error("Failed to save config:", e);
@@ -824,16 +823,6 @@ async function flushPendingSave() {
 async function settleSaves() {
   await flushPendingSave();
   await saveQueue;
-}
-let rankingSavedTimer: ReturnType<typeof setTimeout> | undefined;
-/** ✓ 已儲存 beside the save name for a moment after a ranking change was written. */
-function showRankingSaved() {
-  const note = document.getElementById("rankSavedNote");
-  if (!note) return;
-  note.innerHTML = `<svg><use href="#i-check"/></svg>已儲存`;
-  note.classList.add("show");
-  clearTimeout(rankingSavedTimer);
-  rankingSavedTimer = setTimeout(() => note.classList.remove("show"), 1600);
 }
 function debouncedSaveConfig() {
   queueSaveFeedback();

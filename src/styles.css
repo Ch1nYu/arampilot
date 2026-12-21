@@ -26,6 +26,7 @@
   --knob: oklch(.950 .004 265);
   --scrim: oklch(0 0 0 / .5);
   --shadow: 0 10px 28px oklch(0 0 0 / .45), 0 2px 6px oklch(0 0 0 / .3);
+  --shadow-sm: 0 4px 14px oklch(0 0 0 / .32);
   --aug-bg: oklch(.30 .012 265);
 }
 [data-theme="light"] {
@@ -47,6 +48,7 @@
   --knob: oklch(.985 .003 260);
   --scrim: oklch(.3 .02 260 / .28);
   --shadow: 0 10px 28px oklch(.3 .02 260 / .14), 0 2px 6px oklch(.3 .02 260 / .08);
+  --shadow-sm: 0 4px 14px oklch(.3 .02 260 / .10);
   --aug-bg: oklch(.32 .014 260);
 }
 /* Accents: dark keeps the original values; light uses the same hue at a lower lightness (AA on ground). */
@@ -328,21 +330,6 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 @media (max-width: 760px) {
   #p-game { --af-seg-w: 208px; }
 }
-.setting-saved {
-  position: absolute;
-  pointer-events: none;
-  margin-inline-start: 8px;
-  color: var(--ok);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  animation: settingSaved 1.2s ease-out forwards;
-}
-@keyframes settingSaved {
-  0% { opacity: 0; }
-  12%, 68% { opacity: 1; }
-  100% { opacity: 0; }
-}
 
 /* ---------- Popup menu (menu.ts): dropdowns, ⋯ and right-click ---------- */
 .menu { position: fixed; z-index: 1002; min-width: 200px; max-width: 320px; padding: 5px; border-radius: 10px; background: var(--raised); box-shadow: var(--shadow); transform-origin: top left; animation: menuIn .12s cubic-bezier(.2,.8,.2,1); }
@@ -598,9 +585,6 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .savesw span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .savesw svg { width: 14px; height: 14px; flex: none; }
 .savesw:hover, .savesw[aria-expanded="true"] { background: var(--hover); color: var(--text); }
-.saved-note { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dim); opacity: 0; transition: opacity .18s; }
-.saved-note.show { opacity: 1; }
-.saved-note svg { width: 13px; height: 13px; color: var(--ok); }
 .search { display: flex; align-items: center; gap: 6px; width: 168px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--surface); color: var(--dim); cursor: text; transition: background .12s; }
 .search:focus-within { background: var(--raised); outline: 2px solid color-mix(in oklch, var(--accent) 60%, transparent); }
 .search svg { width: 15px; height: 15px; flex: none; }
@@ -728,13 +712,31 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 .hist .btn { margin-left: auto; opacity: 0; }
 .hist:hover .btn, .hist .btn:focus-visible { opacity: 1; }
 .hist-empty { padding: 10px; font-size: 12px; line-height: 1.6; color: var(--dim); }
-.toast { position: fixed; z-index: 1100; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; max-width: min(560px, calc(100vw - 32px)); height: 40px; padding: 0 8px 0 16px; border-radius: 10px; background: var(--text); color: var(--ground); font-size: 13px; box-shadow: var(--shadow); }
-.toast.in { animation: toastIn .18s cubic-bezier(.2,.8,.2,1); }
-@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 8px); } }
+/* The one toast (toast.ts): fixed to the window, not the scrolling page. A 1px edge, a light
+   shadow, and a quick fade with a 4px slide: 120 ms in, 160 ms out. TOAST_EDGE in toast.ts
+   picks the edge; both are styled here. */
+.toast {
+  --toast-shift: 4px;
+  position: fixed; z-index: 1100; left: 50%; bottom: 20px;
+  transform: translate(-50%, var(--toast-shift));
+  display: flex; align-items: center; gap: 8px;
+  max-width: min(560px, calc(100vw - 32px)); min-height: 36px; padding: 0 14px;
+  border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--raised); color: var(--text); font-size: 13px; box-shadow: var(--shadow-sm);
+  opacity: 0; pointer-events: none;
+  transition: opacity .16s ease-in, transform .16s ease-in;
+}
+.toast[data-edge="top"] { --toast-shift: -4px; top: 52px; bottom: auto; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; transition-duration: .12s; transition-timing-function: ease-out; }
 .toast > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toast button { flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--ground); font: inherit; font-weight: 600; cursor: pointer; }
-.toast button:hover { background: color-mix(in oklch, var(--ground) 14%, transparent); }
-@media (prefers-reduced-motion: reduce) { .sheet, .toast.in, .flash.swap, .vs.swap .fighter { animation: none; } }
+.toast .ok { display: none; flex: none; width: 14px; height: 14px; color: var(--ok); }
+.toast.saved .ok { display: block; }
+.toast button { flex: none; height: 28px; margin-right: -8px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
+.toast button:hover { background: var(--hover); }
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .flash.swap, .vs.swap .fighter { animation: none; }
+  .toast, .toast.show { transition: none; transform: translate(-50%, 0); }
+}
 
 /* `hidden` must win over component display rules such as `.pill { display: inline-flex }`. */
 [hidden] { display: none !important; }
@@ -745,7 +747,6 @@ body.chip-dragging .chip:hover { background: var(--surface); }
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
-  .setting-saved { animation: none; }
 }
 
 
