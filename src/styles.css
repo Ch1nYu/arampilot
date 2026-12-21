@@ -757,8 +757,9 @@ body.chip-dragging .chip:hover { background: var(--surface); }
    picks the edge; both are styled here. */
 .toast {
   --toast-shift: 4px;
-  position: fixed; z-index: 1100; left: 50%; bottom: 20px;
-  transform: translate(-50%, var(--toast-shift));
+  /* Centred by auto margins, not translate(-50%): an odd width put the text on a half pixel. */
+  position: fixed; z-index: 1100; left: 0; right: 0; bottom: 20px; width: max-content; margin-inline: auto;
+  transform: translateY(var(--toast-shift));
   display: flex; align-items: center; gap: 8px;
   max-width: min(560px, calc(100vw - 32px)); min-height: 36px; padding: 0 14px;
   border: 1px solid var(--line-strong); border-radius: 10px;
@@ -767,7 +768,7 @@ body.chip-dragging .chip:hover { background: var(--surface); }
   transition: opacity .16s ease-in, transform .16s ease-in;
 }
 .toast[data-edge="top"] { --toast-shift: -4px; top: 52px; bottom: auto; }
-.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; transition-duration: .12s; transition-timing-function: ease-out; }
+.toast.show { opacity: 1; transform: none; pointer-events: auto; transition-duration: .12s; transition-timing-function: ease-out; }
 .toast > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast .ok { display: none; flex: none; width: 14px; height: 14px; color: var(--ok); }
 .toast.saved .ok { display: block; }
@@ -775,7 +776,7 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 .toast button:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) {
   .sheet, .flash.swap, .vs.swap .fighter { animation: none; }
-  .toast, .toast.show { transition: none; transform: translate(-50%, 0); }
+  .toast, .toast.show { transition: none; transform: none; }
 }
 
 /* `hidden` must win over component display rules such as `.pill { display: inline-flex }`. */
