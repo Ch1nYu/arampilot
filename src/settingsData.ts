@@ -121,11 +121,13 @@ async function refreshBackups() {
 async function restoreBackup(name: string, label: string) {
   const ok = await confirmDialog(
     "還原這份備份？",
-    `會用 ${label} 的備份整份取代目前設定，包含英雄排序、二選一權重（elo／已比次數）、排序存檔與所有開關。\n還原前的設定會先另存一份備份，之後可以再還原回來。`,
+    `會用 ${label} 的備份整份取代目前設定，包含英雄排序、排序存檔與所有開關。\n還原前的設定會先另存一份備份，之後可以再還原回來。`,
     "還原"
   );
   if (!ok) return;
   try {
+    // Land every queued write first: one finishing after the restore would put the old settings back.
+    await deps.settleSaves();
     await invoke<string>("restore_config_backup", { name, stamp: backupStamp() });
   } catch (err) {
     addLog("err", "還原設定備份失敗", String(err));
@@ -168,7 +170,14 @@ export function onSettingsShown() {
   void refreshBackups();
 }
 
-export function initSettingsData() {
+export interface SettingsDataDeps {
+  /** Write a pending debounced edit and wait for every queued write to finish. */
+  settleSaves: () => Promise<void>;
+}
+let deps: SettingsDataDeps = { settleSaves: async () => {} };
+
+export function initSettingsData(d: SettingsDataDeps) {
+  deps = d;
   document.getElementById("btnHealthRefresh")?.addEventListener("click", () => void refreshHealth());
   document.getElementById("btnExportDiag")?.addEventListener("click", (e) => {
     void exportDiagnostics(e.currentTarget as HTMLButtonElement);

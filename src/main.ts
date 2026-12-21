@@ -14,8 +14,23 @@ import { choiceDialog } from "./dialogs";
 import { classifySaveError, type SaveResult } from "./saveResult";
 import { clampUiScalePercent, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
 import type { AssistPayload } from "./assist";
-import { captureLive, normalizeSaves } from "./rankingSaves";
-import { initRankingSaveBar, renderRankingSaveBar, toProfileItemConfig } from "./rankingSaveBar";
+import { normalizeSaves } from "./rankingSaves";
+import {
+  adoptLoadedSaves,
+  clearRankingHistory,
+  initRankingStore,
+  redoRanking,
+  savesForConfig,
+  snapshotNow,
+  snapshotOnLaunch,
+  takeRankingEdited,
+  undoRanking,
+} from "./rankingStore";
+import { eloMap, pkComparisonsMap, replaceWeights } from "./rankingWeights";
+import { initSaveMenu, refreshSaveMenu } from "./saveMenu";
+import { initSortView, onRankingStep, openSort, renderSortView, resetSortProgress } from "./sortView";
+import { showToast } from "./toast";
+import { isEditableTarget, sameSnapshot, undoShortcut } from "./undoHistory";
 import { initUpdaterUi } from "./updaterUi";
 import { initSettingsData, onSettingsShown } from "./settingsData";
 import { startDailyBackups } from "./backup";
@@ -26,16 +41,8 @@ import {
 import { state } from "./state";
 import { initConfigTransfer } from "./configTransfer";
 import { currentAccent, initTheme, onThemeChange, setAccent, setThemePref, themePref, toggleTheme } from "./theme";
-import { initPriorityToolbar, initTierBoard, renderTiers } from "./heroPage";
+import { cancelDrag, initHeroPage, refreshBoardNumbers, renderTiers } from "./heroPage";
 import { fillTradeOptions, initTradeSim, renderTradeSim } from "./tradeSim";
-import {
-  eloMap,
-  initBattle,
-  pkComparisonsMap,
-  replaceWeights,
-  syncBattlePool,
-  syncFlashPool,
-} from "./battle";
 import { escapeHtml, img, reloadIcons } from "./html";
 import { filterInviteFriends, mergeSelection, renderInvitePicker, type FriendDirectory } from "./invitePicker";
 import { addLog, initLogHistory, initLogFilter } from "./logs";
@@ -549,8 +556,46 @@ document.getElementById("cfgMasterEnabled")?.addEventListener("change", () => {
 // Memory on/off changes which secondary spell the overview shows.
 document.getElementById("cfgRememberSpells")?.addEventListener("change", () => renderOverviewColumns());
 
-/* ---------- Champions & Tiers Data (src/heroPage.ts) ---------- */
-initTierBoard({ debouncedSaveConfig });
+/* ---------- Hero page: board, saves, 整理排序 (src/heroPage.ts, saveMenu.ts, sortView.ts) ---------- */
+/** Everything that shows the ranking, repainted after each ranking change. */
+function renderRanking(opts?: { boardPatched?: boolean }) {
+  if (opts?.boardPatched) refreshBoardNumbers();
+  else renderTiers();
+  renderSortView();
+  renderTradeSim();
+  refreshSaveMenu();
+}
+initRankingStore({
+  render: renderRanking,
+  save: debouncedSaveConfig,
+  saveNow: saveConfigImmediate,
+  flush: flushPendingSave,
+  cancelDrag,
+  toast: (text, action) =>
+    showToast(
+      text,
+      action === "undo" ? { label: "復原", run: undoRanking } : action === "redo" ? { label: "重做", run: redoRanking } : null
+    ),
+  onApplied: (entry) => onRankingStep(entry.focusId),
+});
+initHeroPage({ openSort, toast: (text) => showToast(text) });
+initSaveMenu();
+initSortView();
+// The removed 階層內二選一 kept an unapplied vote draft here.
+try {
+  localStorage.removeItem("lolafk_pk_draft_v1");
+} catch {
+  // Storage disabled: nothing was stored either.
+}
+// Ctrl+Z / Ctrl+Shift+Z on the hero page; a focused text box keeps the browser's own undo.
+document.addEventListener("keydown", (e) => {
+  const dir = undoShortcut(e);
+  if (!dir || isEditableTarget(e.target)) return;
+  if (!document.getElementById("p-hero")?.classList.contains("on") || document.querySelector(".confirm-overlay")) return;
+  e.preventDefault();
+  if (dir === "undo") undoRanking();
+  else redoRanking();
+});
 
 /* ---------- Trade Simulator (src/heroPage.ts) ---------- */
 initTradeSim();
@@ -593,15 +638,6 @@ document.getElementById("msgAdd")?.addEventListener("click", addMessage);
 document.getElementById("msgIn")?.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !isImeKey(e)) addMessage();
 });
-
-/* ---------- Two-Stage Classifier & Pairwise PK Engine (src/battle.ts) ---------- */
-initBattle({ renderTiers, saveConfigReport, debouncedSaveConfig });
-
-/* ---------- Named Ranking Saves (排序存檔) (src/rankingSaveBar.ts) ---------- */
-initRankingSaveBar({ renderTiers, saveConfigImmediate });
-
-/* ---------- Priority Toolbar & Account Mastery Auto-Seed (src/heroPage.ts) ---------- */
-initPriorityToolbar({ debouncedSaveConfig });
 
 /* ---------- General Settings: JSON Export / Import (src/configTransfer.ts) ---------- */
 initConfigTransfer({ collectConfig, applyConfigToUI, saveConfigImmediate });
@@ -717,12 +753,8 @@ function collectConfig(): AppConfig {
     daily_backup: checkboxValue("cfgDailyBackup", true),
     aram_profile: serializedProfile,
     mayhem_profile: serializedProfile,
-    // Every save carries its own last manual save, the active one included.
-    ranking_saves: state.rankingSaves.map((s) => ({
-      id: s.id,
-      name: s.name,
-      items: s.items.map(toProfileItemConfig),
-    })),
+    // The active save carries the working ranking (autosave); the others what they showed when left.
+    ranking_saves: savesForConfig(),
     active_ranking_save: state.activeRankingSave,
   };
 }
@@ -745,20 +777,24 @@ async function saveConfigReport(): Promise<SaveResult> {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   const heading = takeSaveFeedback();
-  // Every edit path funnels through here, so this is where the 未儲存 state is kept current.
-  renderRankingSaveBar();
+  const written: { config?: AppConfig } = {};
   try {
-    const next = collectConfig();
-    const save = saveQueue.then(() => invoke<void>("save_app_config", { newConfig: next }));
+    // Collected when its turn in the queue comes, not when queued: a write that
+    // waited behind another (or behind a config reload) never carries older state.
+    const save = saveQueue.then(() => {
+      written.config = collectConfig();
+      return invoke<void>("save_app_config", { newConfig: written.config });
+    });
     saveQueue = save.catch(() => {});
     await save;
     // The chip containers only show the loaded directory; keep the merged
     // values (hidden saved entries included) as the base for the next save.
-    savedInviteGroups = next.invite_friend_groups ?? [];
-    savedInvitePuuids = next.invite_friend_puuids ?? [];
+    savedInviteGroups = written.config?.invite_friend_groups ?? [];
+    savedInvitePuuids = written.config?.invite_friend_puuids ?? [];
     if (lastSaveError) addLog("sys", "設定已恢復正常寫入", "");
     lastSaveError = null;
     if (heading) showSaved(heading);
+    if (takeRankingEdited()) showRankingSaved();
     return "saved";
   } catch (e) {
     console.error("Failed to save config:", e);
@@ -779,11 +815,24 @@ async function flushPendingSave() {
   if (saveTimer === undefined) return;
   await saveConfigImmediate();
 }
+/** Write a pending debounced edit and wait until every queued write is on disk (or failed). */
+async function settleSaves() {
+  await flushPendingSave();
+  await saveQueue;
+}
+let rankingSavedTimer: ReturnType<typeof setTimeout> | undefined;
+/** ✓ 已儲存 beside the save name for a moment after a ranking change was written. */
+function showRankingSaved() {
+  const note = document.getElementById("rankSavedNote");
+  if (!note) return;
+  note.innerHTML = `<svg><use href="#i-check"/></svg>已儲存`;
+  note.classList.add("show");
+  clearTimeout(rankingSavedTimer);
+  rankingSavedTimer = setTimeout(() => note.classList.remove("show"), 1600);
+}
 function debouncedSaveConfig() {
   queueSaveFeedback();
   clearTimeout(saveTimer);
-  // Show 未儲存 at once; the write itself waits for the debounce.
-  renderRankingSaveBar();
   saveTimer = setTimeout(() => {
     void saveConfigImmediate();
   }, 350);
@@ -842,7 +891,14 @@ async function initLcuBackend() {
     renderTiers();
   });
 
-  await listen<AppConfig>("config-updated", (event) => applyConfigToUI(event.payload));
+  // The backend replaced the config (tray toggle, remembered spell, backup restore).
+  // A debounced edit still waiting would only write the reloaded state again: drop its timer.
+  await listen<AppConfig>("config-updated", (event) => {
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+    cancelDrag();
+    applyConfigToUI(event.payload);
+  });
 
   // Settings belong to the computer: an account switch only changes the name pill.
   await listen<ActiveAccount>("account-changed", (event) => updateAccountPill(event.payload));
@@ -858,6 +914,8 @@ async function initLcuBackend() {
     const config: AppConfig = await invoke("get_app_config");
     if (config) {
       applyConfigToUI(config);
+      // One version of the ranking per launch (skipped when nothing changed since the last one).
+      snapshotOnLaunch();
       // Both modes share one ranking, so one short list means the roster still needs seeding.
       const aramLen = Array.isArray(config.aram_profile) ? config.aram_profile.length : 0;
       const mayhemLen = Array.isArray(config.mayhem_profile) ? config.mayhem_profile.length : 0;
@@ -911,6 +969,8 @@ async function pollLiveOverviewStatus(initial: boolean) {
 }
 
 function applyConfigToUI(cfg: AppConfig) {
+  const rankingBefore = snapshotNow();
+  const savesBefore = state.rankingSaves.map((s) => s.id).join(",");
   setAccent(cfg.accent_color);
   setThemePref(cfg.theme);
   renderThemeControls();
@@ -1002,20 +1062,20 @@ function applyConfigToUI(cfg: AppConfig) {
   const normalizedSaves = normalizeSaves(cfg.ranking_saves, cfg.active_ranking_save);
   state.rankingSaves = normalizedSaves.saves;
   state.activeRankingSave = normalizedSaves.activeId;
-  // An old-format save (or the auto-created 存檔 1) has no items yet: take the
-  // working ranking as its first manual save so it starts clean instead of 未儲存.
-  const activeSave = state.rankingSaves.find((s) => s.id === state.activeRankingSave);
-  if (activeSave && activeSave.items.length === 0) {
-    activeSave.items = captureLive(state.profileList, eloMap, pkComparisonsMap);
+  // The active save is the working ranking from now on; an older manual save that differs is kept as a version.
+  adoptLoadedSaves();
+  // Undo steps describe the ranking as it was; when the reload replaced it (backup
+  // restore, import) they would bring the old one back, so they go. A reload that
+  // left the ranking alone (tray toggle, remembered spell) keeps them.
+  if (!sameSnapshot(rankingBefore, snapshotNow()) || savesBefore !== state.rankingSaves.map((s) => s.id).join(",")) {
+    clearRankingHistory();
+    resetSortProgress();
   }
 
-  renderTiers();
+  renderRanking();
   fillTradeOptions();
   renderDefaultSpellPicker();
   renderSpellOverrideCount();
-  syncFlashPool();
-  syncBattlePool();
-  renderRankingSaveBar();
   refreshAutomationPage();
 }
 
@@ -1084,10 +1144,8 @@ async function loadChampionsFromLcu() {
     // One shared ranking: keep the loaded list in sync for both modes.
     const changed = mergeLcuChampions(state.profileList, valid);
 
-    renderTiers();
+    renderRanking();
     fillTradeOptions();
-    syncFlashPool();
-    syncBattlePool();
     // Reconnects usually bring the same list: write only when it added or renamed something.
     if (changed) debouncedSaveConfig();
   } catch (err) {
@@ -1217,15 +1275,13 @@ function notifyAccept() {
 
 // Initial bootstrap
 fillTradeOptions();
-renderTiers();
+renderRanking();
 renderChatMessages();
 writeModeSettingsToUI(state.modeSettings.aram);
 renderSpellOverrideCount();
-syncFlashPool();
-syncBattlePool();
 resetOverviewMiniCards();
 void initLogHistory().catch(console.error);
 addLog("sys", "ARAM 助手啟動完成", "讀取本地設定與 LCU 連線核心中...");
 initLcuBackend().catch(console.error);
 initUpdaterUi();
-initSettingsData();
+initSettingsData({ settleSaves });

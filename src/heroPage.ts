@@ -1,106 +1,297 @@
+// 英雄 page: the tier board, its drag, the chip and ⋯ menus, and the switch
+// into 整理排序. Every ranking change goes through rankingStore.editRanking.
+
 import { invoke } from "@tauri-apps/api/core";
-import { backupBeforeBulkEdit } from "./backup";
-import {
-  draftVotes,
-  eloMap,
-  pkComparisonsMap,
-  resetDraft,
-  resetFlashState,
-  syncBattlePool,
-  syncFlashPool,
-} from "./battle";
 import { matchesChampion } from "./championSearch";
-import { confirmDialog } from "./dialogs";
 import { escapeHtml, img } from "./html";
 import { addLog } from "./logs";
+import { closeMenu, openMenu, toggleMenu, type MenuEntry } from "./menu";
+import { editRanking } from "./rankingStore";
 import { state } from "./state";
-import { calculateScores, FLAG_ICON, FLAG_NAME, FLAGS, TIERS } from "./tiers";
-import { renderTradeSim } from "./tradeSim";
-import { dropSlot, edgeScrollSpeed, moveChampion, type ChipBox, type DropSlot } from "./tierDrag";
+import {
+  beforeIdFor,
+  cellPos,
+  cellShifts,
+  edgeScrollSpeed,
+  moveChampion,
+  pickTier,
+  previewOrders,
+  stableInsertIndex,
+  tierOffsets,
+  type DropTarget,
+  type TierGrid,
+} from "./tierDrag";
+import {
+  calculateScores,
+  FLAG_ICON,
+  FLAG_NAME,
+  findTierInsertIndex,
+  seedTiersFromMastery,
+  TIER_CLASS,
+  TIER_ORDER,
+  tierRangeText,
+} from "./tiers";
 import type { ChampionMasteryItem, TierChampion } from "./types";
 
-/** Hooks that stay in main.ts and are handed over by the two init calls. */
 export interface HeroPageDeps {
-  debouncedSaveConfig: () => void;
+  /** Open 整理排序 on a tab. */
+  openSort: (tab: "classify" | "order") => void;
+  /** Short message at the bottom of the window. */
+  toast: (text: string) => void;
 }
 let deps: HeroPageDeps;
 
-/* ---------- Champions & Tiers Data ---------- */
+const UNRANKED = "未分類";
+const FLAG_KEYS = ["lock", "give", "nograb"];
+/** 未分類 starts folded; search opens it while there is a query. */
+let unrankedOpen = false;
+/** Set while 整理排序 covers the board; the board renders once it shows again. */
+let boardHidden = false;
+let boardStale = false;
 
-function chipHtml(c: TierChampion, score: number | null | undefined): string {
+/* ---------- Board ---------- */
+
+function flagBadge(flag: string): string {
+  const name = FLAG_NAME[flag];
+  return name ? `<svg class="fl ${flag}" aria-hidden="true"><use href="#${FLAG_ICON[flag]}"/></svg>` : "";
+}
+
+export function chipHtml(c: TierChampion, score: number | null | undefined): string {
   const flag = FLAG_NAME[c.f];
-  const tip = `${c.n}${flag ? `（${flag}）` : ""} · 右鍵設定標記`;
-  const mark = flag ? `<i class="fl" aria-label="${flag}">${FLAG_ICON[c.f]}</i>` : "";
-  return `<div class="chip" data-id="${c.id}" title="${escapeHtml(tip)}"><span class="av">${img(c.id, c.n)}${mark}</span><span class="nm">${escapeHtml(c.n)}</span><span class="sc">${score ?? "—"}</span></div>`;
+  const label = `${c.n}${flag ? `（${flag}）` : ""}`;
+  return `<div class="chip" tabindex="0" data-id="${c.id}" title="${escapeHtml(label)} · 右鍵設定標記" aria-label="${escapeHtml(label)}"><span class="av">${img(c.id, c.n)}${flagBadge(c.f)}</span><span class="nm">${escapeHtml(c.n)}</span><span class="sc">${score ?? ""}</span></div>`;
+}
+
+function dotHtml(tier: string): string {
+  const cls = TIER_CLASS[tier];
+  return `<i class="tdot${cls ? ` ${cls}` : ""}"></i>`;
+}
+
+function tierHtml(tier: string, members: TierChampion[], scores: Record<number, number | null>): string {
+  const n = `<span class="n">${members.length}</span>`;
+  const head =
+    tier === UNRANKED
+      ? `<button type="button" class="tier-fold" aria-expanded="${unrankedOpen}"><svg><use href="#i-chev"/></svg>${dotHtml(tier)}<span class="tn">${tier}</span>${n}</button>`
+      : `${dotHtml(tier)}<span class="tn">${tier}</span>${n}`;
+  const range = tierRangeText(tier);
+  return `<section class="tier${tier === UNRANKED ? " unr" : ""}" data-t="${tier}"><div class="tier-h"${range ? ` title="${range}"` : ""}>${head}</div><div class="chips" data-t="${tier}">${members.map((c) => chipHtml(c, scores[c.id])).join("")}</div></section>`;
+}
+
+const EMPTY_HTML = `<div class="board-empty" id="boardEmpty" hidden><b>還沒有排序</b><div class="btns"><button type="button" class="btn primary" data-act="seed">依帳號專精初排</button><button type="button" class="btn" data-act="sort">自己分</button></div></div>`;
+
+function isUnsorted(): boolean {
+  return state.profileList.length > 0 && state.profileList.every((c) => c.t === UNRANKED);
 }
 
 export function renderTiers() {
+  cancelDrag();
+  if (boardHidden) {
+    boardStale = true;
+    return;
+  }
+  boardStale = false;
+  const board = document.getElementById("tiers");
+  if (!board) return;
   const list = state.profileList;
-  const sc = calculateScores(list);
-  const container = document.getElementById("tiers");
-  if (!container) return;
-
-  container.innerHTML = TIERS.map(
-    ([t, hi, lo]) => `
-    <div class="tier" data-t="${t}">
-      <div class="tier-label">${t}${hi != null ? `<small>${lo}–${hi}</small>` : ""}</div>
-      <div class="tier-drop" data-t="${t}">${list
-        .filter((c) => c.t === t)
-        .map((c) => chipHtml(c, sc[c.id]))
-        .join("")}</div>
-    </div>`
-  ).join("");
-  // A re-render in the middle of a drag (icons refreshed, client names loaded) keeps the dragged chip dimmed.
-  if (drag?.ghost) container.querySelector(`.chip[data-id="${drag.id}"]`)?.classList.add("dragging");
-
+  const scores = calculateScores(list);
+  const byTier = new Map<string, TierChampion[]>(TIER_ORDER.map((t) => [t, []]));
+  for (const c of list) (byTier.get(c.t) ?? byTier.get(UNRANKED)!).push(c);
+  board.innerHTML = EMPTY_HTML + TIER_ORDER.map((t) => tierHtml(t, byTier.get(t)!, scores)).join("");
+  refreshEmptyState();
   applySearch();
-  renderTradeSim();
+}
+
+function refreshEmptyState() {
+  const empty = document.getElementById("boardEmpty");
+  if (empty) empty.hidden = !isUnsorted();
+}
+
+/**
+ * After a drop moved one chip in the DOM: refresh the tier counts and every
+ * score in place instead of rebuilding the board.
+ */
+export function refreshBoardNumbers() {
+  if (boardHidden) {
+    boardStale = true;
+    return;
+  }
+  const board = document.getElementById("tiers");
+  if (!board) return;
+  const scores = calculateScores(state.profileList);
+  board.querySelectorAll<HTMLElement>(".tier").forEach((sec) => {
+    const n = sec.querySelector(".tier-h .n");
+    const count = String(sec.querySelectorAll(".chip").length);
+    if (n && n.textContent !== count) n.textContent = count;
+  });
+  board.querySelectorAll<HTMLElement>(".chip").forEach((chip) => {
+    const sc = chip.querySelector(".sc");
+    const text = String(scores[Number(chip.dataset.id)] ?? "");
+    if (sc && sc.textContent !== text) sc.textContent = text;
+  });
+  refreshEmptyState();
+}
+
+function searchQuery(): string {
+  return (document.getElementById("search") as HTMLInputElement | null)?.value ?? "";
 }
 
 function applySearch() {
-  const q = (document.getElementById("search") as HTMLInputElement)?.value || "";
+  const board = document.getElementById("tiers");
+  if (!board) return;
+  const q = searchQuery();
   const names = new Map(state.profileList.map((c) => [c.id, c.n]));
-  document
-    .getElementById("tiers")
-    ?.querySelectorAll<HTMLElement>(".chip")
-    .forEach((chip) => {
-      const id = Number(chip.dataset.id);
-      chip.classList.toggle("hide", !matchesChampion(q, id, names.get(id) ?? ""));
-    });
+  board.querySelectorAll<HTMLElement>(".chip").forEach((chip) => {
+    const id = Number(chip.dataset.id);
+    chip.classList.toggle("hide", q.trim() !== "" && !matchesChampion(q, id, names.get(id) ?? ""));
+  });
+  const open = unrankedOpen || q.trim() !== "";
+  const unr = board.querySelector<HTMLElement>(".tier.unr");
+  unr?.classList.toggle("folded", !open);
+  unr?.querySelector(".tier-fold")?.setAttribute("aria-expanded", String(open));
 }
 
-/* ---------- Tier board drag ---------- */
-// Pointer events instead of HTML5 drag and drop: the native drag loop on Windows swallows the mouse wheel
-// and only fires `dragover` every few frames. Here the wheel scrolls as usual, the page scrolls by itself
-// near the top and bottom edges, and all visual work runs once per animation frame with transforms only.
+/** Show a chip that an action just touched. */
+function pulseChip(id: number) {
+  const chip = document.querySelector<HTMLElement>(`#tiers .chip[data-id="${id}"]`);
+  if (!chip) return;
+  chip.classList.remove("pulse");
+  void chip.offsetWidth;
+  chip.classList.add("pulse");
+}
+
+/* ---------- Make-way drag ---------- */
+// Pointer events, not HTML5 drag and drop: the native loop on Windows swallows the wheel and fires
+// `dragover` only every few frames. The board is measured once when the drag starts (tierDrag.ts);
+// while it moves, the other chips and the tier rows below only get transforms, so nothing is laid out
+// again. On release the one chip node moves, the transforms drop, and the ranking is saved.
 
 /** Pixels the pointer must travel before a press becomes a drag (a plain click stays a click). */
 const DRAG_THRESHOLD = 4;
-/** `.tier-drop` gap in CSS; drops between two chips aim at the middle of the gap. */
-const CHIP_GAP = 6;
+/** Landing animation of the ghost into its new slot. */
+const LAND_MS = 140;
 
 interface ChipDrag {
   id: number;
   pointerId: number;
   startX: number;
   startY: number;
+  /** Pointer in client coordinates. */
   x: number;
   y: number;
   offsetX: number;
   offsetY: number;
   chip: HTMLElement;
-  /** Set once the press passed the threshold; until then nothing on screen changes. */
-  ghost: HTMLElement | null;
-  mark: HTMLElement | null;
+  started: boolean;
+  board: HTMLElement;
   scroller: HTMLElement | null;
-  zone: HTMLElement | null;
-  slot: DropSlot | null;
+  ghost: HTMLElement | null;
+  slot: HTMLElement | null;
+  /** Board origin (client) and scroll position when the board was measured. */
+  originX: number;
+  originY: number;
+  scroll0: number;
+  scrollerTop: number;
+  scrollerBottom: number;
+  grids: TierGrid[];
+  sections: HTMLElement[];
+  chips: Map<number, HTMLElement>;
+  tier: string | null;
+  index: number | null;
+  target: DropTarget | null;
+  orders: Map<string, number[]>;
+  offsets: number[];
+  shifted: Set<number>;
   frame: number;
 }
 let drag: ChipDrag | null = null;
+/** Finishes a ghost still flying into its slot. */
+let landing: (() => void) | null = null;
 
-function scheduleDragFrame() {
-  if (drag?.ghost && !drag.frame) drag.frame = requestAnimationFrame(dragFrame);
+const reducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+function measure(d: ChipDrag) {
+  const b = d.board.getBoundingClientRect();
+  d.originX = b.left;
+  d.originY = b.top;
+  d.scroll0 = d.scroller?.scrollTop ?? 0;
+  const sr = d.scroller?.getBoundingClientRect();
+  d.scrollerTop = sr?.top ?? 0;
+  d.scrollerBottom = sr?.bottom ?? window.innerHeight;
+  d.sections = [...d.board.querySelectorAll<HTMLElement>(".tier")];
+  d.chips = new Map();
+  d.grids = d.sections.map((sec) => {
+    const box = sec.querySelector<HTMLElement>(".chips")!;
+    const r = sec.getBoundingClientRect();
+    const collapsed = sec.classList.contains("folded");
+    const cells = [...box.querySelectorAll<HTMLElement>(":scope > .chip:not(.hide)")];
+    for (const el of cells) d.chips.set(Number(el.dataset.id), el);
+    const cs = getComputedStyle(box);
+    const tracks = cs.gridTemplateColumns.split(" ").filter((t) => t && t !== "none");
+    const br = box.getBoundingClientRect();
+    const first = cells[0]?.getBoundingClientRect();
+    return {
+      tier: sec.dataset.t ?? "",
+      x0: br.left - b.left,
+      y0: br.top - b.top,
+      cols: Math.max(1, tracks.length),
+      cellW: first?.width ?? (parseFloat(tracks[0] ?? "") || 146),
+      cellH: first?.height ?? 36,
+      gapX: parseFloat(cs.columnGap) || 0,
+      gapY: parseFloat(cs.rowGap) || 0,
+      top: r.top - b.top,
+      bottom: r.bottom - b.top,
+      left: r.left - b.left,
+      right: r.right - b.left,
+      ids: cells.map((el) => Number(el.dataset.id)),
+      collapsed,
+    };
+  });
+  d.offsets = d.grids.map(() => 0);
+  d.orders = previewOrders(d.grids, d.id, null);
+}
+
+/** Pointer in board coordinates as measured at drag start (scrolling since then included). */
+function boardPoint(d: ChipDrag): { x: number; y: number } {
+  const scrolled = (d.scroller?.scrollTop ?? 0) - d.scroll0;
+  return { x: d.x - d.originX, y: d.y - d.originY + scrolled };
+}
+
+function startDrag(d: ChipDrag) {
+  // A ghost still landing from the previous drop would be measured mid-flight.
+  landing?.();
+  // A menu opened from a chip describes the board before the drag.
+  closeMenu(false);
+  measure(d);
+  const r = d.chip.getBoundingClientRect();
+  const ghost = d.chip.cloneNode(true) as HTMLElement;
+  ghost.className = "chip chip-ghost";
+  ghost.removeAttribute("title");
+  ghost.removeAttribute("tabindex");
+  ghost.style.width = `${r.width}px`;
+  ghost.style.height = `${r.height}px`;
+  document.body.append(ghost);
+  const slot = document.createElement("div");
+  slot.className = "drop-slot";
+  slot.hidden = true;
+  d.board.append(slot);
+  d.ghost = ghost;
+  d.slot = slot;
+  d.started = true;
+  d.chip.classList.add("drag-src");
+  d.board.classList.add("dragging");
+  document.body.classList.add("chip-dragging");
+  d.scroller?.addEventListener("scroll", scheduleFrame, { passive: true });
+  window.addEventListener("resize", onDragCancel);
+  // A release outside the window still ends the drag.
+  try {
+    d.board.setPointerCapture(d.pointerId);
+  } catch {
+    // The pointer is already gone; pointercancel or blur ends the drag.
+  }
+}
+
+function scheduleFrame() {
+  if (drag?.started && !drag.frame) drag.frame = requestAnimationFrame(dragFrame);
 }
 
 function dragFrame() {
@@ -109,89 +300,151 @@ function dragFrame() {
   d.frame = 0;
   d.ghost.style.transform = `translate3d(${d.x - d.offsetX}px, ${d.y - d.offsetY}px, 0)`;
   if (d.scroller) {
-    const r = d.scroller.getBoundingClientRect();
-    const speed = edgeScrollSpeed(d.y, r.top, r.bottom);
+    const speed = edgeScrollSpeed(d.y, d.scrollerTop, d.scrollerBottom);
     const before = d.scroller.scrollTop;
     if (speed) d.scroller.scrollTop = before + speed;
     // Keep scrolling while the pointer rests in the edge band and the page can still move.
-    if (d.scroller.scrollTop !== before) scheduleDragFrame();
+    if (d.scroller.scrollTop !== before) scheduleFrame();
   }
-  updateDropTarget(d);
+  updateTarget(d);
 }
 
-/** Find the tier and slot under the pointer, then move the highlight and the insertion bar there. */
-function updateDropTarget(d: ChipDrag) {
-  const zone = (document.elementFromPoint(d.x, d.y) as HTMLElement | null)?.closest<HTMLElement>(".tier-drop") ?? null;
-  if (zone !== d.zone) {
-    d.zone?.classList.remove("over");
-    zone?.classList.add("over");
-    d.zone = zone;
+function sameTarget(a: DropTarget | null, b: DropTarget | null): boolean {
+  return a === b || (!!a && !!b && a.tier === b.tier && a.index === b.index);
+}
+
+function updateTarget(d: ChipDrag) {
+  const p = boardPoint(d);
+  const tier = pickTier(d.grids, d.offsets, p.x, p.y, d.tier);
+  let target: DropTarget | null = null;
+  if (tier) {
+    const gi = d.grids.findIndex((g) => g.tier === tier);
+    const g = d.grids[gi];
+    const n = g.ids.filter((id) => id !== d.id).length;
+    // The grid is drawn shifted by its row offset; compare in its own frame.
+    const index = stableInsertIndex(g, n, p.x, p.y - d.offsets[gi], d.tier === tier ? d.index : null);
+    target = { tier, index };
   }
-  if (!zone) {
-    d.slot = null;
-    if (d.mark) d.mark.hidden = true;
+  d.tier = tier;
+  d.index = target?.index ?? null;
+  if (sameTarget(target, d.target)) return;
+  d.target = target;
+  d.orders = previewOrders(d.grids, d.id, target);
+  d.offsets = tierOffsets(d.grids, d.orders);
+  paintPreview(d);
+}
+
+/** Move the other chips and the tier rows to where the drop would put them; transforms only. */
+function paintPreview(d: ChipDrag) {
+  const shifts = cellShifts(d.grids, d.orders, d.id);
+  for (const id of d.shifted) {
+    if (!shifts.has(id)) d.chips.get(id)?.style.removeProperty("transform");
+  }
+  d.shifted = new Set(shifts.keys());
+  for (const [id, s] of shifts) {
+    const el = d.chips.get(id);
+    if (el) el.style.transform = `translate3d(${s.dx}px, ${s.dy}px, 0)`;
+  }
+  d.sections.forEach((sec, i) => {
+    const off = d.offsets[i];
+    if (off) sec.style.transform = `translate3d(0, ${off}px, 0)`;
+    else sec.style.removeProperty("transform");
+    sec.classList.toggle("drop-over", !!d.target && d.target.tier === d.grids[i].tier);
+  });
+  const slot = d.slot;
+  if (!slot) return;
+  const gi = d.target ? d.grids.findIndex((g) => g.tier === d.target!.tier) : -1;
+  const g = d.grids[gi];
+  if (!g || g.collapsed) {
+    slot.hidden = true;
     return;
   }
-  const boxes: ChipBox[] = [];
-  zone.querySelectorAll<HTMLElement>(".chip").forEach((chip) => {
-    const id = Number(chip.dataset.id);
-    if (id === d.id) return;
-    const r = chip.getBoundingClientRect();
-    boxes.push({ id, left: r.left, top: r.top, right: r.right, bottom: r.bottom });
-  });
-  const zr = zone.getBoundingClientRect();
-  d.slot = dropSlot(boxes, d.x, d.y, CHIP_GAP, zr.left + CHIP_GAP, zr.top + CHIP_GAP);
-  if (d.mark) {
-    d.mark.hidden = false;
-    d.mark.style.transform = `translate3d(${Math.round(d.slot.markX - 1)}px, ${Math.round(d.slot.markTop)}px, 0)`;
-  }
+  const at = (d.orders.get(g.tier) ?? []).indexOf(d.id);
+  const pos = cellPos(g, Math.max(0, at));
+  slot.hidden = false;
+  slot.style.width = `${g.cellW}px`;
+  slot.style.height = `${g.cellH}px`;
+  slot.style.transform = `translate3d(${pos.x}px, ${pos.y + d.offsets[gi]}px, 0)`;
 }
 
-function startDrag(d: ChipDrag) {
-  const r = d.chip.getBoundingClientRect();
-  const ghost = d.chip.cloneNode(true) as HTMLElement;
-  ghost.classList.add("chip-ghost");
-  ghost.classList.remove("hide");
-  ghost.removeAttribute("title");
-  ghost.style.width = `${r.width}px`;
-  const mark = document.createElement("div");
-  mark.className = "drop-mark";
-  mark.hidden = true;
-  mark.style.height = `${r.height}px`;
-  document.body.append(ghost, mark);
-  d.ghost = ghost;
-  d.mark = mark;
-  d.scroller = d.chip.closest<HTMLElement>(".content");
-  d.scroller?.addEventListener("scroll", scheduleDragFrame, { passive: true });
-  d.chip.classList.add("dragging");
-  document.body.classList.add("chip-dragging");
-  closeFlagMenu();
-}
-
-/** Tear down the drag; with `commit`, apply the drop the pointer is over. */
-function endDrag(commit: boolean) {
-  const d = drag;
-  if (!d) return;
-  drag = null;
+function detachDragListeners() {
   window.removeEventListener("pointermove", onDragMove);
   window.removeEventListener("pointerup", onDragUp);
   window.removeEventListener("pointercancel", onDragCancel);
-  window.removeEventListener("keydown", onDragKey);
+  window.removeEventListener("keydown", onDragKey, true);
   window.removeEventListener("blur", onDragCancel);
-  if (!d.ghost) return;
-  if (d.frame) cancelAnimationFrame(d.frame);
-  d.scroller?.removeEventListener("scroll", scheduleDragFrame);
-  d.ghost.remove();
-  d.mark?.remove();
-  d.zone?.classList.remove("over");
-  document.body.classList.remove("chip-dragging");
-  const tier = d.zone?.dataset.t;
-  if (commit && tier && d.slot && moveChampion(state.profileList, d.id, tier, d.slot.beforeId)) {
-    renderTiers();
-    deps.debouncedSaveConfig();
-  } else {
-    document.querySelector(`#tiers .chip[data-id="${d.id}"]`)?.classList.remove("dragging");
+  window.removeEventListener("resize", onDragCancel);
+}
+
+/** Drop the preview transforms without animating them back. */
+function clearPreview(d: ChipDrag) {
+  d.board.classList.add("drag-settle");
+  for (const id of d.shifted) d.chips.get(id)?.style.removeProperty("transform");
+  for (const sec of d.sections) {
+    sec.style.removeProperty("transform");
+    sec.classList.remove("drop-over");
   }
+  d.slot?.remove();
+  d.board.classList.remove("dragging");
+  document.body.classList.remove("chip-dragging");
+}
+
+/** Fly the ghost into the chip's slot, then show the chip again. */
+function land(d: ChipDrag, instant: boolean) {
+  const ghost = d.ghost;
+  const chip = d.chip;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    if (landing === finish) landing = null;
+    ghost?.remove();
+    chip.classList.remove("drag-src");
+    d.board.classList.remove("drag-settle");
+  };
+  if (!ghost || instant || reducedMotion() || !chip.isConnected) {
+    finish();
+    return;
+  }
+  // Read after the DOM move so the slot is where the chip now sits.
+  void d.board.offsetWidth;
+  d.board.classList.remove("drag-settle");
+  const r = chip.getBoundingClientRect();
+  ghost.classList.add("landing");
+  ghost.style.transform = `translate3d(${r.left}px, ${r.top}px, 0)`;
+  ghost.addEventListener("transitionend", finish, { once: true });
+  setTimeout(finish, LAND_MS + 80);
+  landing = finish;
+}
+
+/** Tear the drag down; with `commit`, move the chip to the slot the preview showed and save. */
+function endDrag(commit: boolean, instant = false) {
+  const d = drag;
+  if (!d) return;
+  drag = null;
+  detachDragListeners();
+  if (!d.started) return;
+  if (d.frame) cancelAnimationFrame(d.frame);
+  d.scroller?.removeEventListener("scroll", scheduleFrame);
+  if (d.board.hasPointerCapture?.(d.pointerId)) d.board.releasePointerCapture(d.pointerId);
+  const target = commit ? d.target : null;
+  clearPreview(d);
+  const champ = state.profileList.find((c) => c.id === d.id);
+  if (target && champ) {
+    const beforeId = beforeIdFor(d.orders, target, d.id);
+    const box = d.sections.find((s) => s.dataset.t === target.tier)?.querySelector<HTMLElement>(".chips");
+    const changed = champ.t !== target.tier;
+    const label = changed ? `已把${champ.n}移到${target.tier}` : `已調整${champ.n}的順位`;
+    editRanking(label, () => void moveChampion(state.profileList, d.id, target.tier, beforeId), {
+      focusId: d.id,
+      boardPatched: true,
+      beforeRender: () => {
+        // Same move in the DOM: one node, no rebuild.
+        if (box) box.insertBefore(d.chip, beforeId != null ? d.chips.get(beforeId) ?? null : null);
+      },
+    });
+  }
+  land(d, instant);
 }
 
 function onDragMove(e: PointerEvent) {
@@ -199,20 +452,20 @@ function onDragMove(e: PointerEvent) {
   if (!d || e.pointerId !== d.pointerId) return;
   d.x = e.clientX;
   d.y = e.clientY;
-  if (!d.ghost) {
+  if (!d.started) {
     if (Math.hypot(d.x - d.startX, d.y - d.startY) < DRAG_THRESHOLD) return;
     startDrag(d);
   }
-  scheduleDragFrame();
+  scheduleFrame();
 }
 
 function onDragUp(e: PointerEvent) {
   const d = drag;
   if (!d || e.pointerId !== d.pointerId) return;
-  if (d.ghost) {
+  if (d.started) {
     d.x = e.clientX;
     d.y = e.clientY;
-    updateDropTarget(d);
+    updateTarget(d);
   }
   endDrag(true);
 }
@@ -222,90 +475,162 @@ function onDragCancel() {
 }
 
 function onDragKey(e: KeyboardEvent) {
-  if (e.key === "Escape") endDrag(false);
+  if (e.key === "Escape" && drag?.started) {
+    e.preventDefault();
+    e.stopPropagation();
+    endDrag(false);
+  }
 }
 
-/* ---------- Flag menu (right click on a chip) ---------- */
-
-let flagMenu: HTMLElement | null = null;
-let flagMenuChampion: number | null = null;
-
-function closeFlagMenu() {
-  if (!flagMenu || flagMenu.hidden) return;
-  flagMenu.hidden = true;
-  flagMenuChampion = null;
+/** Drop a drag in progress (the board is about to change under it). Safe to call any time. */
+export function cancelDrag() {
+  endDrag(false, true);
+  landing?.();
 }
 
-function setChampionFlag(id: number, flag: string) {
-  const champion = state.profileList.find((x) => x.id === id);
-  if (!champion || champion.f === flag) return;
-  champion.f = flag;
-  renderTiers();
-  deps.debouncedSaveConfig();
+/* ---------- Chip menu: flags and 移到 ---------- */
+
+function setFlag(id: number, flag: string) {
+  const c = state.profileList.find((x) => x.id === id);
+  if (!c || c.f === flag) return;
+  const label = flag ? `${c.n}標為「${FLAG_NAME[flag]}」` : `已取消${c.n}的「${FLAG_NAME[c.f]}」`;
+  editRanking(label, () => (c.f = flag), { focusId: id });
+  pulseChip(id);
 }
 
-function ensureFlagMenu(): HTMLElement {
-  if (flagMenu) return flagMenu;
-  const menu = document.createElement("div");
-  menu.className = "chip-menu";
-  menu.setAttribute("role", "menu");
-  menu.hidden = true;
-  menu.innerHTML = `<div class="chip-menu-title"></div>${FLAGS.map(
-    (f) => `<button type="button" role="menuitemradio" data-f="${f}">${f ? `${FLAG_ICON[f]} ${FLAG_NAME[f]}` : "不標記"}</button>`
-  ).join("")}`;
-  menu.addEventListener("click", (e) => {
-    const item = (e.target as HTMLElement).closest<HTMLElement>("[data-f]");
-    if (!item || flagMenuChampion == null) return;
-    const id = flagMenuChampion;
-    closeFlagMenu();
-    setChampionFlag(id, item.dataset.f ?? "");
+function moveToTier(id: number, tier: string) {
+  const list = state.profileList;
+  const c = list.find((x) => x.id === id);
+  if (!c || c.t === tier) return;
+  editRanking(
+    `已把${c.n}移到${tier}`,
+    () => {
+      list.splice(list.indexOf(c), 1);
+      c.t = tier;
+      list.splice(findTierInsertIndex(list, tier), 0, c);
+    },
+    { focusId: id }
+  );
+  pulseChip(id);
+}
+
+function chipMenuEntries(c: TierChampion): MenuEntry[] {
+  return [
+    { heading: c.n },
+    ...FLAG_KEYS.map((f) => ({
+      label: FLAG_NAME[f],
+      icon: FLAG_ICON[f],
+      checked: c.f === f,
+      onSelect: () => setFlag(c.id, c.f === f ? "" : f),
+    })),
+    { separator: true },
+    { heading: "移到" },
+    ...TIER_ORDER.filter((t) => t !== c.t).map((t) => ({ label: t, dot: TIER_CLASS[t], onSelect: () => moveToTier(c.id, t) })),
+  ];
+}
+
+function openChipMenu(chip: HTMLElement, x: number, y: number) {
+  const c = state.profileList.find((x2) => x2.id === Number(chip.dataset.id));
+  if (!c) return;
+  openMenu(chipMenuEntries(c), { x, y }, { returnFocus: chip, label: `${c.n} 選單` });
+}
+
+/* ---------- ⋯ menu: bulk actions (undoable, so no confirm) ---------- */
+
+async function seedFromMastery() {
+  let mastery: ChampionMasteryItem[];
+  try {
+    mastery = await invoke<ChampionMasteryItem[]>("get_champion_mastery");
+  } catch (err) {
+    addLog("err", "讀取帳號專精失敗", `請確認已開啟英雄聯盟大廳（${String(err)}）`);
+    deps.toast("讀不到帳號專精，請先開啟並登入客戶端");
+    return;
+  }
+  if (!Array.isArray(mastery) || mastery.length === 0) {
+    addLog("skip", "尚無專精資料可匯入", "請確認英雄聯盟客戶端已開啟並登入帳號");
+    deps.toast("這個帳號還沒有專精資料");
+    return;
+  }
+  let seed: ReturnType<typeof seedTiersFromMastery> | null = null;
+  const changed = editRanking(
+    "已依帳號專精初排",
+    () => {
+      seed = seedTiersFromMastery(state.profileList, mastery);
+      state.profileList = seed.list;
+    },
+    { version: { reason: "mastery-seed" }, saveNow: true }
+  );
+  const s = seed as ReturnType<typeof seedTiersFromMastery> | null;
+  if (changed && s) {
+    addLog(
+      "act",
+      "已依帳號專精初排",
+      `${s.played} 隻有專精紀錄（本命 ${s.counts.本命}、愛角 ${s.counts.愛角}、順手 ${s.counts.順手}），${s.unplayed} 隻沒玩過的留在未分類`
+    );
+  }
+}
+
+function sortUnrankedByName() {
+  const list = state.profileList;
+  editRanking("未分類已依名稱排列", () => {
+    const unranked = list.filter((c) => c.t === UNRANKED).sort((a, b) => a.n.localeCompare(b.n, "zh-Hant"));
+    let k = 0;
+    list.forEach((c, i) => {
+      if (c.t === UNRANKED) list[i] = unranked[k++];
+    });
   });
-  menu.addEventListener("keydown", (e) => {
-    const items = [...menu.querySelectorAll<HTMLButtonElement>("[data-f]")];
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const step = e.key === "ArrowDown" ? 1 : items.length - 1;
-      items[(at + step) % items.length]?.focus();
-    } else if (e.key === "Escape" || e.key === "Tab") {
-      e.preventDefault();
-      closeFlagMenu();
-    }
-  });
-  document.body.append(menu);
-  // Any press elsewhere, a scroll or losing the window closes it.
-  document.addEventListener("pointerdown", (e) => {
-    if (!menu.contains(e.target as Node)) closeFlagMenu();
-  });
-  document.querySelector(".content")?.addEventListener("scroll", closeFlagMenu, { passive: true });
-  window.addEventListener("blur", closeFlagMenu);
-  window.addEventListener("resize", closeFlagMenu);
-  flagMenu = menu;
-  return menu;
 }
 
-function openFlagMenu(id: number, x: number, y: number) {
-  const champion = state.profileList.find((c) => c.id === id);
-  if (!champion) return;
-  const menu = ensureFlagMenu();
-  flagMenuChampion = id;
-  menu.querySelector(".chip-menu-title")!.textContent = champion.n;
-  menu.querySelectorAll<HTMLElement>("[data-f]").forEach((item) => {
-    item.setAttribute("aria-checked", String(item.dataset.f === champion.f));
-  });
-  menu.hidden = false;
-  const r = menu.getBoundingClientRect();
-  const left = Math.max(8, Math.min(x, window.innerWidth - r.width - 8));
-  const top = Math.max(8, Math.min(y, window.innerHeight - r.height - 8));
-  menu.style.transform = `translate(${left}px, ${top}px)`;
-  menu.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+function resetAll() {
+  editRanking(
+    "已全部重置",
+    () => {
+      for (const c of state.profileList) {
+        c.t = UNRANKED;
+        c.f = "";
+      }
+      state.profileList.sort((a, b) => a.n.localeCompare(b.n, "zh-Hant"));
+    },
+    { version: { reason: "reset" }, saveNow: true }
+  );
 }
 
-/** Register the tier board listeners; called where the section used to run. */
-export function initTierBoard(d: HeroPageDeps) {
+function moreEntries(): MenuEntry[] {
+  return [
+    { label: "依帳號專精初排", onSelect: () => void seedFromMastery() },
+    { label: "未分類依名稱排列", disabled: !state.profileList.some((c) => c.t === UNRANKED), onSelect: sortUnrankedByName },
+    { separator: true },
+    { label: "全部重置", danger: true, onSelect: resetAll },
+  ];
+}
+
+/* ---------- 整理排序 mode ---------- */
+
+/** Board ↔ 整理排序: the header swaps its tools, the board waits hidden until it shows again. */
+export function setSortMode(on: boolean) {
+  cancelDrag();
+  boardHidden = on;
+  const toggle = (id: string, hidden: boolean) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = hidden;
+  };
+  toggle("tiers", on);
+  toggle("heroTools", on);
+  toggle("sortView", !on);
+  toggle("sortTools", !on);
+  if (!on && boardStale) renderTiers();
+}
+
+export function isSortMode(): boolean {
+  return boardHidden;
+}
+
+/* ---------- Wiring ---------- */
+
+export function initHeroPage(d: HeroPageDeps) {
   deps = d;
-  const tiersContainer = document.getElementById("tiers");
-  tiersContainer?.addEventListener("pointerdown", (e) => {
+  const board = document.getElementById("tiers");
+  board?.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || drag) return;
     const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
     if (!chip) return;
@@ -320,154 +645,63 @@ export function initTierBoard(d: HeroPageDeps) {
       offsetX: e.clientX - r.left,
       offsetY: e.clientY - r.top,
       chip,
+      started: false,
+      board,
+      scroller: board.closest<HTMLElement>(".content"),
       ghost: null,
-      mark: null,
-      scroller: null,
-      zone: null,
       slot: null,
+      originX: 0,
+      originY: 0,
+      scroll0: 0,
+      scrollerTop: 0,
+      scrollerBottom: 0,
+      grids: [],
+      sections: [],
+      chips: new Map(),
+      tier: null,
+      index: null,
+      target: null,
+      orders: new Map(),
+      offsets: [],
+      shifted: new Set(),
       frame: 0,
     };
     window.addEventListener("pointermove", onDragMove);
     window.addEventListener("pointerup", onDragUp);
     window.addEventListener("pointercancel", onDragCancel);
-    window.addEventListener("keydown", onDragKey);
+    window.addEventListener("keydown", onDragKey, true);
     window.addEventListener("blur", onDragCancel);
   });
-  tiersContainer?.addEventListener("contextmenu", (e) => {
+  board?.addEventListener("contextmenu", (e) => {
     const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
-    if (!chip || drag?.ghost) return;
+    if (!chip || drag?.started) return;
     e.preventDefault();
-    openFlagMenu(Number(chip.dataset.id), e.clientX, e.clientY);
+    openChipMenu(chip, e.clientX, e.clientY);
   });
-  document.getElementById("search")?.addEventListener("input", applySearch);
-}
-
-/* ---------- Priority Toolbar & Account Mastery Auto-Seed ---------- */
-async function importMasteryToProfile() {
-  try {
-    const masteryList = await invoke<ChampionMasteryItem[]>("get_champion_mastery");
-    if (!Array.isArray(masteryList) || masteryList.length === 0) {
-      addLog("skip", "尚無專精資料可匯入", "請確認英雄聯盟客戶端已開啟並登入帳號");
-      return;
+  board?.addEventListener("keydown", (e) => {
+    const chip = (e.target as HTMLElement).closest<HTMLElement>(".chip");
+    if (!chip) return;
+    if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+      e.preventDefault();
+      const r = chip.getBoundingClientRect();
+      openChipMenu(chip, r.left + 8, r.bottom + 4);
     }
-    const classified = state.profileList.filter((c) => c.t !== "未分類").length;
-    if (classified > 0) {
-      const ok = await confirmDialog(
-        "依帳號專精重新初排？",
-        `會覆蓋目前 ${classified} 隻已分類英雄的階層與順序，並把二選一權重重設為專精順序。執行前會先自動備份到 backups/。`,
-        "備份並初排"
-      );
-      if (!ok) return;
-    }
-    if (!(await backupBeforeBulkEdit("mastery-seed", "專精初排"))) return;
-
-    const masteryMap = new Map<number, ChampionMasteryItem>();
-    for (const m of masteryList) {
-      if (m.championId > 0 && m.championId < 10000) {
-        masteryMap.set(m.championId, m);
-      }
-    }
-
-    const list = state.profileList;
-    const played = list
-      .filter((c) => (masteryMap.get(c.id)?.championPoints ?? 0) > 0 && c.t !== "封印")
-      .sort((a, b) => {
-        const ma = masteryMap.get(a.id)!;
-        const mb = masteryMap.get(b.id)!;
-        if (mb.championPoints !== ma.championPoints) return mb.championPoints - ma.championPoints;
-        if (mb.championLevel !== ma.championLevel) return mb.championLevel - ma.championLevel;
-        return mb.lastPlayTime - ma.lastPlayTime;
-      });
-
-    const totalPlayed = played.length;
-    const nBenming = Math.min(15, Math.max(3, Math.round(totalPlayed * 0.12)));
-    const nAijiao = Math.min(25, Math.max(5, Math.round(totalPlayed * 0.22)));
-    const nShunshou = Math.max(8, Math.round(totalPlayed * 0.36));
-
-    played.forEach((c, idx) => {
-      if (idx < nBenming) c.t = "本命";
-      else if (idx < nBenming + nAijiao) c.t = "愛角";
-      else if (idx < nBenming + nAijiao + nShunshou) c.t = "順手";
-      else c.t = "勉強";
-    });
-
-    const unplayed = list
-      .filter((c) => (masteryMap.get(c.id)?.championPoints ?? 0) <= 0 && c.t !== "封印")
-      .sort((a, b) => a.n.localeCompare(b.n, "zh-Hant"));
-    unplayed.forEach((c) => {
-      c.t = "未分類";
-    });
-    const sealed = list.filter((c) => c.t === "封印");
-
-    state.profileList = [...played, ...sealed, ...unplayed];
-
-    // Seed ELO from mastery order so pairwise PK starts from the mastery ranking;
-    // the old match counts described the replaced weights, so they restart too.
-    state.profileList.forEach((c, idx) => {
-      eloMap[c.id] = 1700 - idx * 2;
-      pkComparisonsMap[c.id] = 0;
-    });
-    if (draftVotes > 0) {
-      resetDraft();
-      addLog("skip", "已放棄本輪二選一草稿", "專精初排已重設權重，草稿不再適用");
-    }
-
-    renderTiers();
-    syncFlashPool();
-    syncBattlePool();
-    deps.debouncedSaveConfig();
-    addLog(
-      "act",
-      "已依 LoL 帳號專精自動初排",
-      `共匯入 ${totalPlayed} 位有專精紀錄之英雄（本命 ${nBenming} / 愛角 ${nAijiao} / 順手 ${Math.min(
-        nShunshou,
-        Math.max(0, totalPlayed - nBenming - nAijiao)
-      )}），未遊玩 ${unplayed.length} 位保留於未分類`
-    );
-  } catch (err) {
-    addLog("err", "讀取 LoL 帳號專精失敗", `請確認已開啟英雄聯盟大廳（${String(err)}）`);
-  }
-}
-
-/** Register the priority toolbar listeners; called where the section used to run. */
-export function initPriorityToolbar(d: HeroPageDeps) {
-  deps = d;
-  document.getElementById("btnImportMastery")?.addEventListener("click", () => {
-    void importMasteryToProfile();
   });
-
-  document.getElementById("btnResetTiers")?.addEventListener("click", async () => {
-    const ok = await confirmDialog(
-      "重置全部英雄分級？",
-      "所有英雄會回到未分類、清除 🔒/🎁/⛔ 標記。二選一權重保留。執行前會先自動備份到 backups/。",
-      "備份並重置"
-    );
-    if (!ok || !(await backupBeforeBulkEdit("reset-tiers", "重置"))) return;
-    const list = state.profileList;
-    list.forEach((c) => {
-      c.t = "未分類";
-      c.f = "";
-    });
-    list.sort((a, b) => a.n.localeCompare(b.n, "zh-Hant"));
-    resetFlashState();
-    renderTiers();
-    syncFlashPool();
-    syncBattlePool();
-    deps.debouncedSaveConfig();
-    addLog("act", "已重置英雄分級", `已將全部 ${list.length} 位英雄重置回未分類`);
+  board?.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
+    if (act === "seed") void seedFromMastery();
+    else if (act === "sort") deps.openSort("classify");
+    else if (t.closest(".tier-fold")) {
+      unrankedOpen = !unrankedOpen;
+      applySearch();
+    }
   });
-
-  document.getElementById("btnSortUnranked")?.addEventListener("click", () => {
-    const list = state.profileList;
-    const unranked = list.filter((c) => c.t === "未分類").sort((a, b) => a.n.localeCompare(b.n, "zh-Hant"));
-    if (unranked.length === 0) return;
-    let k = 0;
-    list.forEach((c, i) => {
-      if (c.t === "未分類") list[i] = unranked[k++];
-    });
-    renderTiers();
-    syncFlashPool();
-    deps.debouncedSaveConfig();
-    addLog("act", "未分類英雄已重新排序", `已依名稱排列 ${unranked.length} 位未分類英雄`);
+  document.getElementById("search")?.addEventListener("input", () => {
+    cancelDrag();
+    applySearch();
   });
+  const more = document.getElementById("heroMoreBtn");
+  more?.addEventListener("click", () => toggleMenu(more, moreEntries, { alignEnd: true, label: "更多" }));
+  document.getElementById("btnSortOpen")?.addEventListener("click", () => deps.openSort(isUnsorted() || state.profileList.some((c) => c.t === UNRANKED) ? "classify" : "order"));
 }

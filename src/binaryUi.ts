@@ -1,5 +1,10 @@
-// Third classification method: binary-divide ordering of one tier. Drives src/binarySort.ts and writes every
-// answer straight into the real ranking, so there is no draft or apply step (unlike the PK tab).
+// 整理排序 → 排順序: binary insertion inside one tier (src/binarySort.ts).
+//
+// An answer that only narrows the range stays in the session (⌫ takes it
+// back). An answer that locks a champion somewhere new reorders the tier
+// through rankingStore, so it is one undo step like any other edit. Sessions
+// are cached by the tier order they produce: when undo brings an old order
+// back, the comparison that led away from it comes back too.
 
 import {
   applyTierOrder,
@@ -14,31 +19,31 @@ import {
   type BinarySession,
 } from "./binarySort";
 import { escapeHtml, img } from "./html";
+import { canUndoRanking, editRanking, undoRanking } from "./rankingStore";
 import { state } from "./state";
-import type { TierChampion } from "./types";
+import { TIER_CLASS } from "./tiers";
 
-/** Hooks that stay in battle.ts and are handed over once by `initBinaryUi`. */
-export interface BinaryDeps {
-  renderTiers: () => void;
-  debouncedSaveConfig: () => void;
-}
-let deps: BinaryDeps;
-
-/** Tiers this method offers; 封印 and 未分類 are never sorted here. */
-type BinaryTier = "本命" | "愛角" | "順手" | "勉強";
+/** Tiers this tab orders; 封印 and 未分類 are never sorted here. */
+const ORDER_TIERS = ["本命", "愛角", "順手", "勉強"] as const;
+type OrderTier = (typeof ORDER_TIERS)[number];
 
 const PROGRESS_KEY = "arampilot.binarySort.v1";
+const CACHE_LIMIT = 200;
 
-let currentTier: BinaryTier = "本命";
-/** One session per tier, kept while that tier still shows the order the session last produced. */
-let sessions: Partial<Record<BinaryTier, BinarySession>> = {};
-/** Sessions to go back to, one stack per tier. */
-let undoStacks: Partial<Record<BinaryTier, BinarySession[]>> = {};
+interface Slot {
+  session: BinarySession;
+  /** Answers since the last reorder that only narrowed the range. */
+  steps: BinarySession[];
+}
 
-/** Members of `tier` in list order: what the tier shows right now. */
-function tierIds(tier: BinaryTier): number[] {
+let currentTier: OrderTier = "本命";
+const cache = new Map<string, Slot>();
+
+function tierIds(tier: string): number[] {
   return state.profileList.filter((c) => c.t === tier).map((c) => c.id);
 }
+
+const orderKey = (tier: string, ids: number[]) => `${tier}:${ids.join(",")}`;
 
 function sameOrder(a: number[], b: number[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
@@ -55,96 +60,112 @@ function readStoredProgress(): Record<string, unknown> {
   }
 }
 
-/** Remember the tier's order and lock count so a reload resumes where it stopped. */
-function storeProgress(tier: BinaryTier, session: BinarySession) {
+/** Remember the tier's order and lock count so the next launch resumes where it stopped. */
+function storeProgress(tier: string, session: BinarySession) {
   try {
     const all = readStoredProgress();
     all[tier] = { ids: orderedIds(session), sortedCount: session.sorted.length };
     localStorage.setItem(PROGRESS_KEY, JSON.stringify(all));
   } catch {
-    // Storage disabled or full: progress simply lives in memory for this run.
+    // Storage disabled or full: progress lives in memory for this run.
   }
 }
 
-function pushUndo(tier: BinaryTier, session: BinarySession) {
-  const stack = undoStacks[tier] ?? (undoStacks[tier] = []);
-  stack.push(session);
+function remember(key: string, slot: Slot) {
+  cache.delete(key);
+  cache.set(key, slot);
+  if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
 }
 
-/**
- * Called whenever the binary stage becomes visible: keep the tier's session while it still matches the
- * tier's order, otherwise start (or resume) one from the stored progress.
- */
-export function syncBinaryPool() {
-  const ids = tierIds(currentTier);
-  const session = sessions[currentTier];
-  if (!session || !sameOrder(orderedIds(session), ids)) {
-    sessions[currentTier] = createBinarySession(
-      currentTier,
-      ids,
-      resumeSortedCount(readStoredProgress()[currentTier], ids)
-    );
-    undoStacks[currentTier] = [];
+/** The session for the tier as it is drawn now: cached, resumed from storage, or new. */
+function slotFor(tier: OrderTier): Slot {
+  const ids = tierIds(tier);
+  const key = orderKey(tier, ids);
+  let slot = cache.get(key);
+  if (!slot) {
+    slot = { session: createBinarySession(tier, ids, resumeSortedCount(readStoredProgress()[tier], ids)), steps: [] };
+    remember(key, slot);
   }
-  renderBinary();
+  return slot;
 }
 
-/** Answer the current comparison: lock one champion, reorder the tier and save right away. */
+/** Answer the current comparison. */
 export function binaryAct(action: BinaryAction) {
-  const old = sessions[currentTier];
-  if (!old) {
-    // A ranking-save switch dropped the sessions: rebuild this tier instead of leaving dead cards.
-    syncBinaryPool();
-    return;
-  }
-  if (!sameOrder(orderedIds(old), tierIds(currentTier))) {
-    // The tier was reordered elsewhere (priority tab, mastery import): rebuild instead of overwriting it.
-    syncBinaryPool();
-    return;
-  }
+  const tier = currentTier;
+  if (tierIds(tier).length < 2) return;
+  const slot = slotFor(tier);
+  const old = slot.session;
   if (isDone(old)) return;
-  pushUndo(currentTier, old);
   const next = chooseBinary(old, action);
-  sessions[currentTier] = next;
-  applyTierOrder(state.profileList, currentTier, orderedIds(next));
-  deps.renderTiers();
-  deps.debouncedSaveConfig();
-  storeProgress(currentTier, next);
-  renderBinary();
-}
-
-/** Put the tier back to the order it had before the last answer. */
-export function undoBinary() {
-  const current = sessions[currentTier];
-  if (!current || !sameOrder(orderedIds(current), tierIds(current.tier as BinaryTier))) {
-    syncBinaryPool();
+  const before = orderedIds(old);
+  const after = orderedIds(next);
+  hitFighter(action);
+  storeProgress(tier, next);
+  if (sameOrder(before, after)) {
+    slot.steps.push(old);
+    slot.session = next;
+    renderOrder(true);
     return;
   }
-  const prev = undoStacks[currentTier]?.pop();
-  if (!prev) return;
-  sessions[currentTier] = prev;
-  applyTierOrder(state.profileList, currentTier, orderedIds(prev));
-  deps.renderTiers();
-  deps.debouncedSaveConfig();
-  storeProgress(currentTier, prev);
-  renderBinary();
+  // The slot for the old order keeps `old`, so undoing this reorder lands on the same question.
+  remember(orderKey(tier, after), { session: next, steps: [] });
+  swapNext = true;
+  editRanking(`${tier}順位已更新`, () => applyTierOrder(state.profileList, tier, after), { quiet: true });
 }
 
-/** Start this tier over from its current order; the list itself is not touched until the next answer. */
-function restartBinary() {
-  const session = createBinarySession(currentTier, tierIds(currentTier), 1);
-  sessions[currentTier] = session;
-  undoStacks[currentTier] = [];
+/** ⌫: take back the last answer; past the last reorder, that is the last ranking edit. */
+export function undoBinary() {
+  const slot = tierIds(currentTier).length >= 2 ? slotFor(currentTier) : null;
+  const prev = slot?.steps.pop();
+  if (slot && prev) {
+    slot.session = prev;
+    storeProgress(currentTier, prev);
+    renderOrder(true);
+    return;
+  }
+  swapNext = true;
+  undoRanking();
+}
+
+/** Start this tier over from its current order; the list changes with the next answer. */
+function restartTier() {
+  const ids = tierIds(currentTier);
+  if (ids.length < 2) return;
+  const session = createBinarySession(currentTier, ids, 1);
+  remember(orderKey(currentTier, ids), { session, steps: [] });
   storeProgress(currentTier, session);
-  renderBinary();
+  renderOrder(true);
 }
 
-function fighterHtml(c: TierChampion, meta: string, hint: string): string {
-  return `
-    ${img(c.id, c.n)}
-    <div class="nm">${escapeHtml(c.n)}</div>
-    <div class="meta">${escapeHtml(meta)}</div>
-    <span class="key">${escapeHtml(hint)}</span>`;
+/** The pair being asked about in the current tier, or null when there is none. */
+export function binaryQuestion(): { challenger: number; pivot: number } | null {
+  if (tierIds(currentTier).length < 2) return null;
+  const s = slotFor(currentTier).session;
+  return s.current === null ? null : { challenger: s.current, pivot: s.sorted[pivotIndex(s)] };
+}
+
+/* ---------- Render ---------- */
+
+let swapNext = false;
+
+function hitFighter(action: BinaryAction) {
+  const pick = action === "challenger" ? "challenger" : action === "pivot" ? "pivot" : null;
+  if (!pick) return;
+  const el = document.querySelector<HTMLElement>(`#binVs [data-pick="${pick}"]`);
+  el?.classList.add("hit");
+}
+
+function fighterHtml(id: number, pick: "challenger" | "pivot"): string {
+  const c = state.profileList.find((x) => x.id === id);
+  if (!c) return "";
+  const key = pick === "challenger" ? "←" : "→";
+  return `<button type="button" class="fighter${pick === "pivot" ? " anchor" : ""}" data-pick="${pick}">${img(c.id, c.n)}<b>${escapeHtml(c.n)}</b><span class="k">${key}</span></button>`;
+}
+
+function listRow(id: number, cls: string): string {
+  const c = state.profileList.find((x) => x.id === id);
+  if (!c) return "";
+  return `<li${cls ? ` class="${cls}"` : ""}>${img(c.id, c.n)}<span>${escapeHtml(c.n)}</span></li>`;
 }
 
 function setDisabled(id: string, disabled: boolean) {
@@ -152,93 +173,98 @@ function setDisabled(id: string, disabled: boolean) {
   if (el) el.disabled = disabled;
 }
 
-function renderBinary() {
-  document.querySelectorAll("#binaryTierSeg button").forEach((b) =>
-    b.classList.toggle("on", (b as HTMLElement).dataset.tier === currentTier)
-  );
-
-  const champions = state.profileList.filter((c) => c.t === currentTier);
-  const total = champions.length;
-  const session = sessions[currentTier];
-  const active = session && !isDone(session) ? session : null;
-
-  const pText = document.getElementById("binaryProgressText");
-  if (pText) {
-    pText.textContent = active
-      ? `已鎖定 ${active.sorted.length} / ${total} 隻 · 本層已點 ${active.clicks} 下 · 最多再 ${stepsLeft(active)} 下鎖定這隻`
-      : `【${currentTier}】${total} 隻已全部排好`;
+export function renderOrder(swap = false) {
+  const seg = document.getElementById("ordTier");
+  if (seg) {
+    seg.innerHTML = ORDER_TIERS.map(
+      (t) =>
+        `<button type="button" class="${t === currentTier ? "on" : ""}" data-tier="${t}"><i class="tdot ${TIER_CLASS[t]}"></i>${t}<span class="n">${tierIds(t).length}</span></button>`
+    ).join("");
   }
-  const pBar = document.getElementById("binaryProgressBar");
-  if (pBar) {
-    const locked = session ? session.sorted.length : 0;
-    const pct = total > 0 ? Math.min(100, Math.round((locked / total) * 100)) : 0;
-    pBar.style.setProperty("--progress", String(pct / 100));
-  }
+  const ids = tierIds(currentTier);
+  const slot = ids.length >= 2 ? slotFor(currentTier) : null;
+  const active = slot && !isDone(slot.session) ? slot.session : null;
 
-  const elL = document.getElementById("binL");
-  const elR = document.getElementById("binR");
-  if (elL && elR) {
-    let pairRendered = false;
-    if (total < 2) {
-      elL.innerHTML = `
-      <div class="nm">此階層英雄不足 2 隻</div>
-      <div class="meta">請先用「閃卡五分類」把英雄放進這個階層，或切換上方範圍。</div>`;
-      elR.innerHTML = `<div class="nm">—</div>`;
-    } else if (!active) {
-      elL.innerHTML = `
-      <div class="nm">【${currentTier}】排序完成</div>
-      <div class="meta">可以按「重排本層」從頭再排一次，或到「優先序」頁拖曳微調。</div>`;
-      elR.innerHTML = `<div class="nm">—</div>`;
+  const status = document.getElementById("ordStatus");
+  if (status) {
+    status.textContent = active
+      ? `哪隻比較想玩？還有 ${active.queue.length + 1} 隻要排，這隻最多再 ${stepsLeft(active)} 下`
+      : ids.length < 2
+        ? ""
+        : `${currentTier}排好了，可以拖曳微調，或按「重排這層」從頭來`;
+  }
+  const vs = document.getElementById("binVs");
+  if (vs) {
+    if (active && active.current !== null) {
+      const pivot = active.sorted[pivotIndex(active)];
+      vs.innerHTML = fighterHtml(active.current, "challenger") + `<span class="mid">比</span>` + fighterHtml(pivot, "pivot");
     } else {
-      const mid = pivotIndex(active);
-      const pivotId = active.sorted[mid];
-      const challenger = state.profileList.find((c) => c.id === active.current);
-      const pivot = state.profileList.find((c) => c.id === pivotId);
-      pairRendered = Boolean(challenger && pivot);
-      elL.innerHTML =
-        challenger && pivot
-          ? fighterHtml(challenger, `待定位 · 剩 ${active.queue.length + 1} 隻`, `← 比較想玩：排到【${pivot.n}】前面`)
-          : `<div class="nm">—</div>`;
-      elR.innerHTML =
-        challenger && pivot
-          ? fighterHtml(pivot, `第 ${mid + 1} 名（守門員）`, `→ 比較想玩：【${challenger.n}】排到後面`)
-          : `<div class="nm">—</div>`;
+      vs.innerHTML = `<div class="vs-empty">${ids.length < 2 ? "這一層不到兩隻" : "這一層排好了"}</div>`;
     }
-    elL.classList.toggle("is-empty", !pairRendered);
-    elR.classList.toggle("is-empty", !pairRendered);
+    if (swap || swapNext) {
+      vs.classList.remove("swap");
+      void vs.offsetWidth;
+      vs.classList.add("swap");
+    }
+  }
+  swapNext = false;
+
+  const list = document.getElementById("ordList");
+  if (list) {
+    const s = slot?.session;
+    list.innerHTML = s
+      ? s.sorted.map((id) => listRow(id, "")).join("") +
+        (s.current !== null ? listRow(s.current, "cur") : "") +
+        s.queue.map((id) => listRow(id, "pending")).join("")
+      : ids.map((id) => listRow(id, "")).join("");
   }
 
-  setDisabled("binUndo", (undoStacks[currentTier]?.length ?? 0) === 0);
   for (const id of ["binTie", "binTop", "binBottom"]) setDisabled(id, !active);
-  setDisabled("binRestart", total < 2);
+  setDisabled("binUndo", !(slot?.steps.length || canUndoRanking()));
+  setDisabled("binRestart", ids.length < 2);
 }
 
-/** Register the binary-tab listeners; battle.ts hands over the same deps it got. */
-export function initBinaryUi(d: BinaryDeps) {
-  deps = d;
+/** Keys of the 排順序 tab; true when the key was used. */
+export function orderKeyDown(e: KeyboardEvent): boolean {
+  const keys: Record<string, BinaryAction> = {
+    ArrowLeft: "challenger",
+    ArrowRight: "pivot",
+    ArrowUp: "tie",
+    " ": "top",
+    ArrowDown: "bottom",
+  };
+  if (keys[e.key]) {
+    binaryAct(keys[e.key]);
+    return true;
+  }
+  if (e.key === "Backspace") {
+    undoBinary();
+    return true;
+  }
+  return false;
+}
 
-  document.getElementById("binaryTierSeg")?.addEventListener("click", (e) => {
-    const b = (e.target as HTMLElement).closest("button") as HTMLElement | null;
-    const tier = b?.dataset.tier as BinaryTier | undefined;
+export function initBinaryUi() {
+  document.getElementById("ordTier")?.addEventListener("click", (e) => {
+    const tier = (e.target as HTMLElement).closest<HTMLElement>("[data-tier]")?.dataset.tier as OrderTier | undefined;
     if (!tier || tier === currentTier) return;
     currentTier = tier;
-    syncBinaryPool();
+    renderOrder(true);
   });
-
-  const onClick = (id: string, fn: () => void) =>
-    document.getElementById(id)?.addEventListener("click", fn);
-  // The left card is the challenger, the right card the gatekeeper: clicking a card is that answer.
-  onClick("binL", () => binaryAct("challenger"));
-  onClick("binR", () => binaryAct("pivot"));
-  onClick("binUndo", undoBinary);
+  document.getElementById("binVs")?.addEventListener("click", (e) => {
+    const pick = (e.target as HTMLElement).closest<HTMLElement>("[data-pick]")?.dataset.pick;
+    if (pick === "challenger" || pick === "pivot") binaryAct(pick);
+  });
+  const onClick = (id: string, fn: () => void) => document.getElementById(id)?.addEventListener("click", fn);
   onClick("binTie", () => binaryAct("tie"));
   onClick("binTop", () => binaryAct("top"));
   onClick("binBottom", () => binaryAct("bottom"));
-  onClick("binRestart", restartBinary);
+  onClick("binUndo", undoBinary);
+  onClick("binRestart", restartTier);
 }
 
-/** Drop the sessions and undo stacks (not the stored progress): the ranking they described is gone. */
-export function resetBinaryState() {
-  sessions = {};
-  undoStacks = {};
+/** Jump to a tier (the classify tab's 接著排順序 picks the first one with two or more). */
+export function focusOrderTier() {
+  const first = ORDER_TIERS.find((t) => tierIds(t).length >= 2);
+  if (first && tierIds(currentTier).length < 2) currentTier = first;
 }

@@ -15,6 +15,7 @@ mod invites;
 mod health;
 mod match_history;
 mod minimize;
+mod ranking_versions;
 mod sound;
 pub mod modes;
 
@@ -603,6 +604,43 @@ async fn save_app_config(
 #[tauri::command]
 fn play_alert_sound() {
     sound::play_alert();
+}
+
+/// Snapshot one ranking save into its own version history (not `backups/`).
+/// `Ok(false)` when it equals the newest version, so nothing was added.
+#[tauri::command]
+fn push_ranking_version(
+    save_id: String,
+    stamp: String,
+    reason: String,
+    note: Option<String>,
+    items: Vec<config::ChampionProfileItem>,
+) -> Result<bool, String> {
+    ranking_versions::push_version(
+        &config::app_data_dir(),
+        &save_id,
+        &stamp,
+        &reason,
+        note.as_deref().unwrap_or(""),
+        items,
+    )
+}
+
+#[tauri::command]
+fn list_ranking_versions(save_id: String) -> Result<Vec<ranking_versions::RankingVersionMeta>, String> {
+    ranking_versions::list_versions(&config::app_data_dir(), &save_id)
+}
+
+/// The ranking in one version; the frontend loads it into the working ranking
+/// and autosaves, so the config file is never replaced here.
+#[tauri::command]
+fn read_ranking_version(save_id: String, version_id: String) -> Result<Vec<config::ChampionProfileItem>, String> {
+    ranking_versions::read_version(&config::app_data_dir(), &save_id, &version_id)
+}
+
+#[tauri::command]
+fn delete_ranking_versions(save_id: String) -> Result<(), String> {
+    ranking_versions::delete_versions(&config::app_data_dir(), &save_id)
 }
 
 #[tauri::command]
@@ -1784,6 +1822,12 @@ pub fn run() {
     // Defaults from an unreadable file must not delete the user's key.
     if !initial_load_failed {
         config::sync_windows_auto_start(initial_config.auto_start, false);
+        // Version files of saves that are gone (deleted, or replaced by an import or a
+        // restored backup). Skipped when the file could not be read: defaults hold no saves.
+        let live: Vec<String> = initial_config.ranking_saves.iter().map(|s| s.id.clone()).collect();
+        if !live.is_empty() {
+            ranking_versions::prune_orphans(&config::app_data_dir(), &live);
+        }
     }
     let initial_config_for_tray = initial_config.clone();
     let shared_config: SharedConfig = Arc::new(RwLock::new(initial_config));
@@ -2310,7 +2354,11 @@ pub fn run() {
             get_data_folder,
             list_config_backups,
             restore_config_backup,
-            play_alert_sound
+            play_alert_sound,
+            push_ranking_version,
+            list_ranking_versions,
+            read_ranking_version,
+            delete_ranking_versions
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|error| {

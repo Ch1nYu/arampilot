@@ -1,11 +1,10 @@
 // Named ranking saves: pure data logic, no DOM and no Tauri calls.
 //
-// Manual-save model. The working ranking (`profileList` + `eloMap` +
-// `pkComparisonsMap`) keeps auto-saving to the config file so the automation and
-// a restart never lose it, but it is NOT the active save: every save, the active
-// one included, holds its own last manual save in `items`. The working ranking is
-// "dirty" while it differs from the active save's `items`; 儲存 copies it in,
-// 還原 loads `items` back out.
+// Autosave model. The working ranking (`profileList` + `eloMap` +
+// `pkComparisonsMap`) is the active save: every config write stores it as the
+// active save's `items` too. The other saves keep the ranking they had when the
+// user last switched away. Undo / redo and the per-save version history
+// (rankingStore.ts) replace the old 儲存 / 還原 buttons.
 
 export interface RankingSaveItem {
   id: number;
@@ -57,14 +56,14 @@ function finiteNumber(value: unknown): number | undefined {
 }
 
 /** Trim, cut to `MAX_RANKING_SAVE_NAME`, and fall back to the next free `存檔 N`. */
-function normalizeSaveName(raw: unknown, savesSoFar: RankingSave[]): string {
+export function normalizeSaveName(raw: unknown, savesSoFar: RankingSave[]): string {
   const trimmed = typeof raw === "string" ? raw.trim() : "";
   const name = trimmed || nextSaveName(savesSoFar);
   return Array.from(name).slice(0, MAX_RANKING_SAVE_NAME).join("");
 }
 
 /** Champion entries of one save: valid ids only, deduped, order preserved. */
-function normalizeItems(raw: unknown): RankingSaveItem[] {
+export function normalizeItems(raw: unknown): RankingSaveItem[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<number>();
   const items: RankingSaveItem[] = [];
@@ -131,36 +130,6 @@ export function captureLive(
     if (matchesValue !== undefined) item.matches = matchesValue;
     return item;
   });
-}
-
-/**
- * True while the working ranking differs from the save: order, tier, flag and
- * the elo / matches weights per champion (name and secondary spell are ignored).
- * `restoreSave` puts champions the save never saw at the end as 未分類 without
- * weights, so an appended-but-unclassified roster entry is not a difference.
- */
-export function isDirty(
-  saveItems: RankingSaveItem[],
-  list: LiveChampion[],
-  elo: Record<number, number>,
-  matches: Record<number, number>
-): boolean {
-  const saved = restoreSave(saveItems, list);
-  if (saved.list.length !== list.length) return true;
-  for (let i = 0; i < list.length; i++) {
-    const a = saved.list[i];
-    const b = list[i];
-    if (a.id !== b.id || a.t !== b.t || a.f !== b.f) return true;
-  }
-  const weightsDiffer = (a: Record<number, number>, b: Record<number, number>) => {
-    for (const c of list) {
-      // Missing and present-but-zero are different: an absent weight means the
-      // champion never entered a PK / never carried an elo.
-      if (finiteNumber(a[c.id]) !== finiteNumber(b[c.id])) return true;
-    }
-    return false;
-  };
-  return weightsDiffer(saved.elo, elo) || weightsDiffer(saved.matches, matches);
 }
 
 /**

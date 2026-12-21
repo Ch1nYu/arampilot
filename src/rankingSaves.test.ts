@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   captureLive,
-  isDirty,
   MAX_RANKING_SAVES,
   newSaveId,
   nextSaveName,
@@ -165,50 +164,6 @@ describe("captureLive / restoreSave", () => {
     expect(restored.list[0].secSpell).toBe(6);
     expect(restored.elo).toEqual({});
     expect(restored.matches).toEqual({});
-  });
-});
-
-describe("isDirty", () => {
-  const list = [champ(1, "阿璃", "本命", "lock"), champ(2, "蓋倫", "順手", ""), champ(3, "拉克絲")];
-  const elo = { 1: 1712, 2: 1500 };
-  const matches = { 1: 4 };
-  const items = captureLive(list, elo, matches);
-
-  it("is clean right after a capture", () => {
-    expect(isDirty(items, list, elo, matches)).toBe(false);
-  });
-
-  it("sees a tier change", () => {
-    const edited = list.map((c) => (c.id === 2 ? { ...c, t: "本命" } : c));
-    expect(isDirty(items, edited, elo, matches)).toBe(true);
-  });
-
-  it("sees a flag change", () => {
-    const edited = list.map((c) => (c.id === 1 ? { ...c, f: "give" } : c));
-    expect(isDirty(items, edited, elo, matches)).toBe(true);
-  });
-
-  it("sees an elo change", () => {
-    expect(isDirty(items, list, { 1: 1712, 2: 1512 }, matches)).toBe(true);
-  });
-
-  it("sees a matches change", () => {
-    expect(isDirty(items, list, elo, { 1: 5 })).toBe(true);
-  });
-
-  it("sees a weight that appeared or disappeared", () => {
-    expect(isDirty(items, list, { 1: 1712 }, matches)).toBe(true);
-    expect(isDirty(items, list, elo, { 1: 4, 3: 1 })).toBe(true);
-  });
-
-  it("sees two entries swapped", () => {
-    const swapped = [list[1], list[0], list[2]];
-    expect(isDirty(items, swapped, elo, matches)).toBe(true);
-  });
-
-  it("ignores a champion appended at the end as 未分類 without weights", () => {
-    const grown = [...list, champ(4, "姍娜")];
-    expect(isDirty(items, grown, elo, matches)).toBe(false);
   });
 });
 

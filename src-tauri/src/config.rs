@@ -324,9 +324,12 @@ pub struct AppConfig {
     pub aram_profile: Vec<ChampionProfileItem>,
     pub mayhem_profile: Vec<ChampionProfileItem>,
 
-    /// Named ranking saves the user switches between. Each save's `items` is its
-    /// last manual save; `aram_profile` / `mayhem_profile` stay the working ranking
-    /// the automation uses, which may differ from the active save until it is saved.
+    /// Named ranking saves the user switches between. The active save's `items`
+    /// follow the working ranking (`aram_profile` / `mayhem_profile`, which the
+    /// automation uses) on every autosave; the others hold their ranking as last
+    /// used. Older builds treated `items` as a manual snapshot; the same fields
+    /// read correctly either way. Version history lives outside this file
+    /// (`ranking_versions.rs`).
     pub ranking_saves: Vec<RankingSave>,
     /// Id of the save the live profile belongs to ("" before the first save exists).
     pub active_ranking_save: String,

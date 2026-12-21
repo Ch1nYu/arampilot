@@ -97,8 +97,8 @@ export function confirmDialog(title: string, body: string, okLabel = "確定"): 
 }
 
 /**
- * In-app multi-choice dialog on the same overlay as `confirmDialog` (切換存檔
- * needs 取消 / 不儲存 / 儲存). Resolves the chosen value, null on cancel.
+ * In-app multi-choice dialog on the same overlay as `confirmDialog`.
+ * Resolves the chosen value, null on cancel.
  */
 export function choiceDialog(
   title: string,

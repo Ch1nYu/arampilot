@@ -1,41 +1,127 @@
 import { describe, expect, it } from "vitest";
-import { dropSlot, edgeScrollSpeed, moveChampion, type ChipBox } from "./tierDrag";
+import {
+  beforeIdFor, cellShifts, edgeScrollSpeed, insertIndexAt, moveChampion, pickTier, previewOrders, rowsFor,
+  stableInsertIndex, tierOffsets, type TierGrid,
+} from "./tierDrag";
 import type { TierChampion } from "./types";
 
-/** Two rows of chips 100px wide, 36px high, 6px apart: ids 1 2 3 / 4 5. */
-const box = (id: number, col: number, row: number): ChipBox => ({
-  id,
-  left: col * 106,
-  top: row * 42,
-  right: col * 106 + 100,
-  bottom: row * 42 + 36,
+/** A tier with 3 columns of 100x36 cells, 6px gaps, starting at (200, 10); its row spans y 0..100. */
+const grid = (tier: string, ids: number[], top = 0, extra: Partial<TierGrid> = {}): TierGrid => ({
+  tier,
+  x0: 200,
+  y0: top + 10,
+  cols: 3,
+  cellW: 100,
+  cellH: 36,
+  gapX: 6,
+  gapY: 6,
+  top,
+  bottom: top + 20 + rowsFor(ids.length, 3) * 42,
+  left: 0,
+  right: 520,
+  ids,
+  collapsed: false,
+  ...extra,
 });
-const rows = [box(1, 0, 0), box(2, 1, 0), box(3, 2, 0), box(4, 0, 1), box(5, 1, 1)];
 
-describe("dropSlot", () => {
-  it("goes in front of the chip whose left half is under the pointer", () => {
-    expect(dropSlot(rows, 120, 18, 6, 0, 0)).toEqual({ beforeId: 2, markX: 103, markTop: 0 });
+describe("insert index", () => {
+  const g = grid("本命", [1, 2, 3, 4, 5]);
+  // Cell centres: x 250 / 356 / 462; rows at y 10 and 52.
+  it("goes in front of the first cell whose centre is right of the pointer", () => {
+    expect(insertIndexAt(g, 5, 210, 20)).toBe(0);
+    expect(insertIndexAt(g, 5, 300, 20)).toBe(1);
+    expect(insertIndexAt(g, 5, 470, 20)).toBe(3);
+    expect(insertIndexAt(g, 5, 260, 60)).toBe(4);
   });
 
-  it("goes after a chip when the pointer is on its right half", () => {
-    expect(dropSlot(rows, 80, 18, 6, 0, 0)).toEqual({ beforeId: 2, markX: 103, markTop: 0 });
+  it("clamps past the last cell and sends the label column to the end", () => {
+    expect(insertIndexAt(g, 5, 500, 60)).toBe(5);
+    expect(insertIndexAt(g, 5, 300, 400)).toBe(5);
+    expect(insertIndexAt(g, 5, 300, -50)).toBe(1);
+    expect(insertIndexAt(g, 5, 40, 20)).toBe(5);
+    expect(insertIndexAt({ ...g, collapsed: true }, 5, 260, 20)).toBe(5);
+    expect(insertIndexAt(grid("勉強", []), 0, 300, 20)).toBe(0);
   });
 
-  it("goes after the last chip of a row, with the bar drawn on that row", () => {
-    expect(dropSlot(rows, 400, 18, 6, 0, 0)).toEqual({ beforeId: 4, markX: 315, markTop: 0 });
+  it("keeps the previous index near a boundary (hysteresis)", () => {
+    // 252 is just right of the first centre (250): raw index 1, but 0 is within 8px.
+    expect(insertIndexAt(g, 5, 252, 20)).toBe(1);
+    expect(stableInsertIndex(g, 5, 252, 20, 0)).toBe(0);
+    expect(stableInsertIndex(g, 5, 270, 20, 0)).toBe(1);
+    expect(stableInsertIndex(g, 5, 252, 20, null)).toBe(1);
+    // A stale index past the end is dropped.
+    expect(stableInsertIndex(g, 2, 252, 20, 4)).toBe(1);
+  });
+});
+
+describe("make-way preview", () => {
+  const grids = [grid("本命", [1, 2, 3]), grid("愛角", [4, 5, 6, 7], 100), grid("順手", [8], 242)];
+
+  it("closes the gap in the source tier and opens one in the target", () => {
+    const orders = previewOrders(grids, 2, { tier: "愛角", index: 1 });
+    expect(orders.get("本命")).toEqual([1, 3]);
+    expect(orders.get("愛角")).toEqual([4, 2, 5, 6, 7]);
+    expect(orders.get("順手")).toEqual([8]);
+    const shifts = cellShifts(grids, orders, 2);
+    expect(shifts.get(3)).toEqual({ dx: -106, dy: 0 });
+    expect(shifts.has(1)).toBe(false);
+    expect(shifts.has(4)).toBe(false);
+    expect(shifts.get(5)).toEqual({ dx: 106, dy: 0 });
+    // 7 wraps from the second row's first cell to its second cell; 6 wraps down a row.
+    expect(shifts.get(6)).toEqual({ dx: -212, dy: 42 });
+    expect(shifts.get(7)).toEqual({ dx: 106, dy: 0 });
+    expect(beforeIdFor(orders, { tier: "愛角", index: 1 }, 2)).toBe(5);
   });
 
-  it("goes to the end of the tier below or right of the last chip", () => {
-    expect(dropSlot(rows, 300, 60, 6, 0, 0)).toEqual({ beforeId: null, markX: 209, markTop: 42 });
-    expect(dropSlot(rows, 10, 200, 6, 0, 0)).toEqual({ beforeId: null, markX: 209, markTop: 42 });
+  it("moves the rows below when a tier gains or loses a row", () => {
+    // 愛角 grows from 2 rows to 2 (5 cells), 本命 stays 1 row: nothing moves.
+    expect(tierOffsets(grids, previewOrders(grids, 2, { tier: "愛角", index: 0 }))).toEqual([0, 0, 0]);
+    // 本命 gets a 4th cell (one more row) while 愛角 drops to 3 (one row fewer).
+    expect(tierOffsets(grids, previewOrders(grids, 4, { tier: "本命", index: 3 }))).toEqual([0, 42, 0]);
+    // 順手 loses its only cell but keeps one row of height.
+    expect(tierOffsets(grids, previewOrders(grids, 8, { tier: "本命", index: 0 }))).toEqual([0, 42, 42]);
+    const seven = [grid("本命", [1, 2, 3, 4]), grid("愛角", [5], 142)];
+    // 本命 drops from 2 rows to 1 when its 4th cell leaves: 愛角 comes up.
+    expect(tierOffsets(seven, previewOrders(seven, 4, { tier: "愛角", index: 1 }))).toEqual([0, -42]);
   });
 
-  it("goes in front of the first chip from the padding above it", () => {
-    expect(dropSlot(rows, 300, -20, 6, 0, 0)).toEqual({ beforeId: 1, markX: -3, markTop: 0 });
+  it("moves within one tier and reports the drop as in front of the next champion", () => {
+    const orders = previewOrders(grids, 4, { tier: "愛角", index: 2 });
+    expect(orders.get("愛角")).toEqual([5, 6, 4, 7]);
+    const shifts = cellShifts(grids, orders, 4);
+    expect(shifts.get(5)).toEqual({ dx: -106, dy: 0 });
+    expect(shifts.get(6)).toEqual({ dx: -106, dy: 0 });
+    expect(shifts.has(7)).toBe(false);
+    expect(beforeIdFor(orders, { tier: "愛角", index: 2 }, 4)).toBe(7);
+    expect(beforeIdFor(previewOrders(grids, 4, { tier: "順手", index: 1 }), { tier: "順手", index: 1 }, 4)).toBeNull();
   });
 
-  it("uses the given origin in an empty tier", () => {
-    expect(dropSlot([], 50, 50, 6, 12, 34)).toEqual({ beforeId: null, markX: 12, markTop: 34 });
+  it("leaves everything in place without a target, and skips folded tiers", () => {
+    const orders = previewOrders(grids, 2, null);
+    expect(cellShifts(grids, orders, 2).size).toBe(0);
+    expect(tierOffsets(grids, orders)).toEqual([0, 0, 0]);
+    const folded = [grid("本命", [1, 2, 3]), grid("未分類", [9, 10], 100, { collapsed: true })];
+    const into = previewOrders(folded, 1, { tier: "未分類", index: 2 });
+    expect([...cellShifts(folded, into, 1).keys()]).toEqual([2, 3]);
+    expect(tierOffsets(folded, into)).toEqual([0, 0]);
+  });
+});
+
+describe("tier under the pointer", () => {
+  const grids = [grid("本命", [1, 2, 3]), grid("愛角", [4], 100)];
+  // 本命 spans y 0..62, 愛角 100..162; the gap between them belongs to neither.
+  it("finds the tier row, keeps the previous one near its edge and in gaps", () => {
+    expect(pickTier(grids, [0, 0], 300, 30, null)).toBe("本命");
+    expect(pickTier(grids, [0, 0], 300, 120, null)).toBe("愛角");
+    expect(pickTier(grids, [0, 0], 300, 66, "本命")).toBe("本命");
+    expect(pickTier(grids, [0, 0], 300, 80, "愛角")).toBe("愛角");
+    expect(pickTier(grids, [0, 0], 300, 80, null)).toBeNull();
+  });
+
+  it("uses where the rows are drawn now and drops the target off the board", () => {
+    expect(pickTier(grids, [0, 42], 300, 120, null)).toBeNull();
+    expect(pickTier(grids, [0, 42], 300, 150, null)).toBe("愛角");
+    expect(pickTier(grids, [0, 0], 600, 30, "本命")).toBeNull();
   });
 });
 
@@ -70,6 +156,12 @@ describe("moveChampion", () => {
     const list = roster();
     expect(moveChampion(list, 3, "封印", null)).toBe(true);
     expect(order(list)).toBe("1本命 2本命 4愛角 3封印");
+  });
+
+  it("puts a champion dropped into an empty tier where that tier belongs, not after 未分類", () => {
+    const list = [...roster(), { id: 5, n: "e", t: "未分類", f: "" }];
+    expect(moveChampion(list, 1, "順手", null)).toBe(true);
+    expect(order(list)).toBe("2本命 3愛角 4愛角 1順手 5未分類");
   });
 
   it("reports a drop back into the same place as no change", () => {

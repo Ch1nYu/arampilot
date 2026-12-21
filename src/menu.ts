@@ -9,6 +9,8 @@ export interface MenuItem {
   checked?: boolean;
   /** SVG symbol id shown before the label. */
   icon?: string;
+  /** Tier colour dot before the label (`t1` … `t5`, "" for the outline dot). */
+  dot?: string;
   /** Dim text at the right edge (a shortcut or a count). */
   end?: string;
   danger?: boolean;
@@ -95,6 +97,7 @@ function itemHtml(item: MenuItem, index: number): string {
     + `>`
     + (item.checked !== undefined ? `<span class="ck">${item.checked ? `<svg><use href="#i-check"/></svg>` : ""}</span>` : "")
     + (item.icon ? `<svg><use href="#${item.icon}"/></svg>` : "")
+    + (item.dot !== undefined ? `<i class="tdot${item.dot ? ` ${item.dot}` : ""}"></i>` : "")
     + `<span class="ml">${escapeHtml(item.label)}</span>`
     + (item.end ? `<span class="end">${escapeHtml(item.end)}</span>` : "")
     + (item.more ? `<button type="button" class="row-more" tabindex="-1" aria-label="${escapeHtml(item.label)} 更多"><svg><use href="#i-more"/></svg></button>` : "")
@@ -203,6 +206,13 @@ function ensureGlobalListeners() {
   document.querySelector(".content")?.addEventListener("scroll", () => closeMenu(false), { passive: true });
   window.addEventListener("blur", () => closeMenu(false));
   window.addEventListener("resize", () => closeMenu(false));
+  // Escape closes the menu even when focus has left it.
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && current && !e.defaultPrevented) {
+      e.preventDefault();
+      closeMenu();
+    }
+  });
 }
 
 /** Open a menu at `anchor`. Focus moves to the checked row, else the first enabled row. */
@@ -246,19 +256,26 @@ function focusInitial() {
 export function updateMenu(entries: MenuEntry[]) {
   if (!current) return;
   const focused = rows().indexOf(document.activeElement as HTMLElement);
+  const hadFocus = current.el.contains(document.activeElement);
   current.entries = entries;
   render(current);
   place(current);
   if (current.el.querySelector(".mi.editing")) focusInitial();
   else if (focused >= 0) focusRow(Math.min(focused, rows().length - 1));
+  // The focused row (or rename box) was replaced: keep focus in the menu so its keys still work.
+  else if (hadFocus) focusInitial();
 }
 
 /** Close the open menu; focus goes back to the opener unless the close came from a click elsewhere. */
 export function closeMenu(restoreFocus = true) {
   if (!current) return;
   const { el, returnFocus, onClose } = current;
+  const input = el.querySelector<HTMLInputElement>(".mi.editing input");
+  const pending = input ? entryFor(input.closest(".mi")) : null;
   current = null;
   el.remove();
+  // A rename left open by clicking elsewhere keeps what was typed.
+  if (input && pending?.edit) pending.edit.commit(input.value);
   if (restoreFocus) returnFocus?.focus({ preventScroll: true });
   onClose?.();
 }
