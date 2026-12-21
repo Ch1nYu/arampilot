@@ -3,8 +3,6 @@
 @import "@fontsource/inter/latin-500.css";
 @import "@fontsource/inter/latin-600.css";
 @import "@fontsource/inter/latin-700.css";
-@import "@fontsource/jetbrains-mono/latin-400.css";
-@import "@fontsource/jetbrains-mono/latin-600.css";
 
 /* ---------- Theme tokens ----------
    Both themes share one hue and one lightness ladder (OKLCH): surfaces get lighter as they rise,
@@ -82,7 +80,8 @@
   --radius-img: 18px;
   --font: "Inter", "Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI", sans-serif;
   --head: "Inter", "Microsoft JhengHei UI", "Microsoft JhengHei", "Segoe UI", sans-serif;
-  --mono: "JetBrains Mono", Consolas, monospace;
+  /* System monospace for paths and template variables only; numbers use Inter tabular figures. */
+  --mono: ui-monospace, Consolas, monospace;
 }
 
 /* ---------- Base ---------- */
@@ -504,7 +503,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .spell.more { padding: 6px 12px; color: var(--muted); font-size: 14px; line-height: 26px; }
 .spell.more.on { padding: 6px 12px 6px 6px; line-height: normal; }
 .spell img, .spell .ph { width: 26px; height: 26px; border-radius: 6px; }
-.spell .key { font-family: var(--mono); font-size: 12px; color: var(--text); border: 1px solid var(--line-strong); padding: 2px 6px; border-radius: 4px; }
+.spell .key { font-size: 12px; color: var(--text); border: 1px solid var(--line-strong); padding: 2px 6px; border-radius: 4px; }
 .hero-tag { margin-top: auto; padding-top: 20px; }
 .hero-tag .tag { display: inline-block; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--ok); color: var(--ok); }
 .bench-card { display: flex; flex-direction: column; }
@@ -512,7 +511,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .bench-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; }
 .bench-row img, .bench-row .ph { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; }
 .bench-row .nm { font-size: 13px; }
-.bench-row .delta { margin-left: auto; font-family: var(--mono); font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.bench-row .delta { margin-left: auto; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .bench-row.hot { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .bench-row.hot .delta { color: var(--accent-text, var(--accent)); font-weight: 700; }
 .bench-row .grab { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; transition: border-color .15s, color .15s; }
@@ -559,7 +558,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 /* log */
 .log .e { display: grid; grid-template-columns: 68px 54px minmax(0, 1fr); gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; align-items: start; }
 .log .e:first-child { border-top: 0; }
-.log .t { color: var(--dim); font-family: var(--mono); font-size: 12px; padding-top: 1px; }
+.log .t { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 1px; }
 .tag { font-size: 12px; padding: 1px 4px; border-radius: var(--radius-pill); border: 1px solid currentColor; text-align: center; }
 .tag.act { color: var(--ok); }
 .tag.skip { color: var(--muted); }
@@ -934,7 +933,7 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 .health-row > b.health-warn { color: var(--warn); }
 .health-drops { margin-top: 8px; }
 .health-drop { display: flex; gap: 12px; font-size: 12px; padding: 3px 0; color: var(--muted); }
-.health-drop > span:first-child { font-family: var(--mono); flex: none; color: var(--dim); }
+.health-drop > span:first-child { flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
 .data-dir { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .data-dir code { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .backup-list { display: flex; flex-direction: column; gap: 6px; padding: 8px 14px 10px 16px; }

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { applyAssist, emptyAssist, type AssistPayload, type AssistState } from "./assist";
 import { checkboxValue } from "./formControls";
-import { escapeHtml, img } from "./html";
+import { escapeHtml, img, thumb } from "./html";
 import { addLog } from "./logs";
 import { signedDiff } from "./queues";
 import {
@@ -182,7 +182,7 @@ function renderBenchColumn(
               ? `<button class="grab primary" data-swap-bench="${e.id}" title="點擊換上建議的英雄">建議換</button>`
               : `<button class="grab" data-swap-bench="${e.id}" title="點擊手動換上">搶角</button>`
             : "";
-      return `<div class="bench-row${suggested ? " hot" : ""}">${img(
+      return `<div class="bench-row${suggested ? " hot" : ""}">${thumb(
         e.id,
         name
       )}
@@ -264,7 +264,7 @@ function renderTradeColumn(
   const offeredName = offered?.n || `ID:${offeredId}`;
   el.style.display = "";
   el.innerHTML = `
-    ${img(offeredId, offeredName)}
+    ${thumb(offeredId, offeredName)}
     <span class="tx"><b>${escapeHtml(String(traderName))}</b>（${isFriend ? "隊友" : "路人"}）想用 <b>${escapeHtml(
       offeredName
     )}</b> 換你的 <b>${escapeHtml(myName)}</b>・分差 ${signedDiff(diff)}（門檻 ${tradeDiff}）${
@@ -288,7 +288,7 @@ function renderAssistBanners() {
       const name = state.profileList.find((c) => c.id === card.champId)?.n || `ID:${card.champId}`;
       cardEl.style.display = "";
       cardEl.innerHTML = `
-    ${img(card.champId, name)}
+    ${thumb(card.champId, name)}
     <span class="tx"><b>${escapeHtml(name)}</b>・建議選這張${
         card.reason ? `<span class="reason">${escapeHtml(card.reason)}</span>` : ""
       }</span>

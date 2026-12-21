@@ -43,10 +43,11 @@ import { initConfigTransfer } from "./configTransfer";
 import { currentAccent, initTheme, onThemeChange, setAccent, setThemePref, themePref, toggleTheme } from "./theme";
 import { cancelDrag, initHeroPage, refreshBoardNumbers, renderTiers } from "./heroPage";
 import { fillTradeOptions, initTradeSim, renderTradeSim } from "./tradeSim";
-import { escapeHtml, img, reloadIcons } from "./html";
+import { escapeHtml, reloadIcons, thumb } from "./html";
 import { filterInviteFriends, mergeSelection, renderInvitePicker, type FriendDirectory } from "./invitePicker";
 import { addLog, initLogHistory, initLogFilter } from "./logs";
 import { isImeKey } from "./keyboard";
+import { pollIntervalMs } from "./polling";
 import { initMatchHistory, refreshChampionStats } from "./matchHistory";
 import {
   activeChkValues,
@@ -158,9 +159,11 @@ document.getElementById("btnDevQuitTest")?.addEventListener("click", () => {
 
 /* ---------- Navigation ---------- */
 function go(p: string) {
+  const wasOverview = overviewShown();
   document.querySelectorAll(".page").forEach((s) => s.classList.toggle("on", s.id === "p-" + p));
   document.querySelectorAll(".nav").forEach((n) => n.classList.toggle("on", (n as HTMLElement).dataset.go === p));
   if (p === "settings") onSettingsShown();
+  if ((p === "overview") !== wasOverview) schedulePoll(p === "overview");
   const c = document.querySelector(".content");
   if (c) c.scrollTop = 0;
 }
@@ -359,7 +362,7 @@ function renderSpellOverrideCount() {
   if (!listEl) return;
   listEl.innerHTML = remembered
     .map(
-      (c) => `<div class="spell-mem-row">${img(c.id, c.n)}<span class="nm">${escapeHtml(c.n)}</span>${spellIconHtml(
+      (c) => `<div class="spell-mem-row">${thumb(c.id, c.n)}<span class="nm">${escapeHtml(c.n)}</span>${spellIconHtml(
         c.secSpell!
       )}<span class="sp">${escapeHtml(spellName(c.secSpell!))}</span><button class="btn mini" data-forget-spell="${
         c.id
@@ -931,13 +934,26 @@ async function initLcuBackend() {
   // 3. Check initial connection & sync live state
   await pollLiveOverviewStatus(true);
 
-  // 4. Periodic 2.5s sync so lobby/queue/phase badges stay 100% accurate
-  setInterval(() => {
-    void pollLiveOverviewStatus(false);
-  }, 2500);
+  // 4. Periodic sync so the lobby's queue and phase stay current: fast on the overview, slow elsewhere.
+  schedulePoll();
+  document.addEventListener("visibilitychange", () => schedulePoll(!document.hidden && overviewShown()));
 }
 
 let overviewPollPending = false;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+function overviewShown(): boolean {
+  return document.getElementById("p-overview")?.classList.contains("on") ?? false;
+}
+
+/** Re-arms the status check at the pace the current page needs; `now` checks first (back on the overview). */
+function schedulePoll(now = false) {
+  clearTimeout(pollTimer);
+  if (now) void pollLiveOverviewStatus(false);
+  pollTimer = setTimeout(() => {
+    void pollLiveOverviewStatus(false).finally(() => schedulePoll());
+  }, pollIntervalMs(overviewShown(), document.hidden));
+}
 
 async function pollLiveOverviewStatus(initial: boolean) {
   if (overviewPollPending) return;

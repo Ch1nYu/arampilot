@@ -174,7 +174,7 @@ describe("matchRowHtml", () => {
 
   it("renders avatar, champion, mode · time, actions and result", () => {
     const html = row(rec({ queueId: 2400 }));
-    expect(html).toContain('<img class="av" src="http://icon.localhost/champion/1.png" data-n="英雄1"');
+    expect(html).toContain('<img class="av" src="http://icon.localhost/thumb/1.png" data-n="英雄1"');
     expect(html).toContain('<b class="champ">英雄1</b><small>Mayhem · 11/25 20:31</small>');
     expect(html).toContain('<span class="acts">自動選卡</span>');
     expect(html).toContain('<span class="res win">勝</span>');
@@ -261,7 +261,7 @@ describe("matchDetailHtml", () => {
     expect(html).toContain('style="width:100%"');
     expect(html).toMatch(/<span class="champ-cell"><img[^>]+><span class="lv-badge" aria-label="等級 18">18<\/span><\/span>/);
     expect(html).toContain('src="http://icon.localhost/item/1001.png"');
-    expect(html).toContain('src="http://icon.localhost/champion/1.png"');
+    expect(html).toContain('src="http://icon.localhost/thumb/1.png"');
   });
 
   it("labels the columns in each team's title row, on the same grid as the players", () => {
@@ -533,7 +533,7 @@ describe("the personal card", () => {
     expect(html).toContain('<span class="me-icon-group me-augs">');
     expect(html).toContain('<span class="me-icon-sep" aria-hidden="true"></span>');
     expect(html).toContain('<span class="me-icon-group me-items">');
-    expect(html).toContain('<img class="champ-ic" src="http://icon.localhost/champion/1.png" data-n="英雄1"');
+    expect(html).toContain('<img class="champ-ic" src="http://icon.localhost/thumb/1.png" data-n="英雄1"');
     const imgs = html.match(/<img\b[^>]*>/g) ?? [];
     expect(imgs.length).toBeGreaterThan(0);
     for (const tag of imgs) expect(tag).toMatch(/\bdata-n="[^"]+"/);

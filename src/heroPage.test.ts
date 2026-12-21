@@ -34,6 +34,7 @@ describe("chip", () => {
 
   it("has no badge or placeholder without a flag, and no native drag", () => {
     const html = chipHtml({ id: 1, n: "安妮", t: "本命", f: "" }, 95);
+    expect(html).toContain('<span class="av"><img src="http://icon.localhost/thumb/1.png"');
     expect(html).not.toContain('class="fl');
     expect(html).not.toContain("draggable");
   });

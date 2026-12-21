@@ -18,7 +18,7 @@ import {
   type BinaryAction,
   type BinarySession,
 } from "./binarySort";
-import { escapeHtml, img } from "./html";
+import { escapeHtml, img, thumb } from "./html";
 import { canUndoRanking, editRanking, undoRanking } from "./rankingStore";
 import { state } from "./state";
 import { TIER_CLASS } from "./tiers";
@@ -165,7 +165,7 @@ function fighterHtml(id: number, pick: "challenger" | "pivot"): string {
 function listRow(id: number, cls: string): string {
   const c = state.profileList.find((x) => x.id === id);
   if (!c) return "";
-  return `<li${cls ? ` class="${cls}"` : ""}>${img(c.id, c.n)}<span>${escapeHtml(c.n)}</span></li>`;
+  return `<li${cls ? ` class="${cls}"` : ""}>${thumb(c.id, c.n)}<span>${escapeHtml(c.n)}</span></li>`;
 }
 
 function setDisabled(id: string, disabled: boolean) {

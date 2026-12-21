@@ -6,6 +6,8 @@ let iconRev = 0;
 const revQuery = () => (iconRev > 0 ? `?r=${iconRev}` : "");
 
 export const ICON = (id: number) => `${ICON_ORIGIN}/champion/${id}.png${revQuery()}`;
+/** 56 px copy of a champion portrait for cells drawn at 22–34 px; decodes to a fifth of the full icon. */
+export const THUMB = (id: number) => `${ICON_ORIGIN}/thumb/${id}.png${revQuery()}`;
 export const spellIconUrl = (file: string) => `${ICON_ORIGIN}/spell/${file}${revQuery()}`;
 export const augmentIconUrl = (id: number) => `${ICON_ORIGIN}/augment/${id}.png${revQuery()}`;
 export const itemIconUrl = (id: number) => `${ICON_ORIGIN}/item/${id}.png${revQuery()}`;
@@ -25,7 +27,10 @@ export function reloadIcons(root: ParentNode): void {
   });
 }
 
-export const img = (id: number, n: string) => `<img src="${ICON(id)}" data-n="${escapeHtml(n)}" alt="">`;
+/** Full-size portrait, for the big art (flash card, VS cards, the overview's own champion). */
+export const img = (id: number, n: string) => `<img src="${ICON(id)}" data-n="${escapeHtml(n)}" alt="" decoding="async">`;
+/** Small portrait, for list rows and chips. */
+export const thumb = (id: number, n: string) => `<img src="${THUMB(id)}" data-n="${escapeHtml(n)}" alt="" decoding="async">`;
 
 /** Escape every dynamic string before it is concatenated into innerHTML. */
 export function escapeHtml(str: string): string {

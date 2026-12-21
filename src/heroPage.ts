@@ -3,7 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { matchesChampion } from "./championSearch";
-import { escapeHtml, img } from "./html";
+import { escapeHtml, thumb } from "./html";
 import { addLog } from "./logs";
 import { closeMenu, openMenu, toggleMenu, type MenuEntry } from "./menu";
 import { editRanking } from "./rankingStore";
@@ -59,7 +59,7 @@ function flagBadge(flag: string): string {
 export function chipHtml(c: TierChampion, score: number | null | undefined): string {
   const flag = FLAG_NAME[c.f];
   const label = `${c.n}${flag ? `（${flag}）` : ""}`;
-  return `<div class="chip" tabindex="0" data-id="${c.id}" title="${escapeHtml(label)} · 右鍵設定標記" aria-label="${escapeHtml(label)}"><span class="av">${img(c.id, c.n)}${flagBadge(c.f)}</span><span class="nm">${escapeHtml(c.n)}</span><span class="sc">${score ?? ""}</span></div>`;
+  return `<div class="chip" tabindex="0" data-id="${c.id}" title="${escapeHtml(label)} · 右鍵設定標記" aria-label="${escapeHtml(label)}"><span class="av">${thumb(c.id, c.n)}${flagBadge(c.f)}</span><span class="nm">${escapeHtml(c.n)}</span><span class="sc">${score ?? ""}</span></div>`;
 }
 
 function dotHtml(tier: string): string {

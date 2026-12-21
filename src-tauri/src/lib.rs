@@ -5,6 +5,7 @@ pub mod dev_restart;
 pub mod engine;
 pub mod fatal;
 pub mod icon_cache;
+mod icon_thumb;
 pub mod lcu;
 pub mod livegame;
 pub mod postgame;
@@ -1871,7 +1872,7 @@ pub fn run() {
             // a `State` across an await point.
             let lcu: SharedLcu = ctx.app_handle().state::<SharedLcu>().inner().clone();
             tauri::async_runtime::spawn(async move {
-                let response = match icon_cache::load(&lcu, &icon_cache::cache_dir(), &key).await {
+                let response = match icon_cache::serve(&lcu, &icon_cache::cache_dir(), &key).await {
                     Some(bytes) => tauri::http::Response::builder()
                         .status(200)
                         .header("Content-Type", icon_cache::content_type(&key))

@@ -32,6 +32,9 @@ pub enum IconKey {
     Item(i64),
     /// A champion loading-screen image by champion id (e.g. 21).
     LoadScreen(i32),
+    /// A small copy of a champion portrait by champion id, made from the cached
+    /// portrait (see `crate::icon_thumb`), never fetched.
+    Thumb(i32),
 }
 
 /// Longest allowed spell icon file stem (guard against absurd URLs).
@@ -76,7 +79,7 @@ fn parse_spell_name(raw: &str) -> Option<String> {
 }
 
 /// Parse a protocol URL path (`/champion/266.png`, `/spell/summoner_flash.png`,
-/// `/augment/2141.png`, `/item/226668.png`, `/loadscreen/21.jpg`) into an icon
+/// `/augment/2141.png`, `/item/226668.png`, `/loadscreen/21.jpg`, `/thumb/266.png`) into an icon
 /// key. Anything else — other segments, uppercase, `..`, backslash, `%`, extra
 /// slashes, missing or different extension, empty id — is rejected so no
 /// caller-controlled string reaches the filesystem.
@@ -98,12 +101,13 @@ pub fn parse_icon_path(path: &str) -> Option<IconKey> {
         "loadscreen" => Some(IconKey::LoadScreen(parse_champion_id(
             file.strip_suffix(".jpg")?,
         )?)),
+        "thumb" => Some(IconKey::Thumb(parse_champion_id(file.strip_suffix(".png")?)?)),
         _ => None,
     }
 }
 
 /// Cache file name for an icon key (`champion-266.png`, `spell-summoner_flash.png`,
-/// `augment-2141.png`, `item-226668.png`, `loadscreen-21.jpg`).
+/// `augment-2141.png`, `item-226668.png`, `loadscreen-21.jpg`, `thumb-266.png`).
 pub fn file_name(key: &IconKey) -> String {
     match key {
         IconKey::Champion(id) => format!("champion-{id}.png"),
@@ -111,6 +115,7 @@ pub fn file_name(key: &IconKey) -> String {
         IconKey::Augment(id) => format!("augment-{id}.png"),
         IconKey::Item(id) => format!("item-{id}.png"),
         IconKey::LoadScreen(id) => format!("loadscreen-{id}.jpg"),
+        IconKey::Thumb(id) => format!("thumb-{id}.png"),
     }
 }
 
@@ -131,6 +136,9 @@ pub fn key_from_file_name(name: &str) -> Option<IconKey> {
     if let Some(rest) = name.strip_prefix("loadscreen-") {
         return Some(IconKey::LoadScreen(parse_champion_id(rest.strip_suffix(".jpg")?)?));
     }
+    if let Some(rest) = name.strip_prefix("thumb-") {
+        return Some(IconKey::Thumb(parse_champion_id(rest.strip_suffix(".png")?)?));
+    }
     None
 }
 
@@ -143,7 +151,7 @@ pub fn lcu_path(key: &IconKey) -> Option<String> {
         IconKey::Champion(id) => Some(format!("/lol-game-data/assets/v1/champion-icons/{id}.png")),
         IconKey::Spell(name) => Some(format!("/lol-game-data/assets/data/spells/icons2d/{name}.png")),
         IconKey::Augment(_) | IconKey::Item(_) => crate::game_data::icon_asset_path(key),
-        IconKey::LoadScreen(_) => None,
+        IconKey::LoadScreen(_) | IconKey::Thumb(_) => None,
     }
 }
 
@@ -173,8 +181,9 @@ pub fn cdn_url(key: &IconKey) -> Option<String> {
         IconKey::Augment(_) | IconKey::Item(_) => {
             cdn_url_for_asset(&crate::game_data::icon_asset_path(key)?)
         }
-        // Loading-screen art is mirrored under the path in its champion JSON.
-        IconKey::LoadScreen(_) => None,
+        // Loading-screen art is mirrored under the path in its champion JSON;
+        // thumbnails are made locally.
+        IconKey::LoadScreen(_) | IconKey::Thumb(_) => None,
     }
 }
 
@@ -379,6 +388,44 @@ pub async fn load(lcu: &LcuManager, dir: &Path, key: &IconKey) -> Option<Vec<u8>
     Some(bytes)
 }
 
+/// What the `icon` protocol serves for `key`: a thumbnail is read from the cache
+/// folder or made from the full portrait (and cached); every other key goes
+/// through [`load`]. When a thumbnail cannot be made, the full portrait is served,
+/// so the cell still shows the champion.
+pub async fn serve(lcu: &LcuManager, dir: &Path, key: &IconKey) -> Option<Vec<u8>> {
+    let IconKey::Thumb(id) = key else {
+        return load(lcu, dir, key).await;
+    };
+    let name = file_name(key);
+    if let Ok(bytes) = std::fs::read(dir.join(&name))
+        && is_png(&bytes)
+    {
+        return Some(bytes);
+    }
+    let full = load(lcu, dir, &IconKey::Champion(*id)).await?;
+    match crate::icon_thumb::downscale_png(&full, crate::icon_thumb::THUMB_SIZE) {
+        Some(thumb) => {
+            let _ = write_atomic(dir, &name, &thumb);
+            Some(thumb)
+        }
+        None => Some(full),
+    }
+}
+
+/// Delete every cached thumbnail, so the next request remakes it from the
+/// portrait a version refresh just replaced.
+fn remove_thumbs(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if matches!(name.to_str().and_then(key_from_file_name), Some(IconKey::Thumb(_))) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Re-download every icon when the connected client's build version differs
 /// from the one stored in the cache folder.
 ///
@@ -439,6 +486,9 @@ pub async fn refresh_if_version_changed(lcu: &LcuManager, dir: &Path) -> Option<
         }
     }
 
+    // Any portrait may have changed, even in a refresh that did not finish.
+    remove_thumbs(dir);
+
     if failures == 0 {
         write_version(dir, &current);
         return Some(current);
@@ -491,6 +541,17 @@ mod tests {
         assert_eq!(parse_icon_path("/item/226668.png"), Some(IconKey::Item(226668)));
         // 7 digits still fit, the value only has to stay positive.
         assert_eq!(parse_icon_path("/item/9999999.png"), Some(IconKey::Item(9999999)));
+    }
+
+    #[test]
+    fn test_parse_icon_path_accepts_thumbnail_paths_with_the_champion_id_rules() {
+        assert_eq!(parse_icon_path("/thumb/266.png"), Some(IconKey::Thumb(266)));
+        assert_eq!(parse_icon_path("/thumb/266.jpg"), None);
+        assert_eq!(parse_icon_path("/thumb/0.png"), None);
+        assert_eq!(parse_icon_path("/thumb/../266.png"), None);
+        assert_eq!(parse_icon_path("/Thumb/266.png"), None);
+        assert_eq!(lcu_path(&IconKey::Thumb(266)), None, "made locally, never fetched");
+        assert_eq!(cdn_url(&IconKey::Thumb(266)), None);
     }
 
     #[test]
@@ -571,10 +632,12 @@ mod tests {
             IconKey::Augment(2141),
             IconKey::Item(226668),
             IconKey::LoadScreen(21),
+            IconKey::Thumb(266),
         ] {
             let name = file_name(&key);
             assert_eq!(key_from_file_name(&name), Some(key));
         }
+        assert_eq!(file_name(&IconKey::Thumb(266)), "thumb-266.png");
         assert_eq!(file_name(&IconKey::Champion(266)), "champion-266.png");
         assert_eq!(file_name(&IconKey::Spell("summoner_flash".to_string())), "spell-summoner_flash.png");
         assert_eq!(file_name(&IconKey::Augment(2141)), "augment-2141.png");
@@ -841,6 +904,72 @@ mod tests {
         let loaded = load(&LcuManager::new(), &dir, &IconKey::LoadScreen(21)).await;
         assert_eq!(loaded, Some(bytes));
 
+        std::fs::remove_dir_all(&dir).expect("temp folder removed");
+    }
+
+    /// A real, decodable square PNG (the fake `png_bytes` only passes the signature check).
+    fn portrait_png(size: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, size, size);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("header");
+            writer.write_image_data(&vec![120; (size * size * 3) as usize]).expect("pixels");
+        }
+        out
+    }
+
+    /// Width and height from a PNG's IHDR chunk.
+    fn png_size(bytes: &[u8]) -> (u32, u32) {
+        let be = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+        (be(16), be(20))
+    }
+
+    #[tokio::test]
+    async fn test_serve_makes_a_thumbnail_from_the_cached_portrait_and_keeps_it() {
+        let dir = temp_dir("serve-thumb");
+        write_atomic(&dir, "champion-266.png", &portrait_png(128)).expect("seed the cache");
+
+        let thumb = serve(&LcuManager::new(), &dir, &IconKey::Thumb(266)).await.expect("thumbnail");
+        assert_eq!(png_size(&thumb), (56, 56));
+        assert_eq!(std::fs::read(dir.join("thumb-266.png")).expect("cached"), thumb);
+
+        // Served from the cache next time, even with the portrait gone.
+        std::fs::remove_file(dir.join("champion-266.png")).expect("portrait removed");
+        assert_eq!(serve(&LcuManager::new(), &dir, &IconKey::Thumb(266)).await, Some(thumb));
+
+        std::fs::remove_dir_all(&dir).expect("temp folder removed");
+    }
+
+    #[tokio::test]
+    async fn test_serve_falls_back_to_the_portrait_when_no_thumbnail_can_be_made() {
+        let dir = temp_dir("serve-thumb-fallback");
+        let fake = png_bytes();
+        write_atomic(&dir, "champion-7.png", &fake).expect("seed the cache");
+
+        assert_eq!(serve(&LcuManager::new(), &dir, &IconKey::Thumb(7)).await, Some(fake));
+        assert!(!dir.join("thumb-7.png").exists(), "nothing cached for a portrait that cannot be read");
+        // Other keys go straight to `load`.
+        assert_eq!(serve(&LcuManager::new(), &dir, &IconKey::Champion(7)).await, Some(png_bytes()));
+
+        std::fs::remove_dir_all(&dir).expect("temp folder removed");
+    }
+
+    #[test]
+    fn test_remove_thumbs_leaves_every_other_cached_file() {
+        let dir = temp_dir("remove-thumbs");
+        for name in ["thumb-1.png", "thumb-266.png", "champion-1.png", "version.txt", "loadscreen-1.jpg"] {
+            write_atomic(&dir, name, b"x").expect("seed");
+        }
+        remove_thumbs(&dir);
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .expect("folder")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["champion-1.png", "loadscreen-1.jpg", "version.txt"]);
         std::fs::remove_dir_all(&dir).expect("temp folder removed");
     }
 }

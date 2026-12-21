@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { BUILTIN_CHAMPIONS } from "./champions";
-import { ICON, augmentIconUrl, escapeHtml, itemIconUrl, loadScreenUrl } from "./html";
+import { THUMB, augmentIconUrl, escapeHtml, itemIconUrl, loadScreenUrl } from "./html";
 import { isImeKey } from "./keyboard";
 import {
   aggregateByChampion,
@@ -250,7 +250,7 @@ function playerRowHtml(
   const emptySlots = `<span class="item-empty" aria-hidden="true"></span>`.repeat(Math.max(0, ITEM_SLOTS - p.items.length));
   const cls = p.isMe ? "prow me" : "prow";
   return `<div class="${cls}">
-    <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(ICON(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy" decoding="async"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
+    <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(THUMB(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy" decoding="async"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
     <span class="nm" title="${escapeHtml(name)}">${displayName}</span>
     <span class="num kda">${p.kills}/${p.deaths}/${p.assists}</span>
     <span class="dmg"><span class="num">${formatK(p.damageToChampions)}</span><span class="bar"><i style="width:${bar}%"></i></span></span>
@@ -385,7 +385,7 @@ export function matchRowHtml(r: MatchRecord, nameOf: (id: number) => string): st
   const avatar =
     r.championId == null
       ? `<span class="av ph" aria-hidden="true">?</span>`
-      : `<img class="av" src="${escapeHtml(ICON(r.championId))}" data-n="${escapeHtml(champ)}" alt="" loading="lazy" decoding="async">`;
+      : `<img class="av" src="${escapeHtml(THUMB(r.championId))}" data-n="${escapeHtml(champ)}" alt="" loading="lazy" decoding="async">`;
   const when = `${escapeHtml(queueModeLabel(r.queueId))} · ${escapeHtml(formatMatchTime(r.date, r.time))}`;
   return `<summary class="mrow"><span class="mchamp">${avatar}<span class="mt"><b class="champ">${escapeHtml(champ)}</b><small>${when}</small></span></span><span class="num kda">${kda}</span><span class="num dmg">${dmg}</span><span class="num pct">${share}</span><span class="acts">${escapeHtml(actionsText(r.actions))}</span><span class="res ${res.cls}">${escapeHtml(res.text)}</span></summary>`;
 }

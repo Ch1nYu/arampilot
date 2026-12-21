@@ -32,6 +32,8 @@ regex = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 semver = "1"
+# Already in the tree through Tauri; used directly for champion thumbnails (src/icon_thumb.rs).
+png = "0.18"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
