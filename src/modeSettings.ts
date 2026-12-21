@@ -7,7 +7,7 @@ import type { ModeSettings, ProfileItemConfig } from "./types";
 export function defaultModeSettings(): ModeSettings {
   return {
     auto_card_select: true,
-    card_select_delay_sec: 1.5,
+    card_select_delay_sec: 2.5,
     card_select_strategy: "highest_score",
     auto_card_execute: false,
     auto_bench_swap: true,

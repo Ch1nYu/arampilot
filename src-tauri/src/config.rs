@@ -200,7 +200,7 @@ impl Default for ModeSettings {
     fn default() -> Self {
         Self {
             auto_card_select: true,
-            card_select_delay_sec: 1.5,
+            card_select_delay_sec: 2.5,
             card_select_strategy: "highest_score".to_string(),
             auto_card_execute: false,
             auto_bench_swap: true,
@@ -1726,6 +1726,18 @@ mod tests {
         assert_eq!(sanitized_ui_scale(0.1), UI_SCALE_MIN);
         assert_eq!(sanitized_ui_scale(f64::NAN), 1.0);
         assert_eq!(sanitized_ui_scale(1.3), 1.3);
+    }
+
+    #[test]
+    fn test_card_delay_default_is_only_for_new_installs() {
+        // Owner decision 2026-12-21: new installs wait 2.5 s; a saved value stays.
+        assert_eq!(ModeSettings::default().card_select_delay_sec, 2.5);
+        assert_eq!(AppConfig::default().aram_settings.card_select_delay_sec, 2.5);
+        let saved: ModeSettings = serde_json::from_value(serde_json::json!({
+            "card_select_delay_sec": 1.2
+        }))
+        .expect("saved ModeSettings must load");
+        assert_eq!(saved.card_select_delay_sec, 1.2);
     }
 
     #[test]

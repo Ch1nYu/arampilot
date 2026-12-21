@@ -21,6 +21,11 @@ describe("normalizeModeSettings", () => {
     expect(normalizeModeSettings(undefined)).toEqual(defaultModeSettings());
   });
 
+  it("waits 2.5 s by default but keeps a saved card delay", () => {
+    expect(defaultModeSettings().card_select_delay_sec).toBe(2.5);
+    expect(normalizeModeSettings(rawSettings({ card_select_delay_sec: 1.2 })).card_select_delay_sec).toBe(1.2);
+  });
+
   it("keeps valid fields and falls back per field for garbage types", () => {
     const d = defaultModeSettings();
     const s = normalizeModeSettings(

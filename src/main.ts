@@ -260,7 +260,7 @@ function readModeSettingsFromUI(): ModeSettings {
   const reject = activeSegValue("rejTier");
   return {
     auto_card_select: checkboxValue("cfgAutoCard", true),
-    card_select_delay_sec: stepperValue("cfgCardDelay", 1.5),
+    card_select_delay_sec: stepperValue("cfgCardDelay", 2.5),
     card_select_strategy: activeSegValue("cardStrategy") || "highest_score",
     auto_card_execute: activeSegValue("cardExec") === "auto",
     auto_bench_swap: checkboxValue("cfgAutoBench", true),
