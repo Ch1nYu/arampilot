@@ -540,7 +540,7 @@ initMatchHistory();
 // settings pages). The toggle settings themselves are unaffected.
 
 /* ---------- Config Persistence Triggers ---------- */
-const SAVE_ON_CHANGE_IDS = ["cfgCloseToTray", "cfgAutoStart", "cfgUpdatePrerelease"];
+const SAVE_ON_CHANGE_IDS = ["cfgCloseToTray", "cfgAutoStart", "cfgUpdatePrerelease", "cfgDailyBackup"];
 SAVE_ON_CHANGE_IDS.forEach((id) => {
   document.getElementById(id)?.addEventListener("change", () => debouncedSaveConfig());
 });
@@ -715,6 +715,7 @@ function collectConfig(): AppConfig {
     close_to_tray: checkboxValue("cfgCloseToTray", true),
     auto_start: checkboxValue("cfgAutoStart", false),
     update_prerelease: checkboxValue("cfgUpdatePrerelease", false),
+    daily_backup: checkboxValue("cfgDailyBackup", true),
     aram_profile: serializedProfile,
     mayhem_profile: serializedProfile,
     // Every save carries its own last manual save, the active one included.
@@ -964,6 +965,7 @@ function applyConfigToUI(cfg: AppConfig) {
   setCheckbox("cfgCloseToTray", cfg.close_to_tray ?? true);
   setCheckbox("cfgAutoStart", cfg.auto_start ?? false);
   setCheckbox("cfgUpdatePrerelease", cfg.update_prerelease ?? false);
+  setCheckbox("cfgDailyBackup", cfg.daily_backup ?? true);
 
   const aramProfile = Array.isArray(cfg.aram_profile) ? cfg.aram_profile : [];
   const mayhemProfile = Array.isArray(cfg.mayhem_profile) ? cfg.mayhem_profile : [];

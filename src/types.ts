@@ -120,6 +120,8 @@ export interface AppConfig {
   auto_start: boolean;
   /** Opt-in: 檢查更新 also offers GitHub pre-releases. Missing in older files = off. */
   update_prerelease?: boolean;
+  /** Once-a-day backup snapshot; the safety-net backups ignore it. Missing in older files = on. */
+  daily_backup?: boolean;
   aram_profile: ProfileItemConfig[];
   mayhem_profile: ProfileItemConfig[];
   ranking_saves: RankingSaveConfig[];

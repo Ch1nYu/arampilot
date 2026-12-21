@@ -98,7 +98,7 @@ async function refreshBackups() {
     return;
   }
   if (backups.length === 0) {
-    list.innerHTML = `<div class="card-desc">還沒有備份。每天會自動備份一份；匯入設定、專精初排、重置排序前也會先備份。</div>`;
+    list.innerHTML = `<div class="card-desc">還沒有備份。開著「每日自動備份」時每天會備份一份；匯入設定、專精初排、重置排序前也會先備份。</div>`;
     return;
   }
   const shown = showAllBackups ? backups : backups.slice(0, BACKUPS_COLLAPSED);

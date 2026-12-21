@@ -644,14 +644,18 @@ async fn daily_config_backup(
     state: State<'_, SharedConfig>,
     stamp: Option<String>,
 ) -> Result<Option<String>, String> {
-    let json = live_config_json_for_backup(&state).await?;
+    // Same refusal as the other backups: memory holds defaults after a failed load.
+    if ConfigManager::new().load_failed() {
+        return Err(config::LOAD_FAILED_SAVE_REFUSED.to_string());
+    }
     let stamp = stamp
         .filter(|s| config::is_backup_stamp(s))
         .unwrap_or_else(config::backup_timestamp_now);
-    let written = config::write_daily_backup_if_due(
+    let cfg = state.read().await;
+    let written = config::write_daily_backup_for(
         &config::app_data_dir(),
         &stamp,
-        &json,
+        &cfg,
         std::time::Duration::from_secs(20 * 3600),
     )?;
     Ok(written.map(|p| p.display().to_string()))

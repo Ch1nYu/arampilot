@@ -313,6 +313,10 @@ pub struct AppConfig {
     pub auto_start: bool,
     /// Opt-in: 檢查更新 also offers GitHub pre-releases (rc/beta). Off = stable `latest` only.
     pub update_prerelease: bool,
+    /// Once-a-day `daily` snapshot in `backups/` (on; missing in older files = on).
+    /// Off stops new ones and keeps the old; the safety-net backups (manual, before
+    /// bulk edits, before discarding ranking edits) never look at it.
+    pub daily_backup: bool,
 
     // Profiles
     pub aram_profile: Vec<ChampionProfileItem>,
@@ -401,6 +405,7 @@ impl Default for AppConfig {
             close_to_tray: true,
             auto_start: false,
             update_prerelease: false,
+            daily_backup: true,
             aram_profile: Vec::new(),
             mayhem_profile: Vec::new(),
             ranking_saves: Vec::new(),
@@ -1121,6 +1126,21 @@ pub fn write_config_backup(
     fs::write(&path, contents).map_err(|e| e.to_string())?;
     prune_backups(&backups, prefix, KEEP_CONFIG_BACKUPS);
     Ok(path)
+}
+
+/// [`write_daily_backup_if_due`] with `cfg` as the contents; writes nothing while
+/// the user has daily backups off (the copies already there stay).
+pub fn write_daily_backup_for(
+    dir: &Path,
+    stamp: &str,
+    cfg: &AppConfig,
+    min_age: std::time::Duration,
+) -> Result<Option<PathBuf>, String> {
+    if !cfg.daily_backup {
+        return Ok(None);
+    }
+    let contents = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    write_daily_backup_if_due(dir, stamp, &contents, min_age)
 }
 
 /// Write a daily snapshot unless the newest one is younger than `min_age`.
@@ -2292,6 +2312,33 @@ mod tests {
         assert_eq!(daily, KEEP_DAILY_BACKUPS);
         assert_eq!(list.iter().filter(|b| b.reason == "pk-apply").count(), 10);
         assert_eq!(list[0].stamp, "20261222-000800", "newest first");
+    }
+
+    #[test]
+    fn test_daily_backup_switch_stops_new_copies_and_keeps_old_ones() {
+        let dir = temp_case("daily_backup_switch");
+        let on = AppConfig::default();
+        assert!(on.daily_backup, "on by default");
+        let legacy: AppConfig = serde_json::from_str(r#"{"auto_start": true}"#).unwrap();
+        assert!(legacy.daily_backup, "a file from before the switch keeps daily backups on");
+
+        let first = write_daily_backup_for(&dir, "20261221-090000", &on, std::time::Duration::ZERO).unwrap();
+        let first = first.expect("on: writes a snapshot");
+        assert!(fs::read_to_string(&first).unwrap().contains("\"daily_backup\": true"));
+
+        let off = AppConfig { daily_backup: false, ..Default::default() };
+        let back: AppConfig = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.daily_backup, "off survives a save");
+        assert_eq!(
+            write_daily_backup_for(&dir, "20261222-090000", &off, std::time::Duration::ZERO).unwrap(),
+            None,
+            "off: no new daily snapshot even when one is due"
+        );
+        assert!(first.exists(), "turning it off deletes nothing");
+        // The safety net ignores the switch.
+        write_config_backup(&dir, "default", "20261222-100000", "manual", "{}").unwrap();
+        let reasons: Vec<String> = list_config_backups(&dir).into_iter().map(|b| b.reason).collect();
+        assert_eq!(reasons, vec!["manual".to_string(), "daily".to_string()]);
     }
 
     #[test]
