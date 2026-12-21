@@ -1075,7 +1075,16 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
             }
             None
         }
-        MatchStep::Close => MATCHES.lock().ok().and_then(|mut m| m.finish()),
+        MatchStep::Close => {
+            // Last chance for the game id: without it the result is never filled.
+            if MATCHES.lock().is_ok_and(|m| m.missing_game_id()) {
+                let game_id = lcu.fetch_gameflow_session().await.as_ref().and_then(session_game_id);
+                if let Ok(mut m) = MATCHES.lock() {
+                    m.mark_game_started(game_id);
+                }
+            }
+            MATCHES.lock().ok().and_then(|mut m| m.finish())
+        }
         _ => None,
     };
     if let Some(record) = finished {
@@ -1101,7 +1110,7 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
     spawn(async move {
         for wait_secs in [10, 60, 180] {
             tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
-            if backfill_match_results(&lcu).await {
+            if backfill_match_results(&app, &lcu).await {
                 let _ = app.emit("match-history-updated", ());
             }
             let resolved = !match_history::read_records(&path)
@@ -1119,9 +1128,12 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
 /// match history, and tags pre-0.5 records with the logged-in account when it
 /// played them; true when the file changed.
 ///
+/// Records that can never be filled ([`match_history::is_unfillable`]) are
+/// removed after the whole file is copied to `backups/`; one log line counts them.
+///
 /// Only games the client still lists are fetched: older ids would answer 404 on
 /// every page open.
-async fn backfill_match_results(lcu: &SharedLcu) -> bool {
+async fn backfill_match_results(app: &tauri::AppHandle, lcu: &SharedLcu) -> bool {
     let path = match_history_path();
     let records = match_history::read_records(&path);
     let mut wanted: Vec<i64> = records
@@ -1188,10 +1200,47 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     let detailed = match_history::apply_details(&mut records, details);
     // Records from before 0.5 get the account that played them, once known.
     let claimed = match_history::claim_records(&mut records, &listed, &current_puuid, &current_name);
-    if !(resolved || detailed || claimed) {
+    let pruned = prune_unfillable_records(app, &path, &mut records, &listed, &current_puuid);
+    if !(resolved || detailed || claimed || pruned) {
         return false;
     }
     match_history::write_records(&path, &records, match_history::KEEP_RECORDS).is_ok()
+}
+
+/// Drops records whose result and detail can never be filled: played games
+/// with no game id, or games of this account that left its match list before
+/// their result was fetched (client or app closed right after the game, then
+/// 20 more games). Backs the file up first and keeps everything when that
+/// fails. True when records were dropped.
+fn prune_unfillable_records(
+    app: &tauri::AppHandle,
+    path: &std::path::Path,
+    records: &mut Vec<match_history::MatchRecord>,
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+) -> bool {
+    if !records.iter().any(|r| match_history::is_unfillable(r, listed, current_puuid)) {
+        return false;
+    }
+    let backups = config::app_data_dir().join("backups");
+    let stamp = config::backup_timestamp_now();
+    let (kind, title, reason, pruned) =
+        match match_history::backup_records_file(path, &backups, &stamp, "before-prune") {
+            Ok(copy) => {
+                let gone = match_history::take_unfillable(records, listed, current_puuid);
+                let games = gone
+                    .iter()
+                    .map(|r| format!("{} {}", r.date, r.time))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                let file = copy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let reason = format!("清掉 {} 筆（{games}）；原檔備份在 backups\\{file}", gone.len());
+                ("sys", "清除補不到資料的對戰紀錄", reason, true)
+            }
+            Err(e) => ("err", "沒有清除補不到資料的對戰紀錄", format!("備份紀錄檔失敗：{e}"), false),
+        };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+    pruned
 }
 
 /// Set while a page-open backfill runs, so reopening the page does not stack them.
@@ -1227,22 +1276,48 @@ async fn get_match_history(
     lcu: State<'_, SharedLcu>,
 ) -> Result<Vec<match_history::MatchRecord>, String> {
     let records = match_history::read_records(&match_history_path());
+    spawn_backfill_if_wanted(&app, &lcu, &records);
+    Ok(records)
+}
+
+/// Runs one background backfill when `records` still wait for the client's
+/// match history and no other backfill is running or queued.
+fn spawn_backfill_if_wanted(app: &tauri::AppHandle, lcu: &SharedLcu, records: &[match_history::MatchRecord]) {
     if records.iter().any(wants_backfill)
         && !SAVE_BACKFILL_PENDING.load(std::sync::atomic::Ordering::SeqCst)
         && BACKFILL_RUNNING
             .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
             .is_ok()
     {
-        let lcu = Arc::clone(&lcu);
+        let (app, lcu) = (app.clone(), Arc::clone(lcu));
         spawn(async move {
-            let changed = backfill_match_results(&lcu).await;
+            let changed = backfill_match_results(&app, &lcu).await;
             BACKFILL_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
             if changed {
                 let _ = app.emit("match-history-updated", ());
             }
         });
     }
-    Ok(records)
+}
+
+/// How long after a client appears the match history is backfilled: its
+/// match-history service answers only once the client has finished loading.
+const CONNECT_BACKFILL_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A client just appeared (app start, or the client came back): fill what the
+/// last session could not. Before 0.7.2 the only retries ran 10/60/180 s after
+/// a game, so closing the client or the app right after it left the result
+/// unknown for good once 20 more games pushed it out of the client's list.
+fn backfill_after_connect(app: &tauri::AppHandle, lcu: &SharedLcu) {
+    let (app, lcu) = (app.clone(), Arc::clone(lcu));
+    spawn(async move {
+        tokio::time::sleep(CONNECT_BACKFILL_DELAY).await;
+        let records = {
+            let _guard = MATCH_FILE.lock();
+            match_history::read_records(&match_history_path())
+        };
+        spawn_backfill_if_wanted(&app, &lcu, &records);
+    });
 }
 
 #[tauri::command]
@@ -1907,6 +1982,7 @@ pub fn run() {
                     let _ = app_h1.emit("lcu-status", &status);
 
                     if status.connected && !status.resync {
+                        backfill_after_connect(&app_h1, &lcu_for_status);
                         // Refresh the icon cache when the client's build version
                         // changed. Runs detached so it never delays the account
                         // sync and tray updates that follow.

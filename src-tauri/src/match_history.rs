@@ -259,6 +259,12 @@ impl MatchCollector {
         }
     }
 
+    /// The open record reached the game but has no game id yet (every lookup
+    /// at GameStart / InProgress failed), so its result could never be filled.
+    pub fn missing_game_id(&self) -> bool {
+        self.played && self.current.as_ref().is_some_and(|r| r.game_id.is_none())
+    }
+
     /// Ignores 0 and negative ids; a later valid id overwrites.
     pub fn set_champion(&mut self, champion_id: i64) {
         if champion_id <= 0 {
@@ -371,8 +377,6 @@ pub fn apply_match_history(records: &mut [MatchRecord], games: &serde_json::Valu
     changed
 }
 
-/// Game ids of the client's recent match-history payload, read from the same
-/// JSON path as [`apply_match_history`]. Malformed payloads list no games.
 /// Whether `game_id` has dropped out of the client's match list for good: not
 /// listed, and older than every game that is. A game that just ended is newer
 /// than all of them (the list lags the end of the game), so it still counts.
@@ -380,6 +384,55 @@ pub fn left_match_list(game_id: i64, listed: &std::collections::HashSet<i64>) ->
     !listed.contains(&game_id) && listed.iter().min().is_some_and(|&oldest| game_id < oldest)
 }
 
+/// A record that can never get a result or per-game detail, so it would show
+/// "result unknown" forever: it reached the game, has neither, and either has
+/// no game id to look up, or names a game of the logged-in account
+/// (`current_puuid`, whose match list `listed` is) that has dropped out of that
+/// list. Records of another account, or with no account, are not judged by
+/// this list; dodges (`NotPlayed`) are never unfillable.
+pub fn is_unfillable(record: &MatchRecord, listed: &std::collections::HashSet<i64>, current_puuid: &str) -> bool {
+    if record.result != MatchResult::Unknown || record.detail.is_some() {
+        return false;
+    }
+    match record.game_id {
+        None => true,
+        Some(game_id) => {
+            let mine = !current_puuid.trim().is_empty()
+                && record.puuid.as_deref() == Some(current_puuid);
+            mine && left_match_list(game_id, listed)
+        }
+    }
+}
+
+/// Removes every [`is_unfillable`] record and returns them in file order.
+pub fn take_unfillable(
+    records: &mut Vec<MatchRecord>,
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+) -> Vec<MatchRecord> {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(records)
+        .into_iter()
+        .partition(|r| is_unfillable(r, listed, current_puuid));
+    *records = kept;
+    gone
+}
+
+/// Copies the match-history file to `<backups>/match-history-<stamp>-<reason>.jsonl`
+/// before records are removed from it. Returns the copy's path.
+pub fn backup_records_file(
+    path: &std::path::Path,
+    backups: &std::path::Path,
+    stamp: &str,
+    reason: &str,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(backups).map_err(|e| e.to_string())?;
+    let copy = backups.join(format!("match-history-{stamp}-{reason}.jsonl"));
+    std::fs::copy(path, &copy).map_err(|e| e.to_string())?;
+    Ok(copy)
+}
+
+/// Game ids of the client's recent match-history payload, read from the same
+/// JSON path as [`apply_match_history`]. Malformed payloads list no games.
 pub fn listed_game_ids(list: &serde_json::Value) -> std::collections::HashSet<i64> {
     let games = list
         .get("games")
@@ -787,6 +840,19 @@ mod tests {
         assert_eq!(record.queue_id, Some(2400));
         assert!(!collector.is_open());
         assert!(collector.finish().is_none());
+    }
+
+    #[test]
+    fn test_missing_game_id_only_after_game_start_without_id() {
+        let mut c = MatchCollector::new();
+        assert!(!c.missing_game_id(), "nothing open");
+        c.start("2026-12-21", "12:00:00", Some(2400));
+        assert!(!c.missing_game_id(), "champ select only: a dodge needs no id");
+        c.mark_game_started(None);
+        assert!(c.missing_game_id());
+        c.mark_game_started(Some(42));
+        assert!(!c.missing_game_id());
+        assert_eq!(c.finish().unwrap().game_id, Some(42));
     }
 
     #[test]
@@ -1461,4 +1527,55 @@ mod tests {
         assert!(!left_match_list(400, &std::collections::HashSet::new()), "an empty list proves nothing");
     }
 
+    #[test]
+    fn test_unfillable_records_are_only_dead_unknowns_of_this_account() {
+        // The owner's 2026-12-11/12 Mayhem games: played to the end, but the
+        // client closed (or the app quit) before their result was fetched, and
+        // they later fell out of the client's last 20 games.
+        let listed: std::collections::HashSet<i64> = [472_000_000, 473_000_000].into_iter().collect();
+        let mine = |game_id: Option<i64>, result: MatchResult| MatchRecord {
+            puuid: Some("me".into()),
+            ..sample_record(game_id, result)
+        };
+        assert!(is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "me"));
+        assert!(is_unfillable(&mine(None, MatchResult::Unknown), &listed, "me"), "no id to look up");
+
+        assert!(!is_unfillable(&mine(Some(474_000_000), MatchResult::Unknown), &listed, "me"), "just ended");
+        assert!(!is_unfillable(&mine(Some(472_000_000), MatchResult::Unknown), &listed, "me"), "still listed");
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &Default::default(), "me"));
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Win), &listed, "me"));
+        assert!(!is_unfillable(&mine(None, MatchResult::NotPlayed), &listed, "me"), "a dodge stays");
+        let detailed = MatchRecord { detail: Some(fixture_detail("me")), ..mine(Some(470_901_267), MatchResult::Unknown) };
+        assert!(!is_unfillable(&detailed, &listed, "me"));
+        // Another account's list says nothing about this account's games.
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "alt"));
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, ""));
+        let legacy = sample_record(Some(470_901_267), MatchResult::Unknown);
+        assert!(!is_unfillable(&legacy, &listed, "me"), "no account on the record");
+
+        let mut records = vec![
+            mine(Some(470_000_000), MatchResult::Win),
+            mine(Some(470_901_267), MatchResult::Unknown),
+            mine(None, MatchResult::NotPlayed),
+            mine(Some(471_031_233), MatchResult::Unknown),
+            mine(Some(474_000_000), MatchResult::Unknown),
+        ];
+        let gone = take_unfillable(&mut records, &listed, "me");
+        let ids = |list: &[MatchRecord]| list.iter().map(|r| r.game_id).collect::<Vec<_>>();
+        assert_eq!(ids(&gone), vec![Some(470_901_267), Some(471_031_233)]);
+        assert_eq!(ids(&records), vec![Some(470_000_000), None, Some(474_000_000)]);
+    }
+
+    #[test]
+    fn test_backup_records_file_copies_before_pruning() {
+        let dir = temp_dir("prune-backup");
+        let path = dir.join("match-history.jsonl");
+        let record = sample_record(Some(1), MatchResult::Unknown);
+        append_record(&path, &record, KEEP_RECORDS).unwrap();
+        let copy = backup_records_file(&path, &dir.join("backups"), "20261221-120000", "before-prune").unwrap();
+        assert!(copy.ends_with("backups/match-history-20261221-120000-before-prune.jsonl"));
+        assert_eq!(read_records(&copy), vec![record]);
+        assert!(backup_records_file(&dir.join("missing.jsonl"), &dir.join("backups"), "x", "y").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
