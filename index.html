@@ -8,19 +8,39 @@
 </head>
 <body>
 
+<svg width="0" height="0" class="sprite" aria-hidden="true">
+  <defs>
+    <symbol id="i-logo" viewBox="0 0 20 20"><path d="M10 1.5l7.5 4.3v8.4L10 18.5l-7.5-4.3V5.8z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 6l3.5 2v4L10 14l-3.5-2V8z" fill="currentColor"/></symbol>
+    <symbol id="i-home" viewBox="0 0 20 20"><path d="M3.5 9L10 3.5 16.5 9v7.5h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-hero" viewBox="0 0 20 20"><path d="M4 5h12M4 10h8M4 15h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-log" viewBox="0 0 20 20"><path d="M5 3h10v14H5zM8 7h4M8 10h4M8 13h2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-game" viewBox="0 0 20 20"><path d="M6.5 6.5h7a4 4 0 014 4v.5a3 3 0 01-5.4 1.8L11.5 12h-3l-.6.8A3 3 0 012.5 11v-.5a4 4 0 014-4zM6.5 9v3M5 10.5h3M13.2 9.6h.01M14.8 11.4h.01" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13 13l3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 20 20"><path d="M6 8l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-more" viewBox="0 0 20 20"><circle cx="5" cy="10" r="1.4" fill="currentColor"/><circle cx="10" cy="10" r="1.4" fill="currentColor"/><circle cx="15" cy="10" r="1.4" fill="currentColor"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 20 20"><rect x="4.5" y="9" width="11" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 9V6.8a3 3 0 016 0V9" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 20 20"><path d="M4 7.5h11l-3-3M16 12.5H5l3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-ban" viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5.5 14.5l9-9" stroke="currentColor" stroke-width="1.6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-history" viewBox="0 0 20 20"><path d="M3.5 10a6.5 6.5 0 106.5-6.5A6.5 6.5 0 004.6 6.4M3.5 3.5v3.2h3.2M10 6.5V10l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 20 20"><path d="M6 4v12M3.5 13.5L6 16l2.5-2.5M14 16V4M11.5 6.5L14 4l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-play" viewBox="0 0 20 20"><path d="M7 5l8 5-8 5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
 <div class="window" id="win">
   <header class="titlebar" data-tauri-drag-region>
-    <div class="brand">
-      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 1.5l7.5 4.3v8.4L10 18.5l-7.5-4.3V5.8z"/><path d="M10 6l3.5 2v4L10 14l-3.5-2V8z" fill="currentColor" stroke="none"/></svg>
-      ARAMPILOT
-    </div>
+    <div class="brand"><svg><use href="#i-logo"/></svg>ARAMPilot</div>
     <div class="status">
-      <span class="pill account" id="accountPill" hidden></span>
-      <span class="pill warn" id="lcuPill"><i class="dot"></i><span>等待客戶端...</span></span>
+      <span class="conn warn" id="lcuPill"><i class="dot"></i><span>等待客戶端</span></span>
+      <span class="acct" id="accountPill" hidden></span>
     </div>
     <button type="button" class="tb-theme" id="btnTheme" title="切換深淺色" aria-label="切換深淺色">
-      <svg class="only-dark" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3L6 14M14 6l1.3-1.3"/></svg>
-      <svg class="only-light" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M15.5 12.2A6.5 6.5 0 0 1 7.8 4.5a6.5 6.5 0 1 0 7.7 7.7z"/></svg>
+      <svg class="only-dark" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="3.2"/><path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3L6 14M14 6l1.3-1.3"/></svg>
+      <svg class="only-light" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M15.5 12.2A6 6 0 0 1 7.8 4.5a6 6 0 1 0 7.7 7.7z"/></svg>
     </button>
     <div class="winctl">
       <button id="btnMinimize" title="縮小至系統匣"><svg viewBox="0 0 12 12" stroke="currentColor"><path d="M1 6h10"/></svg></button>
@@ -30,12 +50,13 @@
   </header>
 
   <div class="main">
-    <nav class="sidebar">
-      <div class="nav on" data-go="overview"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M3 9.5L10 3.5l7 6V17H3z"/></svg>總覽</div>
-      <div class="nav" data-go="auto"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 16L15 5M11 4h5v5M4 4l4.5 4.5M11.5 11.5L16 16M13 16h3v-3"/></svg>自動化</div>
-      <div class="nav" data-go="hero"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 5h12M4 10h8M4 15h4"/></svg>英雄</div>
-      <div class="nav" data-go="log"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 3h10v14H5zM8 7h4M8 10h4M8 13h2"/></svg>紀錄</div>
-      <div class="nav" data-go="settings"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="2.8"/><path d="M10 2v2.5M10 15.5V18M2 10h2.5M15.5 10H18M4.3 4.3l1.8 1.8M13.9 13.9l1.8 1.8M4.3 15.7l1.8-1.8M13.9 6.1l1.8-1.8"/></svg>設定</div>
+    <nav class="sidebar" aria-label="主選單">
+      <button type="button" class="nav on" data-go="overview"><svg><use href="#i-home"/></svg>總覽</button>
+      <button type="button" class="nav" data-go="hero"><svg><use href="#i-hero"/></svg>英雄</button>
+      <button type="button" class="nav" data-go="log"><svg><use href="#i-log"/></svg>紀錄</button>
+      <button type="button" class="nav" data-go="game"><svg><use href="#i-game"/></svg>遊戲</button>
+      <div class="nav-gap"></div>
+      <button type="button" class="nav" data-go="settings"><svg><use href="#i-gear"/></svg>設定</button>
     </nav>
 
     <main class="content">
@@ -66,45 +87,38 @@
         <div class="log-line"><span class="t" id="logShortTime"></span><span class="x" id="logShortText"></span><span class="r" id="logShortReason"></span><a class="go" data-go="log" data-log-view="exec">查看完整紀錄 →</a></div>
       </section>
 
-      <!-- 自動化 -->
-      <section class="page" id="p-auto">
+      <!-- 遊戲設定 -->
+      <section class="page" id="p-game">
         <div class="af-head">
-          <h1>自動化</h1>
-          <label class="af-master">總開關 <span class="sw"><input type="checkbox" id="cfgMasterEnabled" checked><i></i></span></label>
+          <h1>遊戲設定</h1>
+          <label class="sw" title="關掉就暫停下面全部的自動化"><input type="checkbox" id="cfgMasterEnabled" checked aria-label="全部自動化"><i></i></label>
+          <button type="button" class="modesw" id="modeScopeBtn" aria-haspopup="menu" aria-expanded="false" title="下面的功能只在這些模式生效"><span class="lab">模式</span><span id="modeScopeText">ARAM、Mayhem</span><svg><use href="#i-chev"/></svg></button>
         </div>
         <div class="af-body" id="autoBody">
-          <div class="af-group">
-            <h2 class="af-glabel">組隊</h2>
+          <div class="af-group" id="auto-queue-group">
+            <h2 class="af-glabel">配對</h2>
             <div class="af-card">
               <div class="af-feat" id="auto-invite">
                 <div class="af-fhead" data-toggle>
                   <span class="af-ftitle" id="t-invite">自動接受組隊邀請</span>
                   <span class="af-sum" data-sum="invite"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoAcceptInvites" aria-labelledby="t-invite"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-invite" aria-label="自動接受組隊邀請 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-invite" aria-label="自動接受組隊邀請 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-invite" hidden>
                   <div class="af-prow"><span class="af-plab">接受來自</span><button type="button" class="af-link" data-sheet="invites"><span id="inviteSummary" data-sum="invite"></span></button></div>
                 </div>
               </div>
-            </div>
-          </div>
-
-          <div class="af-scope chk" id="cfgModeScope" role="group" aria-label="模式"><button type="button" data-v="aram">ARAM</button><button type="button" data-v="mayhem">Mayhem</button><button type="button" data-v="normal">一般</button><button type="button" data-v="arena">競技場</button><button type="button" data-v="other">其他</button><button type="button" data-v="ranked">積分</button></div>
-
-          <div class="af-group" id="auto-before">
-            <h2 class="af-glabel">配對前</h2>
-            <div class="af-card">
               <div class="af-feat" id="auto-accept">
                 <div class="af-fhead" data-toggle>
                   <span class="af-ftitle" id="t-accept">自動接受對戰</span>
                   <span class="af-sum" data-sum="accept"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoAccept" checked aria-labelledby="t-accept"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-accept" aria-label="自動接受對戰 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-accept" aria-label="自動接受對戰 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-accept" hidden>
-                  <div class="af-prow"><span class="af-plab">延遲</span><span class="stepper" id="cfgAcceptDelay" data-label="延遲" data-min="0" data-max="10" data-step="0.1" data-dp="1" data-unit="秒" data-value="2"></span></div>
-                  <div class="af-prow"><span class="af-plab">接受時提醒</span><span class="seg af-seg" data-seg id="cfgAcceptNotify" aria-label="接受時提醒"><button type="button" data-v="mute">靜音</button><button type="button" class="on" data-v="sound">提示音</button><button type="button" data-v="notification">系統通知</button></span></div>
+                  <div class="af-prow"><span class="af-plab">延遲</span><span class="stepper" id="cfgAcceptDelay" data-label="延遲" data-min="0" data-max="11" data-step="0.1" data-dp="1" data-unit="秒" data-value="2"></span></div>
+                  <div class="af-prow"><span class="af-plab">接受時</span><span class="seg af-seg" data-seg id="cfgAcceptNotify" aria-label="接受時"><button type="button" data-v="mute">靜音</button><button type="button" class="on" data-v="sound">提示音</button><button type="button" data-v="notification">系統通知</button></span></div>
                 </div>
               </div>
               <div class="af-feat" id="auto-minimize">
@@ -126,7 +140,7 @@
                   <span class="af-ftitle" id="t-spells">召喚師技能</span>
                   <span class="af-sum" data-sum="spells"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoSpells" checked aria-labelledby="t-spells"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-spells" aria-label="召喚師技能 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-spells" aria-label="召喚師技能 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-spells" hidden>
                   <div class="af-prow"><span class="af-plab">閃現鍵位</span><span class="seg af-seg af-seg-2" data-seg id="cfgPrimarySpellKey" aria-label="閃現鍵位"><button type="button" class="on" data-v="D">D</button><button type="button" data-v="F">F</button></span></div>
@@ -140,12 +154,12 @@
                   <span class="af-ftitle" id="t-card">開局選卡</span>
                   <span class="af-sum" data-sum="card"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoCard" checked aria-labelledby="t-card"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-card" aria-label="開局選卡 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-card" aria-label="開局選卡 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-card" hidden>
-                  <div class="af-prow"><span class="af-plab">策略</span><span class="seg af-seg" data-seg id="cardStrategy" aria-label="策略"><button type="button" class="on" data-v="highest_score">最高分</button><button type="button" data-v="only_top_tiers">本命 / 愛角</button></span></div>
+                  <div class="af-prow"><span class="af-plab">策略</span><span class="seg af-seg" data-seg id="cardStrategy" aria-label="策略"><button type="button" class="on" data-v="highest_score">最高分</button><button type="button" data-v="only_top_tiers">本命／愛角</button></span></div>
                   <div class="af-prow"><span class="af-plab">執行</span><span class="seg af-seg" data-seg id="cardExec" aria-label="執行"><button type="button" class="on" data-v="suggest">只建議</button><button type="button" data-v="auto">自動選</button></span></div>
-                  <div class="af-prow" data-when="cardExec:auto"><span class="af-plab">等待</span><span class="stepper" id="cfgCardDelay" data-label="等待" data-min="0" data-max="30" data-step="0.1" data-dp="1" data-unit="秒" data-value="1.5"></span></div>
+                  <div class="af-prow" data-when="cardExec:auto"><span class="af-plab">自動選前等待</span><span class="stepper" id="cfgCardDelay" data-label="自動選前等待" data-min="0" data-max="60" data-step="0.1" data-dp="1" data-unit="秒" data-value="1.5"></span></div>
                 </div>
               </div>
               <div class="af-feat" id="auto-bench">
@@ -153,12 +167,20 @@
                   <span class="af-ftitle" id="t-bench">板凳換角</span>
                   <span class="af-sum" data-sum="bench"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoBench" checked aria-labelledby="t-bench"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-bench" aria-label="板凳換角 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-bench" aria-label="板凳換角 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-bench" hidden>
-                  <div class="af-prow"><span class="af-plab">分差門檻</span><span class="stepper" id="cfgBenchDiff" data-label="分差門檻" data-min="0" data-max="40" data-step="1" data-unit="分" data-value="10"></span></div>
+                  <div class="af-prow"><span class="af-plab">分差門檻</span><span class="stepper" id="cfgBenchDiff" data-label="分差門檻" data-min="0" data-max="90" data-step="1" data-unit="分" data-value="10"></span></div>
                   <div class="af-prow"><span class="af-plab" id="l-lockStop">鎖定的英雄不換出</span><label class="sw"><input type="checkbox" checked id="cfgLockStopBench" aria-labelledby="l-lockStop"><i></i></label></div>
                   <div class="af-prow"><span class="af-plab">執行</span><span class="seg af-seg" data-seg id="benchExec" aria-label="執行"><button type="button" class="on" data-v="suggest">只建議</button><button type="button" data-v="auto">自動換</button></span></div>
+                  <div class="af-adv">
+                    <button type="button" class="af-adv-t" aria-expanded="false" aria-controls="adv-bench">進階<svg><use href="#i-chev"/></svg></button>
+                    <div id="adv-bench" hidden>
+                      <div class="af-prow"><span class="af-plab">手動搶角間隔</span><span class="stepper" id="cfgManualSnipeMs" data-label="手動搶角間隔" data-min="50" data-max="1000" data-step="10" data-unit="ms" data-value="120"></span></div>
+                      <div class="af-prow"><span class="af-plab">自動搶角重試間隔</span><span class="stepper" id="cfgBenchRetryInterval" data-label="自動搶角重試間隔" data-min="50" data-max="1000" data-step="10" data-unit="ms" data-value="80"></span></div>
+                      <div class="af-prow"><span class="af-plab">選角最後幾秒停止搶角</span><span class="stepper" id="cfgStopBenchRemaining" data-label="選角最後幾秒停止搶角" data-min="0" data-max="90" data-step="1" data-unit="秒" data-value="5"></span></div>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="af-feat" id="auto-trade">
@@ -166,12 +188,24 @@
                   <span class="af-ftitle" id="t-trade">隊友換角</span>
                   <span class="af-sum" data-sum="trade"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoTrade" checked aria-labelledby="t-trade"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-trade" aria-label="隊友換角 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-trade" aria-label="隊友換角 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-trade" hidden>
-                  <div class="af-prow"><span class="af-plab">接受分差</span><span class="stepper" id="thAccept" data-label="接受分差" data-min="0" data-max="40" data-step="1" data-unit="分" data-value="10"></span></div>
+                  <div class="af-prow"><span class="af-plab">接受分差</span><span class="stepper" id="thAccept" data-label="接受分差" data-min="0" data-max="90" data-step="1" data-unit="分" data-value="10"></span></div>
                   <div class="af-prow"><span class="af-plab">絕不換出</span><span class="seg af-seg" data-seg id="rejTier" aria-label="絕不換出"><button type="button" class="on" data-v="本命">本命</button><button type="button" data-v="本命愛角">本命或愛角</button><button type="button" data-v="">不限</button></span></div>
-                  <div class="af-prow"><span class="af-plab">好友發起時</span><span class="seg af-seg" data-seg id="friendTradePolicy" aria-label="好友發起時"><button type="button" class="on" data-v="manual">手動</button><button type="button" data-v="auto_accept">同意</button><button type="button" data-v="same_as_stranger">同路人規則</button></span></div>
+                  <div class="af-prow"><span class="af-plab">好友發起時</span><span class="seg af-seg" data-seg id="friendTradePolicy" aria-label="好友發起時"><button type="button" class="on" data-v="manual">手動</button><button type="button" data-v="auto_accept">同意</button><button type="button" data-v="same_as_stranger">照一般規則</button></span></div>
+                  <div class="af-adv">
+                    <button type="button" class="af-adv-t" aria-expanded="false" aria-controls="adv-trade">試算<svg><use href="#i-chev"/></svg></button>
+                    <div id="adv-trade" hidden>
+                      <div class="sim">
+                        <select class="input" id="simMine" aria-label="我手上的英雄"></select>
+                        <span class="arrow">換成</span>
+                        <select class="input" id="simOffer" aria-label="隊友要跟我換的英雄"></select>
+                        <span class="seg" id="simWho" aria-label="隊友身分"><button type="button" class="on" data-v="stranger">路人</button><button type="button" data-v="friend">好友</button></span>
+                      </div>
+                      <div class="verdict" id="verdict"></div>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="af-feat" id="auto-chat">
@@ -179,11 +213,12 @@
                   <span class="af-ftitle" id="t-chat">換角後發話</span>
                   <span class="af-sum" data-sum="chat"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoChat" checked aria-labelledby="t-chat"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-chat" aria-label="換角後發話 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-chat" aria-label="換角後發話 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-chat" hidden>
                   <div class="af-prow"><span class="af-plab" id="l-chatAccept">我同意隊友時</span><label class="sw"><input type="checkbox" checked id="cfgChatOnAccept" aria-labelledby="l-chatAccept"><i></i></label></div>
                   <div class="af-prow"><span class="af-plab" id="l-chatMine">隊友同意我時</span><label class="sw"><input type="checkbox" checked id="cfgChatOnMine" aria-labelledby="l-chatMine"><i></i></label></div>
+                  <div class="af-prow"><span class="af-plab">發話前等待</span><span class="stepper" id="cfgChatDelay" data-label="發話前等待" data-min="0" data-max="30" data-step="0.1" data-dp="1" data-unit="秒" data-value="1"></span></div>
                   <div class="af-prow"><span class="af-plab">語句</span><button type="button" class="af-link" data-sheet="msgs"><span id="msgCount" data-sum="chat"></span></button></div>
                 </div>
               </div>
@@ -198,11 +233,13 @@
                   <span class="af-ftitle" id="t-ff">投降提醒</span>
                   <span class="af-sum" data-sum="ff"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoFf" aria-labelledby="t-ff"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-ff" aria-label="投降提醒 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-ff" aria-label="投降提醒 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-ff" hidden>
-                  <div class="af-prow"><span class="af-plab">提醒時間</span><span class="stepper" id="cfgFfTime" data-label="提醒時間" data-time="1" data-min="0" data-max="3600" data-step="15" data-value="480"></span></div>
-                  <div class="af-prow"><span class="af-plab" id="l-ffSound">提示音</span><label class="sw"><input type="checkbox" checked id="cfgFfSound" aria-labelledby="l-ffSound"><i></i></label></div>
+                  <div class="af-prow"><span class="af-plab">提醒時間</span><span class="stepper" id="cfgFfTime" data-label="提醒時間" data-time="1" data-min="0" data-max="3600" data-step="5" data-kstep="1" data-value="480"></span></div>
+                  <div class="af-prow"><span class="af-plab">提示音</span><button type="button" class="btn" id="btnFfPreview"><svg><use href="#i-play"/></svg>試聽</button></div>
+                  <div class="af-prow"><span class="af-plab" id="l-ffKillGate">只在落後時響</span><label class="sw"><input type="checkbox" id="cfgFfKillGate" aria-labelledby="l-ffKillGate"><i></i></label></div>
+                  <div class="af-prow" data-when="cfgFfKillGate"><span class="af-plab">落後幾殺以上</span><span class="stepper" id="cfgFfKillDiff" data-label="落後幾殺以上" data-min="1" data-max="30" data-step="1" data-unit="殺" data-value="5"></span></div>
                 </div>
               </div>
             </div>
@@ -232,7 +269,7 @@
                   <span class="af-ftitle" id="t-queue">房主自動開始配對</span>
                   <span class="af-sum" data-sum="queue"></span>
                   <label class="sw"><input type="checkbox" id="cfgAutoStartQueue" aria-labelledby="t-queue"><i></i></label>
-                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-queue" aria-label="房主自動開始配對 參數"></button>
+                  <button type="button" class="af-chev" aria-expanded="false" aria-controls="pp-queue" aria-label="房主自動開始配對 參數"><svg><use href="#i-chev"/></svg></button>
                 </div>
                 <div class="af-params" id="pp-queue" hidden>
                   <div class="af-prow"><span class="af-plab" id="l-queueSolo">單排也自動配對</span><label class="sw"><input type="checkbox" id="cfgAutoQueueSolo" aria-labelledby="l-queueSolo"><i></i></label></div>
@@ -299,15 +336,6 @@
             <button class="btn" id="btnSortUnranked">未分類排序</button>
             <button class="btn" id="btnResetTiers" title="將目前模式的所有英雄重置回未分類">重置</button>
           </div>
-          <details class="hero-sim">
-            <summary class="btn">換角規則試算</summary>
-            <div class="sim sim3">
-              <div><label for="simMine">我手上的英雄</label><select class="input" id="simMine"></select></div>
-              <div><label for="simOffer">隊友要跟我換的英雄</label><select class="input" id="simOffer"></select></div>
-              <div><label for="simIsFriend">隊友身分</label><select class="input" id="simIsFriend"><option value="0">一般路人隊友</option><option value="1">組排隊友／好友</option></select></div>
-            </div>
-            <div class="verdict" id="verdict"></div>
-          </details>
           <div id="tiers"></div>
         </div>
 
@@ -443,116 +471,110 @@
       <!-- 設定 -->
       <section class="page" id="p-settings">
         <div class="page-head"><h1>設定</h1></div>
-
-        <div class="card">
-          <div class="card-head"><h3>召喚師技能</h3><button class="btn" type="button" data-go="auto" data-auto-target="auto-spells">前往自動化</button></div>
-        </div>
-
-        <div class="card" id="advancedTiming">
-          <div class="card-head"><h3>進階時序</h3></div>
-          <div class="set-row"><span class="set-lab">手動搶角間隔</span><span class="stepper" id="cfgManualSnipeMs" data-label="手動搶角間隔" data-min="80" data-max="500" data-step="10" data-unit="ms" data-value="120"></span></div>
-          <div class="set-row"><span class="set-lab">自動搶角重試間隔</span><span class="stepper" id="cfgBenchRetryInterval" data-label="自動搶角重試間隔" data-min="50" data-max="500" data-step="10" data-unit="ms" data-value="80"></span></div>
-          <div class="set-row"><span class="set-lab">選角最後幾秒停止搶角</span><span class="stepper" id="cfgStopBenchRemaining" data-label="選角最後幾秒停止搶角" data-min="0" data-max="60" data-step="1" data-unit="秒" data-value="5"></span></div>
-          <div class="set-row"><span class="set-lab">換角後發話等待</span><span class="stepper" id="cfgChatDelay" data-label="換角後發話等待" data-min="0" data-max="10" data-step="0.5" data-dp="1" data-unit="秒" data-value="1"></span></div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>外觀</h3></div>
-          <div class="set-row">
-            <span class="set-lab">主題</span>
-            <span class="seg" data-seg id="cfgTheme" aria-label="主題"><button type="button" class="on" data-v="dark">深色</button><button type="button" data-v="light">淺色</button><button type="button" data-v="system">跟隨系統</button></span>
-          </div>
-          <div class="set-row" style="padding-top:2px">
-            <span class="set-lab">強調色</span>
-            <span class="swatches" id="accentPicker" role="group" aria-label="強調色">
-              <button type="button" class="swatch" data-accent="ivory" title="素色" aria-label="素色"></button>
-              <button type="button" class="swatch" data-accent="crimson" title="緋紅" aria-label="緋紅"></button>
-              <button type="button" class="swatch" data-accent="amber" title="琥珀" aria-label="琥珀"></button>
-              <button type="button" class="swatch" data-accent="emerald" title="翡翠" aria-label="翡翠"></button>
-              <button type="button" class="swatch" data-accent="violet" title="暮紫" aria-label="暮紫"></button>
-            </span>
-          </div>
-          <div class="set-row">
-            <span class="set-lab">顯示比例</span>
-            <select class="input" id="cfgUiScale" style="width:96px"><option value="80">80%</option><option value="90">90%</option><option value="100" selected>100%</option><option value="110">110%</option><option value="120">120%</option><option value="130">130%</option><option value="140">140%</option><option value="150">150%</option><option value="160">160%</option><option value="170">170%</option><option value="180">180%</option><option value="190">190%</option><option value="200">200%</option></select>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>行為</h3></div>
-          <div class="set-row">
-            <span class="set-lab">關閉視窗時縮到系統匣</span>
-            <label class="sw"><input type="checkbox" checked id="cfgCloseToTray"><i></i></label>
-          </div>
-          <div class="set-row">
-            <span class="set-lab">開機自動啟動</span>
-            <label class="sw"><input type="checkbox" id="cfgAutoStart"><i></i></label>
-          </div>
-          <div class="set-row">
-            <span class="set-lab">LoL 客戶端關閉時的行為</span>
-            <span class="seg" data-seg id="cfgClientCloseAction"><button class="on" data-v="wait">持續等待重新連線</button><button data-v="exit">隨客戶端一同關閉</button></span>
-          </div>
-          <div class="set-row">
-            <span class="set-lab">匯出 / 匯入偏好設定檔</span>
-            <div style="display:flex;gap:6px"><button class="btn" id="btnExportJson">匯出 JSON</button><button class="btn" id="btnImportJson">匯入 JSON</button><input type="file" id="importFile" accept="application/json,.json" hidden></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>連線狀態</h3><button class="btn" id="btnHealthRefresh">重新整理</button></div>
-          <div id="healthBody"><div class="card-desc">讀取中...</div></div>
-          <div class="set-row">
-            <span class="set-lab">回報問題用的診斷資料</span>
-            <button class="btn" id="btnExportDiag" title="版本、連線紀錄、最近 2000 行執行紀錄與設定；帳號與好友名稱會遮罩，不會上傳">匯出診斷資料</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>資料與備份</h3></div>
-          <div class="set-row">
-            <span class="set-lab">資料夾</span>
-            <div class="data-dir"><code id="dataDirPath">—</code><button class="btn" id="btnOpenDataDir">開啟</button></div>
-          </div>
-          <div class="set-row">
-            <span class="set-lab" id="l-dailyBackup">每日自動備份</span>
-            <label class="sw"><input type="checkbox" checked id="cfgDailyBackup" aria-labelledby="l-dailyBackup"><i></i></label>
-          </div>
-          <div class="set-row set-row-top">
-            <span class="set-lab">設定備份</span>
-            <div class="data-dir">
-              <button class="btn" id="btnBackupNow">立即備份</button>
-              <button class="btn" id="btnOpenBackupDir">開啟備份資料夾</button>
+        <div class="set-groups">
+          <section class="set-group">
+            <h2>外觀</h2>
+            <div class="gbox">
+              <div class="set-row">
+                <span class="set-lab">主題</span>
+                <span class="seg" data-seg id="cfgTheme" aria-label="主題"><button type="button" class="on" data-v="dark">深色</button><button type="button" data-v="light">淺色</button><button type="button" data-v="system">跟隨系統</button></span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">強調色</span>
+                <span class="swatches" id="accentPicker" role="group" aria-label="強調色">
+                  <button type="button" class="swatch" data-accent="ivory" title="素色" aria-label="素色"></button>
+                  <button type="button" class="swatch" data-accent="crimson" title="緋紅" aria-label="緋紅"></button>
+                  <button type="button" class="swatch" data-accent="amber" title="琥珀" aria-label="琥珀"></button>
+                  <button type="button" class="swatch" data-accent="emerald" title="翡翠" aria-label="翡翠"></button>
+                  <button type="button" class="swatch" data-accent="violet" title="暮紫" aria-label="暮紫"></button>
+                </span>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">顯示比例</span>
+                <select class="input" id="cfgUiScale" aria-label="顯示比例"><option value="80">80%</option><option value="90">90%</option><option value="100" selected>100%</option><option value="110">110%</option><option value="120">120%</option><option value="130">130%</option><option value="140">140%</option><option value="150">150%</option><option value="160">160%</option><option value="170">170%</option><option value="180">180%</option><option value="190">190%</option><option value="200">200%</option></select>
+              </div>
             </div>
-          </div>
-          <div class="backup-list" id="backupList"><div class="card-desc">讀取中...</div></div>
-        </div>
+          </section>
 
-        <div class="card">
-          <div class="card-head"><h3>版本與更新</h3></div>
-          <div class="set-row">
-            <span class="set-lab">目前版本</span>
-            <span id="appVersionText" style="color:var(--muted)">v—</span>
-          </div>
-          <div class="set-row">
-            <span class="update-status" id="updateStatusText">尚未檢查更新</span>
-            <button class="btn" id="btnCheckUpdate">檢查更新</button>
-          </div>
-          <div class="set-row">
-            <span class="set-lab">接收測試版（Pre-release）更新</span>
-            <label class="sw"><input type="checkbox" id="cfgUpdatePrerelease"><i></i></label>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head"><h3>自訂房測試</h3></div>
-          <div class="card-desc">開一間只有你的自訂大亂鬥，試跑選角自動化，不會進入遊戲。按「開始」前先離開排隊大廳，回到用戶端首頁；在排隊大廳或正式對戰中按下會被拒絕，避免誤排進正式對戰。</div>
-          <div class="set-row" style="padding-top:2px">
-            <span class="set-lab">試跑選角</span>
-            <div style="display:flex;gap:6px">
-              <button class="btn" id="btnDevStartTest" title="建立 1 人自訂大亂鬥並開始選角">▶ 開始</button>
-              <button class="btn" id="btnDevQuitTest" title="退出自訂房的選角，回到自訂大廳（不進遊戲）">⏹ 退出選角</button>
+          <section class="set-group">
+            <h2>視窗</h2>
+            <div class="gbox">
+              <div class="set-row">
+                <span class="set-lab" id="l-closeToTray">關閉視窗時縮到系統匣</span>
+                <label class="sw"><input type="checkbox" checked id="cfgCloseToTray" aria-labelledby="l-closeToTray"><i></i></label>
+              </div>
+              <div class="set-row">
+                <span class="set-lab" id="l-autoStart">開機時啟動</span>
+                <label class="sw"><input type="checkbox" id="cfgAutoStart" aria-labelledby="l-autoStart"><i></i></label>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">LoL 關閉後</span>
+                <span class="seg" data-seg id="cfgClientCloseAction" aria-label="LoL 關閉後"><button type="button" class="on" data-v="wait">繼續等待</button><button type="button" data-v="exit">一起關閉</button></span>
+              </div>
             </div>
-          </div>
+          </section>
+
+          <section class="set-group">
+            <h2>資料</h2>
+            <div class="gbox">
+              <div class="set-row">
+                <span class="set-lab">資料夾</span>
+                <div class="data-dir"><code id="dataDirPath">—</code><button type="button" class="btn" id="btnOpenDataDir">開啟</button></div>
+              </div>
+              <div class="set-row">
+                <span class="set-lab" id="l-dailyBackup">每日自動備份</span>
+                <label class="sw"><input type="checkbox" checked id="cfgDailyBackup" aria-labelledby="l-dailyBackup"><i></i></label>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">設定備份</span>
+                <div class="btns">
+                  <button type="button" class="btn" id="btnBackupNow">立即備份</button>
+                  <button type="button" class="btn" id="btnOpenBackupDir">開啟資料夾</button>
+                </div>
+              </div>
+              <div class="backup-list" id="backupList"><div class="card-desc">讀取中...</div></div>
+              <div class="set-row">
+                <span class="set-lab">設定檔</span>
+                <div class="btns"><button type="button" class="btn" id="btnExportJson">匯出</button><button type="button" class="btn" id="btnImportJson">匯入</button><input type="file" id="importFile" accept="application/json,.json" hidden></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="set-group">
+            <h2>更新</h2>
+            <div class="gbox">
+              <div class="set-row">
+                <span class="set-lab"><span id="appVersionText">v—</span><small class="update-status" id="updateStatusText">尚未檢查更新</small></span>
+                <button type="button" class="btn" id="btnCheckUpdate">檢查更新</button>
+              </div>
+              <div class="set-row">
+                <span class="set-lab" id="l-prerelease">接收測試版</span>
+                <label class="sw"><input type="checkbox" id="cfgUpdatePrerelease" aria-labelledby="l-prerelease"><i></i></label>
+              </div>
+            </div>
+          </section>
+
+          <section class="set-group">
+            <h2>疑難排解</h2>
+            <div class="gbox">
+              <div class="set-row set-row-top">
+                <span class="set-lab">連線狀態</span>
+                <button type="button" class="btn" id="btnHealthRefresh">重新整理</button>
+              </div>
+              <div class="health-body" id="healthBody"><div class="card-desc">讀取中...</div></div>
+              <div class="set-row">
+                <span class="set-lab">診斷資料</span>
+                <button type="button" class="btn" id="btnExportDiag" title="版本、連線紀錄、最近 2000 行執行紀錄與設定；帳號與好友名稱會遮罩，不會上傳">匯出</button>
+              </div>
+              <div class="set-row">
+                <span class="set-lab">自訂房試跑選角<small>先離開排隊大廳</small></span>
+                <div class="btns">
+                  <button type="button" class="btn" id="btnDevStartTest" title="建立 1 人自訂大亂鬥並開始選角，不會進入遊戲">開始</button>
+                  <button type="button" class="btn" id="btnDevQuitTest" title="退出自訂房的選角，回到自訂大廳">退出選角</button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
 

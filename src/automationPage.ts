@@ -1,10 +1,12 @@
-// Automation page: one feature list with a value summary per row, a chevron
-// that expands one row's parameters at a time, and a side sheet for the
+// Game settings page: features grouped by the match timeline (queue, champ
+// select, in game, after the game), a value summary per row, a chevron that
+// expands one row's parameters at a time, and a side sheet for the
 // collections (friends, remembered spells, chat lines).
 
 import type { ModeSettings } from "./types";
 import { normalizeModeSettings, toggleScopeMode, type ModeScopeState } from "./modeSettings";
 import { formatClock } from "./formControls";
+import { toggleMenu, updateMenu, type MenuEntry } from "./menu";
 
 export type AutomationMode = "aram" | "mayhem";
 
@@ -23,8 +25,8 @@ export function keepMinimizedFromConfig(afterAccept?: boolean, inChampSelect?: b
 /* ---------- Summaries (pure) ---------- */
 
 const NOTIFY_LABEL: Record<string, string> = { mute: "靜音", sound: "提示音", notification: "系統通知" };
-const STRATEGY_LABEL: Record<string, string> = { highest_score: "最高分", only_top_tiers: "本命 / 愛角" };
-const FRIEND_LABEL: Record<string, string> = { manual: "好友手動", auto_accept: "好友同意", same_as_stranger: "好友同路人規則" };
+const STRATEGY_LABEL: Record<string, string> = { highest_score: "最高分", only_top_tiers: "本命／愛角" };
+const FRIEND_LABEL: Record<string, string> = { manual: "好友手動", auto_accept: "好友同意", same_as_stranger: "好友照一般規則" };
 
 const trimNumber = (v: number, dp = 1) => String(Math.round(v * 10 ** dp) / 10 ** dp);
 
@@ -43,7 +45,8 @@ export interface SummaryInput {
   friendPolicy: string;
   chatCount: number;
   ffSeconds: number;
-  ffSound: boolean;
+  /** Kills behind before the reminder rings; 0 rings regardless. */
+  ffKillGate: number;
   queueSolo: boolean;
 }
 
@@ -60,7 +63,7 @@ export function featureSummaries(v: SummaryInput): Record<string, string> {
     bench: `${v.benchDiff} 分 · ${v.benchAuto ? "自動換" : "只建議"}`,
     trade: `${v.tradeDiff} 分 · ${FRIEND_LABEL[v.friendPolicy] ?? FRIEND_LABEL.manual}`,
     chat: `${v.chatCount} 則`,
-    ff: `${formatClock(v.ffSeconds)} · ${v.ffSound ? "提示音" : "無提示"}`,
+    ff: `${formatClock(v.ffSeconds)} · ${v.ffKillGate > 0 ? `落後 ${v.ffKillGate} 殺以上` : "提示音"}`,
     queue: v.queueSolo ? "組排與單排" : "僅組排",
   };
 }
@@ -115,7 +118,16 @@ export function splitValueLines(
   return lines;
 }
 
-/* ---------- Mode chips ---------- */
+/* ---------- Mode menu ---------- */
+
+export const MODE_LABELS: Record<string, string> = {
+  aram: "ARAM", mayhem: "Mayhem", normal: "一般", arena: "競技場", other: "其他", ranked: "積分",
+};
+
+/** Header text of the mode button: the chosen modes in menu order, or 無. */
+export function modeScopeLabel(scope: string[]): string {
+  return Object.keys(MODE_LABELS).filter((m) => scope.includes(m)).map((m) => MODE_LABELS[m]).join("、") || "無";
+}
 
 let scopeState: ModeScopeState = { mode_scope: ["aram", "mayhem"], feature_mode_overrides: {} };
 
@@ -134,11 +146,22 @@ export function applyModeScopeToUI(state: ModeScopeState) {
 }
 
 function renderModeScope() {
-  document.querySelectorAll<HTMLElement>("#cfgModeScope button").forEach((button) => {
-    const on = scopeState.mode_scope.includes(button.dataset.v ?? "");
-    button.classList.toggle("on", on);
-    button.setAttribute("aria-pressed", String(on));
-  });
+  const text = document.getElementById("modeScopeText");
+  if (text) text.textContent = modeScopeLabel(scopeState.mode_scope);
+}
+
+function modeMenuEntries(onChange: () => void): MenuEntry[] {
+  return Object.entries(MODE_LABELS).map(([mode, label]) => ({
+    label,
+    checked: scopeState.mode_scope.includes(mode),
+    keepOpen: true,
+    onSelect: () => {
+      scopeState = toggleScopeMode(scopeState, mode);
+      renderModeScope();
+      updateMenu(modeMenuEntries(onChange));
+      onChange();
+    },
+  }));
 }
 
 /* ---------- Rows, summaries and sheets ---------- */
@@ -150,7 +173,7 @@ let summaryInput: () => SummaryInput = () => {
 
 function setOpen(id: string | null) {
   openFeature = id;
-  document.querySelectorAll<HTMLElement>("#p-auto .af-feat").forEach((feat) => {
+  document.querySelectorAll<HTMLElement>("#p-game .af-feat").forEach((feat) => {
     const chev = feat.querySelector<HTMLElement>(".af-chev");
     const params = feat.querySelector<HTMLElement>(".af-params");
     if (!chev || !params) return;
@@ -171,7 +194,7 @@ function checked(id: string): boolean {
 
 /** Repaint everything derived from the controls: summaries, off rows, conditional rows, master dim. */
 export function refreshAutomationPage() {
-  const page = document.getElementById("p-auto");
+  const page = document.getElementById("p-game");
   if (!page) return;
   const sums = featureSummaries(summaryInput());
   page.querySelectorAll<HTMLElement>("[data-sum]").forEach((el) => {
@@ -233,21 +256,27 @@ function trapSheetTab(e: KeyboardEvent, sheet: HTMLElement) {
 
 /**
  * Wire the page. `input` reads the current control values for the summaries;
- * `onChange` saves. Returns `enterAutomation(id?)`, which collapses every row
- * or, given a feature id, opens that row and scrolls it into view.
+ * `onChange` saves. Returns `enterAutomation()`, which closes the sheet and
+ * collapses every row.
  */
 export function initAutomationPage(input: () => SummaryInput, onChange: () => void) {
   summaryInput = input;
-  const page = document.getElementById("p-auto");
+  const page = document.getElementById("p-game");
   if (!page) return () => {};
 
   page.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-    const chip = target.closest<HTMLButtonElement>("#cfgModeScope button[data-v]");
-    if (chip) {
-      scopeState = toggleScopeMode(scopeState, chip.dataset.v ?? "");
-      renderModeScope();
-      onChange();
+    const modeBtn = target.closest<HTMLButtonElement>("#modeScopeBtn");
+    if (modeBtn) {
+      toggleMenu(modeBtn, () => modeMenuEntries(onChange), { alignEnd: true, label: "生效模式" });
+      return;
+    }
+    const adv = target.closest<HTMLButtonElement>(".af-adv-t");
+    if (adv) {
+      const body = document.getElementById(adv.getAttribute("aria-controls") ?? "");
+      const open = adv.getAttribute("aria-expanded") !== "true";
+      adv.setAttribute("aria-expanded", String(open));
+      if (body) body.hidden = !open;
       return;
     }
     const sheetLink = target.closest<HTMLElement>("[data-sheet]");
@@ -275,14 +304,11 @@ export function initAutomationPage(input: () => SummaryInput, onChange: () => vo
     }
   });
   for (const type of ["change", "click", "input"]) page.addEventListener(type, () => refreshAutomationPage());
-  document.getElementById("advancedTiming")?.addEventListener("change", () => refreshAutomationPage());
   // The first paint waits for main.ts to load the config (applyConfigToUI).
   renderModeScope();
 
-  return (id?: string) => {
+  return () => {
     closeAutomationSheet();
-    const target = id ? document.getElementById(id) : null;
-    setOpen(target?.classList.contains("af-feat") ? target.id : null);
-    if (target) target.scrollIntoView({ block: "center" });
+    setOpen(null);
   };
 }

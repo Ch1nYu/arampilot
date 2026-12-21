@@ -26,14 +26,8 @@ import {
 import { state } from "./state";
 import { initConfigTransfer } from "./configTransfer";
 import { currentAccent, initTheme, onThemeChange, setAccent, setThemePref, themePref, toggleTheme } from "./theme";
-import {
-  fillTradeOptions,
-  initPriorityToolbar,
-  initTierBoard,
-  initTradeSim,
-  renderTiers,
-  renderTradeSim,
-} from "./heroPage";
+import { initPriorityToolbar, initTierBoard, renderTiers } from "./heroPage";
+import { fillTradeOptions, initTradeSim, renderTradeSim } from "./tradeSim";
 import {
   eloMap,
   initBattle,
@@ -167,8 +161,8 @@ document.addEventListener("click", (e) => {
   const g = (e.target as HTMLElement).closest("[data-go]") as HTMLElement | null;
   if (!g?.dataset.go) return;
   go(g.dataset.go);
-  if (g.dataset.go === "auto") {
-    enterAutomation(g.dataset.autoTarget);
+  if (g.dataset.go === "game") {
+    enterAutomation();
     void askUpgradeChoices();
   }
 });
@@ -197,20 +191,27 @@ const enterAutomation = initAutomationPage(() => {
     friendPolicy: activeSegValue("friendTradePolicy") || "manual",
     chatCount: chatMessages.length,
     ffSeconds: stepperValue("cfgFfTime", 480),
-    ffSound: checkboxValue("cfgFfSound", true),
+    ffKillGate: ffKillThresholdFromUI(),
     queueSolo: checkboxValue("cfgAutoQueueSolo", false),
   };
 }, debouncedSaveConfig);
 
 // Every switch on the page saves; steppers and segmented buttons save through initFormControls.
-for (const id of ["p-auto", "advancedTiming"]) {
-  document.getElementById(id)?.addEventListener("change", (e) => {
-    const t = e.target as HTMLElement;
-    if (t instanceof HTMLInputElement && t.id === "cfgKeepMinimized") {
-      loadedMinimizeFlags = { accept: t.checked, champSelect: t.checked };
-    }
-    if (t instanceof HTMLInputElement && t.type === "checkbox" && t.id !== "cfgMasterEnabled") debouncedSaveConfig();
-  });
+document.getElementById("p-game")?.addEventListener("change", (e) => {
+  const t = e.target as HTMLElement;
+  if (t instanceof HTMLInputElement && t.id === "cfgKeepMinimized") {
+    loadedMinimizeFlags = { accept: t.checked, champSelect: t.checked };
+  }
+  if (t instanceof HTMLInputElement && t.type === "checkbox" && t.id !== "cfgMasterEnabled") debouncedSaveConfig();
+});
+// The reminder plays the backend's native sound; this is the same call.
+document.getElementById("btnFfPreview")?.addEventListener("click", () => {
+  invoke("play_alert_sound").catch((err) => addLog("err", "試聽失敗", String(err)));
+});
+
+/** Kills behind before the reminder rings; 0 when the gate is off. */
+function ffKillThresholdFromUI(): number {
+  return checkboxValue("cfgFfKillGate", false) ? stepperValue("cfgFfKillDiff", 5) : 0;
 }
 
 /**
@@ -702,9 +703,9 @@ function collectConfig(): AppConfig {
     ff_reminder: checkboxValue("cfgAutoFf", false),
     ff_time_aram: ffTime,
     ff_time_mayhem: modeValuesSplit ? storedFfTimeMayhem : ffTime,
-    // No longer shown; carried through unchanged so older builds read the same value.
-    ff_kill_diff_threshold: loadedFfKillDiff,
-    ff_play_sound: checkboxValue("cfgFfSound", true),
+    ff_kill_diff_threshold: ffKillThresholdFromUI(),
+    // The reminder is the sound now; older builds read this flag, so keep it on.
+    ff_play_sound: true,
     // Folded into the reminder time by the backend on load.
     ff_lead_sec: 0,
     bench_retry_interval_ms: stepperValue("cfgBenchRetryInterval", 80),
@@ -727,7 +728,6 @@ function collectConfig(): AppConfig {
 }
 
 /** Values the page no longer shows, written back as loaded. */
-let loadedFfKillDiff = 0;
 let loadedModeModel = 0;
 let loadedMinimizeFlags = { accept: false, champSelect: false };
 
@@ -796,7 +796,7 @@ async function initLcuBackend() {
   // The backend logs connects, drops and reconnects itself (`lcu-log`).
   await listen<ConnectionStatus>("lcu-status", (event) => {
     state.isLcuConnected = event.payload.connected;
-    updateConnectionUI(event.payload.connected, event.payload.port);
+    updateConnectionUI(event.payload.connected);
     if (event.payload.connected && event.payload.resync) {
       // Same client, its event stream came back: only the phase may be stale.
       void syncLivePhaseAndSession(true);
@@ -813,7 +813,7 @@ async function initLcuBackend() {
 
   await listen<string>("lcu-ff-alert", (event) => {
     if (!checkboxValue("cfgAutoFf", false)) return;
-    addLog("act", "⏰ 投降安全提醒", event.payload);
+    addLog("act", "投降提醒", event.payload);
   });
 
   await listen<LcuEvent>("lcu-event", (event) => {
@@ -888,7 +888,7 @@ async function pollLiveOverviewStatus(initial: boolean) {
     const status: ConnectionStatus = await invoke("get_connection_status");
     const changedConn = status.connected !== state.isLcuConnected;
     state.isLcuConnected = status.connected;
-    updateConnectionUI(status.connected, status.port);
+    updateConnectionUI(status.connected);
     if (status.connected) {
       const fresh = initial || changedConn;
       if (fresh) {
@@ -957,10 +957,11 @@ function applyConfigToUI(cfg: AppConfig) {
 
   setCheckbox("cfgAutoFf", cfg.ff_reminder ?? false);
   setStepperValue("cfgFfTime", parseClock(ffAram) ?? 480);
-  loadedFfKillDiff = Number.isFinite(cfg.ff_kill_diff_threshold) ? cfg.ff_kill_diff_threshold : 0;
+  const killGate = Number.isFinite(cfg.ff_kill_diff_threshold) ? cfg.ff_kill_diff_threshold : 0;
+  setCheckbox("cfgFfKillGate", killGate > 0);
+  setStepperValue("cfgFfKillDiff", killGate > 0 ? killGate : 5);
   setStepperValue("cfgBenchRetryInterval", cfg.bench_retry_interval_ms ?? 80);
   setStepperValue("cfgManualSnipeMs", cfg.manual_snipe_interval_ms ?? 120);
-  setCheckbox("cfgFfSound", cfg.ff_play_sound ?? true);
   setSegValue("cfgClientCloseAction", cfg.client_close_action || "wait");
   setCheckbox("cfgCloseToTray", cfg.close_to_tray ?? true);
   setCheckbox("cfgAutoStart", cfg.auto_start ?? false);
@@ -1018,10 +1019,11 @@ function applyConfigToUI(cfg: AppConfig) {
   refreshAutomationPage();
 }
 
-function updateConnectionUI(connected: boolean, port?: number) {
+/** Title-bar connection text; the port is listed under 設定 → 疑難排解. */
+function updateConnectionUI(connected: boolean) {
   const pill = document.getElementById("lcuPill");
   const label = pill?.querySelector("span");
-  const text = connected ? `LCU 已連線 (${port || "OK"})` : "等待客戶端...";
+  const text = connected ? "已連線" : "等待客戶端";
   pill?.classList.toggle("connected", connected);
   pill?.classList.toggle("warn", !connected);
   if (label && label.textContent !== text) label.textContent = text;
@@ -1043,8 +1045,7 @@ function updateAccountPill(account: ActiveAccount | null) {
     return;
   }
   pill.hidden = false;
-  pill.className = "pill account";
-  pill.innerHTML = `<i class="dot"></i>${escapeHtml(account.display_name || "帳號")}`;
+  pill.textContent = account.display_name || "帳號";
 }
 
 /** Merge LCU names and new champions into `target`; returns whether anything changed. */

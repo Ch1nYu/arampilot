@@ -11,11 +11,11 @@ import {
 } from "./battle";
 import { matchesChampion } from "./championSearch";
 import { confirmDialog } from "./dialogs";
-import { activeSegValue, stepperValue } from "./formControls";
 import { escapeHtml, img } from "./html";
 import { addLog } from "./logs";
 import { state } from "./state";
-import { calculateScores, FLAG_ICON, FLAG_NAME, FLAGS, TIERS, UNRANKED_BASELINE_SCORE } from "./tiers";
+import { calculateScores, FLAG_ICON, FLAG_NAME, FLAGS, TIERS } from "./tiers";
+import { renderTradeSim } from "./tradeSim";
 import { dropSlot, edgeScrollSpeed, moveChampion, type ChipBox, type DropSlot } from "./tierDrag";
 import type { ChampionMasteryItem, TierChampion } from "./types";
 
@@ -340,121 +340,6 @@ export function initTierBoard(d: HeroPageDeps) {
     openFlagMenu(Number(chip.dataset.id), e.clientX, e.clientY);
   });
   document.getElementById("search")?.addEventListener("input", applySearch);
-}
-
-/* ---------- Trade Simulator ---------- */
-
-let simMine: HTMLSelectElement | null = null;
-let simOffer: HTMLSelectElement | null = null;
-let simIsFriend: HTMLSelectElement | null = null;
-
-export function fillTradeOptions() {
-  if (!simMine || !simOffer) return;
-  const list = state.profileList;
-  const options = list.map((c) => `<option value="${c.id}">${escapeHtml(c.n)}</option>`).join("");
-  const pick = (previous: string, preferredId: number, index: number) => {
-    if (list.some((c) => String(c.id) === previous)) return previous;
-    if (list.some((c) => c.id === preferredId)) return String(preferredId);
-    return String(list[index]?.id ?? list[0]?.id ?? "");
-  };
-  const previousMine = simMine.value;
-  const previousOffer = simOffer.value;
-  simMine.innerHTML = options;
-  simOffer.innerHTML = options;
-  simMine.value = pick(previousMine, 81, 0); // Ezreal
-  simOffer.value = pick(previousOffer, 267, 1); // Nami
-}
-
-export function renderTradeSim() {
-  const mine = simMine;
-  const offer = simOffer;
-  if (!mine?.value || !offer?.value) return;
-  const list = state.profileList;
-  const sc = calculateScores(list);
-  const myChamp = list.find((c) => c.id === +mine.value);
-  const offerChamp = list.find((c) => c.id === +offer.value);
-  if (!myChamp || !offerChamp) return;
-
-  const th = stepperValue("thAccept", 10);
-  const rejTier = (document.querySelector("#rejTier .on") as HTMLElement)?.dataset.v || "";
-  const friendPolicy = activeSegValue("friendTradePolicy") || "manual";
-  const isFriend = simIsFriend?.value === "1";
-  const isMyHoldHigh = rejTier.length > 0 && rejTier.includes(myChamp.t);
-  const label = (c: TierChampion, score: number) => `${c.n} (${c.t} ${score})`;
-
-  let kind: "accept" | "reject" | "skip" = "skip";
-  let why = "";
-
-  if (myChamp.id === offerChamp.id) {
-    kind = "skip";
-    why = "同一隻英雄，無需交換";
-  } else if (isFriend && friendPolicy === "auto_accept") {
-    kind = "accept";
-    why = `🤝 組排/好友換角特權：建議同意讓出【${myChamp.n}】換取【${offerChamp.n}】`;
-  } else if (isFriend && friendPolicy === "manual") {
-    kind = "skip";
-    why = `🤝 組排/好友發起換角（想用【${offerChamp.n}】換你的【${myChamp.n}】），保留由你手動決定`;
-  } else if (myChamp.f === "lock") {
-    kind = "reject";
-    why = `🔒 ${myChamp.n} 標記為【不換出】`;
-  } else if (offerChamp.f === "nograb") {
-    kind = "reject";
-    why = `⛔ ${offerChamp.n} 標記為【不搶】`;
-  } else if (myChamp.f === "give") {
-    kind = "accept";
-    why = `🎁 ${myChamp.n} 標記為【隨時可換】`;
-  } else if (sc[offerChamp.id] == null) {
-    if (isMyHoldHigh) {
-      kind = "reject";
-      why = `手上是【${myChamp.t}】等級英雄【${myChamp.n}】，自動拒絕未分類英雄【${offerChamp.n}】`;
-    } else {
-      kind = "skip";
-      why = `對方英雄【${offerChamp.n}】未分類，保留手動決定`;
-    }
-  } else if (sc[myChamp.id] == null && (offerChamp.t === "封印" || offerChamp.t === "勉強")) {
-    kind = "skip";
-    why = `手上【${myChamp.n}】未分類，對方【${offerChamp.n}】為${offerChamp.t}，保留手動決定`;
-  } else {
-    const myScore = sc[myChamp.id] ?? UNRANKED_BASELINE_SCORE;
-    const offerScore = sc[offerChamp.id] as number;
-    const diff = offerScore - myScore;
-    const reachThreshold = diff >= th;
-
-    if (isMyHoldHigh && reachThreshold) {
-      kind = "skip";
-      why = `⚠️ 規則衝突：對方高出 +${diff} 分達接受門檻，但手上是【${myChamp.t}】，不自動覆蓋，留給你手動決定！`;
-    } else if (reachThreshold) {
-      kind = "accept";
-      why = `${label(offerChamp, offerScore)} − ${label(myChamp, myScore)} = +${diff}，達到門檻 ${th} 分`;
-    } else if (isMyHoldHigh) {
-      kind = "reject";
-      why = `手上是【${myChamp.t}】等級，設定為自動拒絕`;
-    } else {
-      kind = "skip";
-      why = `${label(offerChamp, offerScore)} − ${label(myChamp, myScore)} = ${diff >= 0 ? "+" : ""}${diff}，未達門檻 ${th} 分，條件外留給手動處理`;
-    }
-  }
-
-  const v = document.getElementById("verdict");
-  if (v) {
-    v.className = "verdict " + kind;
-    v.innerHTML = `<span class="big">${{ accept: "接受", reject: "拒絕", skip: "不處理" }[kind]}</span><span class="why">${escapeHtml(
-      why
-    )}</span>`;
-  }
-}
-
-/** Register the trade-simulator listeners; called where the section used to run. */
-export function initTradeSim() {
-  simMine = document.getElementById("simMine") as HTMLSelectElement | null;
-  simOffer = document.getElementById("simOffer") as HTMLSelectElement | null;
-  simIsFriend = document.getElementById("simIsFriend") as HTMLSelectElement | null;
-  simMine?.addEventListener("change", renderTradeSim);
-  simOffer?.addEventListener("change", renderTradeSim);
-  simIsFriend?.addEventListener("change", renderTradeSim);
-  document.getElementById("thAccept")?.addEventListener("change", renderTradeSim);
-  document.getElementById("rejTier")?.addEventListener("change", renderTradeSim);
-  document.getElementById("friendTradePolicy")?.addEventListener("change", renderTradeSim);
 }
 
 /* ---------- Priority Toolbar & Account Mastery Auto-Seed ---------- */

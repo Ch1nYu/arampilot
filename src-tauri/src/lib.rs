@@ -584,6 +584,7 @@ async fn save_app_config(
         );
     }
     sync_tray_checks(&app, &sanitized);
+    app.state::<Arc<LiveGamePoller>>().set_kill_threshold(sanitized.ff_kill_diff_threshold);
     if reminder_changed && last_phase().as_deref() == Some("InProgress") {
         let lcu = app.state::<SharedLcu>().inner().clone();
         let poller = app.state::<Arc<LiveGamePoller>>().inner().clone();
@@ -596,6 +597,12 @@ async fn save_app_config(
         },
         SaveError::Write(message) => SaveConfigError::WriteFailed { message },
     })
+}
+
+/// 試聽: the surrender-reminder sound, exactly as a game would play it.
+#[tauri::command]
+fn play_alert_sound() {
+    sound::play_alert();
 }
 
 #[tauri::command]
@@ -2302,7 +2309,8 @@ pub fn run() {
             open_data_folder,
             get_data_folder,
             list_config_backups,
-            restore_config_backup
+            restore_config_backup,
+            play_alert_sound
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|error| {
@@ -2373,6 +2381,7 @@ async fn start_ff_poller(
     let time = if is_mayhem_queue(queue.id) { &cfg.ff_time_mayhem } else { &cfg.ff_time_aram };
     // `ff_lead_sec` is folded into the times on load and on every save.
     let seconds = config::parse_ff_time(time);
+    poller.set_kill_threshold(cfg.ff_kill_diff_threshold);
     Arc::clone(poller).start_polling(seconds);
 }
 

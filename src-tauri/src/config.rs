@@ -459,14 +459,20 @@ impl AppConfig {
         }
         merge_ff_lead(self);
         // Hand-edited huge or NaN delays would panic `Duration::from_secs_f64`.
-        self.accept_delay_sec = clamp_secs(self.accept_delay_sec, 10.0);
-        self.chat_delay_sec = clamp_secs(self.chat_delay_sec, 10.0);
+        // Keep in step with the data-min / data-max of the matching control in index.html.
+        // The ready check lasts 12 s: 11 s leaves one second for the request.
+        self.accept_delay_sec = clamp_secs(self.accept_delay_sec, 11.0);
+        self.chat_delay_sec = clamp_secs(self.chat_delay_sec, 30.0);
         for settings in [&mut self.aram_settings, &mut self.mayhem_settings] {
-            settings.card_select_delay_sec = clamp_secs(settings.card_select_delay_sec, 30.0);
-            settings.stop_bench_remaining_sec = settings.stop_bench_remaining_sec.clamp(0, 60);
+            settings.card_select_delay_sec = clamp_secs(settings.card_select_delay_sec, 60.0);
+            settings.stop_bench_remaining_sec = settings.stop_bench_remaining_sec.clamp(0, 90);
+            // Scores run 10–100, so no gap is wider than 90.
+            settings.bench_diff_threshold = settings.bench_diff_threshold.clamp(0, MAX_SCORE_GAP);
+            settings.trade_accept_diff = settings.trade_accept_diff.clamp(0, MAX_SCORE_GAP);
         }
-        self.bench_retry_interval_ms = self.bench_retry_interval_ms.clamp(50, 500);
-        self.manual_snipe_interval_ms = self.manual_snipe_interval_ms.clamp(80, 500);
+        self.bench_retry_interval_ms = self.bench_retry_interval_ms.clamp(50, 1000);
+        self.manual_snipe_interval_ms = self.manual_snipe_interval_ms.clamp(50, 1000);
+        self.ff_kill_diff_threshold = self.ff_kill_diff_threshold.clamp(0, MAX_FF_KILL_DIFF);
         sanitize_profile(&mut self.aram_profile);
         sanitize_profile(&mut self.mayhem_profile);
         let unified = unify_profiles(&self.aram_profile, &self.mayhem_profile);
@@ -478,6 +484,11 @@ impl AppConfig {
         crate::modes::sanitize_mode_fields(self);
     }
 }
+
+/// Widest score gap a bench / trade threshold can ask for (scores run 10–100).
+pub const MAX_SCORE_GAP: i32 = 90;
+/// Largest "ring only when this many kills behind" the reminder offers; 0 = always ring.
+pub const MAX_FF_KILL_DIFF: i32 = 30;
 
 /// Most entries kept in each friend selection list; the picker never shows
 /// more than the friend list itself.
@@ -2184,7 +2195,7 @@ mod tests {
         assert_eq!(cfg.ff_time_aram, "07:45");
         assert_eq!(cfg.ff_time_mayhem, "07:45");
         assert_eq!(cfg.bench_retry_interval_ms, 50);
-        assert_eq!(cfg.manual_snipe_interval_ms, 500);
+        assert_eq!(cfg.manual_snipe_interval_ms, 1000);
 
         // A non-finite lead resets to "on time".
         let mut broken = AppConfig {
@@ -2194,6 +2205,32 @@ mod tests {
         broken.sanitize();
         assert_eq!(broken.ff_lead_sec, 0.0);
         assert_eq!(broken.ff_time_aram, "08:00");
+    }
+
+    #[test]
+    fn test_sanitize_widened_ranges() {
+        let mut cfg = AppConfig {
+            accept_delay_sec: 10.8,
+            chat_delay_sec: 45.0,
+            bench_retry_interval_ms: 900,
+            manual_snipe_interval_ms: 50,
+            ff_kill_diff_threshold: 99,
+            ..AppConfig::default()
+        };
+        cfg.aram_settings.card_select_delay_sec = 75.0;
+        cfg.aram_settings.stop_bench_remaining_sec = 80;
+        cfg.aram_settings.bench_diff_threshold = 120;
+        cfg.mayhem_settings.trade_accept_diff = -5;
+        cfg.sanitize();
+        assert_eq!(cfg.accept_delay_sec, 10.8);
+        assert_eq!(cfg.chat_delay_sec, 30.0);
+        assert_eq!(cfg.bench_retry_interval_ms, 900);
+        assert_eq!(cfg.manual_snipe_interval_ms, 50);
+        assert_eq!(cfg.ff_kill_diff_threshold, MAX_FF_KILL_DIFF);
+        assert_eq!(cfg.aram_settings.card_select_delay_sec, 60.0);
+        assert_eq!(cfg.aram_settings.stop_bench_remaining_sec, 80);
+        assert_eq!(cfg.aram_settings.bench_diff_threshold, MAX_SCORE_GAP);
+        assert_eq!(cfg.mayhem_settings.trade_accept_diff, 0);
     }
 
     #[test]
@@ -2996,7 +3033,7 @@ mod tests {
         cfg.mayhem_settings.card_select_delay_sec = f64::INFINITY;
         cfg.sanitize();
         assert_eq!(cfg.accept_delay_sec, 0.0);
-        assert_eq!(cfg.chat_delay_sec, 10.0);
+        assert_eq!(cfg.chat_delay_sec, 30.0);
         assert_eq!(cfg.aram_settings.card_select_delay_sec, 0.0);
         assert_eq!(cfg.mayhem_settings.card_select_delay_sec, 0.0);
     }

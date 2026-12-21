@@ -3,19 +3,9 @@
 // initFormControls() from main.ts at the original startup point.
 
 /* ---------- Generic Controls ---------- */
-const rangeUpdaters = new Map<string, () => void>();
-const gateUpdaters = new Map<string, () => void>();
-
-// Sliders may use fractional steps (0.1); trim float noise and trailing zeros.
-export function formatRangeLabel(input: HTMLInputElement): string {
-  const raw = Number(input.value);
-  const shown = Number.isFinite(raw) ? String(Math.round(raw * 10) / 10) : input.value;
-  if (input.dataset.zero && Number(shown) === 0) return input.dataset.zero;
-  return (input.dataset.prefix || "") + shown + (input.dataset.suffix || "");
-}
 
 /**
- * Wires the segmented buttons, switches, sliders and gates; called from
+ * Wires the segmented buttons, check lists and number sliders; called from
  * main.ts at the original startup point.
  *
  * `onChange` is debounced by the caller while a slider is being dragged;
@@ -45,69 +35,7 @@ export function initFormControls(onChange: () => void, onCommit: () => void = on
       }
     })
   );
-  initSteppers(onChange);
-  document.querySelectorAll("input[type=range]").forEach((r) => {
-    const input = r as HTMLInputElement;
-    const numBuddy =
-      input.nextElementSibling instanceof HTMLInputElement && input.nextElementSibling.type === "number"
-        ? (input.nextElementSibling as HTMLInputElement)
-        : null;
-    const out = input.parentElement?.querySelector(".val") as HTMLElement | null;
-    const paint = () => {
-      const min = Number(input.min || 0);
-      const max = Number(input.max || 100);
-      const frac = max > min ? (Number(input.value) - min) / (max - min) : 0;
-      // Unitless fraction; CSS aligns the fill edge to the thumb center.
-      input.style.setProperty("--p", String(frac));
-    };
-    const upd = () => {
-      paint();
-      if (numBuddy && numBuddy.value !== input.value) {
-        numBuddy.value = input.value;
-      }
-      if (!out) return;
-      out.textContent = formatRangeLabel(input);
-    };
-    input.addEventListener("input", () => {
-      upd();
-      onChange();
-    });
-    input.addEventListener("change", () => {
-      upd();
-      onCommit();
-    });
-    if (numBuddy) {
-      numBuddy.addEventListener("input", () => {
-        const min = Number(input.min || 0);
-        const max = Number(input.max || 40);
-        const raw = Number(numBuddy.value);
-        if (Number.isFinite(raw)) {
-          const clamped = Math.max(min, Math.min(max, Math.round(raw)));
-          input.value = String(clamped);
-          if (out) out.textContent = formatRangeLabel(input);
-          input.dispatchEvent(new Event("change"));
-          onChange();
-        }
-      });
-      numBuddy.addEventListener("change", () => {
-        numBuddy.value = input.value;
-      });
-    }
-    upd();
-    if (input.id) rangeUpdaters.set(input.id, upd);
-  });
-  document.querySelectorAll("[data-gate]").forEach((sw) => {
-    const input = sw as HTMLInputElement;
-    const targetId = input.dataset.gate;
-    const targetEl = targetId ? document.getElementById(targetId) : null;
-    const upd = () => targetEl?.classList.toggle("dim-off", !input.checked);
-    input.addEventListener("change", () => {
-      upd();
-      onChange();
-    });
-    upd();
-    if (input.id) gateUpdaters.set(input.id, upd);
-  });
+  initSteppers(onChange, onCommit);
 }
 
 function initSegmentIndicators() {
@@ -167,10 +95,10 @@ let savedNotice: HTMLElement | undefined;
 export function initSaveFeedback() {
   const rememberHeading = (event: Event) => {
     if (!(event.target instanceof HTMLElement)) return;
-    const page = event.target.closest("#p-auto, #p-settings");
-    if (!page || event.target.closest(".af-chev, [data-sheet], .af-sheet header, [data-go]")) return;
+    const page = event.target.closest("#p-game, #p-settings");
+    if (!page || event.target.closest(".af-chev, .af-adv-t, #simWho, [data-sheet], .af-sheet header, [data-go]")) return;
     recentHeading = event.target.closest(".af-feat")?.querySelector<HTMLElement>(".af-ftitle")
-      ?? event.target.closest(".card")?.querySelector("h2, h3")
+      ?? event.target.closest(".set-row")?.querySelector<HTMLElement>(".set-lab")
       ?? page.querySelector("h1");
     setTimeout(() => { recentHeading = null; }, 0);
   };
@@ -203,21 +131,7 @@ export function showSaved(heading: HTMLElement) {
 
 export function setCheckbox(id: string, on: boolean) {
   const input = document.getElementById(id) as HTMLInputElement | null;
-  if (!input) return;
-  input.checked = on;
-  gateUpdaters.get(id)?.();
-}
-
-export function setRangeValue(id: string, value: number) {
-  const input = document.getElementById(id) as HTMLInputElement | null;
-  if (!input) return;
-  input.value = String(value);
-  rangeUpdaters.get(id)?.();
-}
-
-export function setTextInput(id: string, value: string) {
-  const input = document.getElementById(id) as HTMLInputElement | null;
-  if (input) input.value = value;
+  if (input) input.checked = on;
 }
 
 export function setSegValue(id: string, value: string) {
@@ -252,13 +166,7 @@ export function numberValue(id: string, fallback: number): number {
   return Number.isFinite(v) ? v : fallback;
 }
 
-export function textValue(id: string, fallback: string): string {
-  const el = document.getElementById(id) as HTMLInputElement | null;
-  const v = el?.value.trim() || "";
-  return v || fallback;
-}
-
-/* ---------- Stepper: [− value unit +] ---------- */
+/* ---------- Number slider: [━━●━━ value unit] ---------- */
 
 export interface StepperSpec {
   min: number;
@@ -268,6 +176,17 @@ export interface StepperSpec {
   dp?: number;
   /** Value is seconds shown as MM:SS. */
   time?: boolean;
+}
+
+/** Arrow keys in the number box: `kstep` (defaults to the slider step), ten times with Shift. */
+export function keyStepSpec(spec: StepperSpec, kstep: number | undefined, shift: boolean): StepperSpec {
+  return { ...spec, step: (kstep ?? spec.step) * (shift ? 10 : 1) };
+}
+
+/** Slider fill as a 0–1 fraction; a legacy value outside the range pins to the nearer end. */
+export function sliderFraction(value: number, spec: StepperSpec): number {
+  if (!(spec.max > spec.min)) return 0;
+  return Math.min(1, Math.max(0, (value - spec.min) / (spec.max - spec.min)));
 }
 
 const roundNoise = (v: number) => Math.round(v * 1e6) / 1e6;
@@ -299,7 +218,7 @@ export function formatStepper(value: number, spec: StepperSpec): string {
 }
 
 /**
- * One − / + press. A value outside the range (a legacy setting) is kept when
+ * One arrow-key step. A value outside the range (a legacy setting) is kept when
  * the press would move it further out, and otherwise moves one step toward
  * the range; it never snaps to the far end.
  */
@@ -330,8 +249,15 @@ function stepperSpec(el: HTMLElement): StepperSpec {
 }
 
 function paintStepper(el: HTMLElement) {
-  const input = el.querySelector("input");
-  if (input) input.value = formatStepper(Number(el.dataset.value ?? 0), stepperSpec(el));
+  const spec = stepperSpec(el);
+  const value = Number(el.dataset.value ?? 0);
+  const num = el.querySelector<HTMLInputElement>("input.num");
+  const range = el.querySelector<HTMLInputElement>("input[type=range]");
+  if (num && document.activeElement !== num) num.value = formatStepper(value, spec);
+  if (range) {
+    range.value = String(Math.min(spec.max, Math.max(spec.min, value)));
+    range.style.setProperty("--p", String(sliderFraction(value, spec)));
+  }
 }
 
 function commitStepper(el: HTMLElement, value: number, onChange: () => void) {
@@ -343,33 +269,47 @@ function commitStepper(el: HTMLElement, value: number, onChange: () => void) {
   onChange();
 }
 
-function initSteppers(onChange: () => void) {
+function initSteppers(onChange: () => void, onCommit: () => void) {
   document.querySelectorAll<HTMLElement>(".stepper").forEach((el) => {
     const label = el.dataset.label ?? "";
-    const unit = el.dataset.unit ? `<small>${el.dataset.unit}</small>` : "";
-    el.innerHTML = `<button type="button" data-d="-1" tabindex="-1" aria-label="減少 ${label}">−</button>`
-      + `<label><input inputmode="decimal" aria-label="${label}">${unit}</label>`
-      + `<button type="button" data-d="1" tabindex="-1" aria-label="增加 ${label}">+</button>`;
-    const input = el.querySelector("input")!;
+    const spec = stepperSpec(el);
+    el.innerHTML = `<input type="range" min="${spec.min}" max="${spec.max}" step="${spec.step}" tabindex="-1" aria-hidden="true">`
+      + `<input class="num" inputmode="${spec.time ? "text" : "decimal"}" aria-label="${label}">`
+      + `<span class="unit">${el.dataset.unit ?? ""}</span>`;
+    const num = el.querySelector<HTMLInputElement>("input.num")!;
+    const range = el.querySelector<HTMLInputElement>("input[type=range]")!;
     paintStepper(el);
-    const step = (dir: 1 | -1) => commitStepper(el, stepStepper(Number(el.dataset.value ?? 0), dir, stepperSpec(el)), onChange);
-    el.querySelectorAll<HTMLButtonElement>("button[data-d]").forEach((b) =>
-      b.addEventListener("click", () => step(b.dataset.d === "1" ? 1 : -1))
-    );
-    input.addEventListener("keydown", (e) => {
+    // Dragging saves through the debounce; letting go writes at once.
+    range.addEventListener("input", (e) => {
+      e.stopPropagation();
+      commitStepper(el, Number(range.value), onChange);
+    });
+    range.addEventListener("change", (e) => {
+      e.stopPropagation();
+      onCommit();
+    });
+    num.addEventListener("keydown", (e) => {
       if (e.key === "ArrowUp" || e.key === "ArrowDown") {
         e.preventDefault();
-        step(e.key === "ArrowUp" ? 1 : -1);
+        const kstep = el.dataset.kstep ? Number(el.dataset.kstep) : undefined;
+        const next = stepStepper(Number(el.dataset.value ?? 0), e.key === "ArrowUp" ? 1 : -1, keyStepSpec(spec, kstep, e.shiftKey));
+        num.value = formatStepper(next, spec);
+        commitStepper(el, next, onChange);
       } else if (e.key === "Enter") {
-        input.blur();
+        num.blur();
       }
     });
-    input.addEventListener("change", (e) => {
+    num.addEventListener("change", (e) => {
       e.stopPropagation();
-      const parsed = parseStepperInput(input.value, stepperSpec(el));
-      if (parsed === null) paintStepper(el);
-      else commitStepper(el, parsed, onChange);
+      const parsed = parseStepperInput(num.value, spec);
+      if (parsed === null) {
+        num.value = formatStepper(Number(el.dataset.value ?? 0), spec);
+        return;
+      }
+      num.value = formatStepper(parsed, spec);
+      commitStepper(el, parsed, onChange);
     });
+    num.addEventListener("blur", () => { num.value = formatStepper(Number(el.dataset.value ?? 0), spec); });
   });
 }
 

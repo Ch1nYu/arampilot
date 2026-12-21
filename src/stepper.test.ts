@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { formatClock, formatStepper, parseClock, parseStepperInput, stepStepper, type StepperSpec } from "./formControls";
+import {
+  formatClock, formatStepper, keyStepSpec, parseClock, parseStepperInput, sliderFraction, stepStepper, type StepperSpec,
+} from "./formControls";
 
 const time: StepperSpec = { min: 0, max: 3600, step: 15, time: true };
 const secs: StepperSpec = { min: 0, max: 10, step: 0.1, dp: 1 };
@@ -41,5 +43,25 @@ describe("stepper", () => {
     expect(parseStepperInput("", secs)).toBeNull();
     expect(parseStepperInput("12", secs)).toBe(10);
     expect(parseStepperInput("4.7", { min: 0, max: 40, step: 1 })).toBe(5);
+  });
+});
+
+describe("number slider", () => {
+  it("steps the number box by kstep, ten times with Shift", () => {
+    const ff: StepperSpec = { min: 0, max: 3600, step: 5, time: true };
+    expect(stepStepper(480, 1, keyStepSpec(ff, 1, false))).toBe(481);
+    expect(stepStepper(480, -1, keyStepSpec(ff, 1, true))).toBe(470);
+    expect(stepStepper(2, 1, keyStepSpec(secs, undefined, true))).toBe(3);
+    expect(stepStepper(9.5, 1, keyStepSpec(secs, undefined, true))).toBe(10);
+  });
+
+  it("fills the slider by fraction and pins legacy values to the nearer end", () => {
+    const ms: StepperSpec = { min: 50, max: 1000, step: 10 };
+    expect(sliderFraction(50, ms)).toBe(0);
+    expect(sliderFraction(525, ms)).toBe(0.5);
+    expect(sliderFraction(1000, ms)).toBe(1);
+    expect(sliderFraction(20, ms)).toBe(0);
+    expect(sliderFraction(4000, ms)).toBe(1);
+    expect(sliderFraction(3, { min: 5, max: 5, step: 1 })).toBe(0);
   });
 });

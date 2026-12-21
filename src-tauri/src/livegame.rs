@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
@@ -19,6 +19,15 @@ pub struct LiveGamePoller {
     /// Game time and wall-clock instant of the last alert. Survives a poller
     /// restart (LCU reconnect mid-game), so the same game is not alerted twice.
     last_alert: Arc<std::sync::Mutex<Option<(f64, std::time::Instant)>>>,
+    /// "Ring only when this many kills behind"; 0 rings at the set time. Read
+    /// on every check, so a change made mid-game applies to that game.
+    kill_threshold: Arc<AtomicI32>,
+}
+
+/// Whether the reminder may ring with the team `deficit` kills behind (enemy
+/// minus ally kills). An unknown deficit rings: the alert is never silently lost.
+pub fn kill_gate_open(threshold: i32, deficit: Option<i32>) -> bool {
+    threshold <= 0 || deficit.is_none_or(|d| d >= threshold)
 }
 
 /// Whether an alert sent at `alert_game_time`, `alert_age_secs` ago, belongs to
@@ -50,7 +59,12 @@ impl LiveGamePoller {
             polling: Arc::new(AtomicBool::new(false)),
             alert_tx,
             last_alert: Arc::new(std::sync::Mutex::new(None)),
+            kill_threshold: Arc::new(AtomicI32::new(0)),
         }
+    }
+
+    pub fn set_kill_threshold(&self, kills: i32) {
+        self.kill_threshold.store(kills.max(0), Ordering::SeqCst);
     }
 
     pub fn subscribe_alerts(&self) -> broadcast::Receiver<String> {
@@ -61,8 +75,9 @@ impl LiveGamePoller {
         self.polling.load(Ordering::SeqCst)
     }
 
-    /// Alert once when the game clock reaches `ff_seconds`, then stop polling
-    /// 2999 for the rest of the game.
+    /// Alert once when the game clock reaches `ff_seconds` (with a kill
+    /// threshold set: the first check after that with the team far enough
+    /// behind), then stop polling 2999 for the rest of the game.
     pub fn start_polling(self: Arc<Self>, ff_seconds: f64) {
         if self.polling.swap(true, Ordering::SeqCst) {
             return; // already polling
@@ -90,7 +105,13 @@ impl LiveGamePoller {
                             return;
                         }
                     }
-                    if stats.game_time >= ff_seconds {
+                    let threshold = self.kill_threshold.load(Ordering::SeqCst);
+                    let due = stats.game_time >= ff_seconds
+                        && (threshold <= 0 || kill_gate_open(threshold, self.fetch_kill_deficit().await));
+                    if stats.game_time >= ff_seconds && !due {
+                        // Past the time but not behind enough yet: look again in a while.
+                        next_sleep = Duration::from_secs(5);
+                    } else if due {
                         *self.last_alert.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some((stats.game_time, std::time::Instant::now()));
                         let _ = self.alert_tx.send(format!(
@@ -198,6 +219,16 @@ pub fn compute_kill_deficit(data: &serde_json::Value) -> Option<i32> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn test_kill_gate_rings_when_far_enough_behind_or_unknown() {
+        assert!(kill_gate_open(0, Some(-20)));
+        assert!(kill_gate_open(5, Some(5)));
+        assert!(kill_gate_open(5, Some(12)));
+        assert!(!kill_gate_open(5, Some(4)));
+        assert!(!kill_gate_open(5, Some(-3)));
+        assert!(kill_gate_open(5, None));
+    }
 
     #[test]
     fn test_poller_creation_and_subscription() {

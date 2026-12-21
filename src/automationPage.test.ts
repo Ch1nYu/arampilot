@@ -2,17 +2,20 @@ import { describe, expect, it } from "vitest";
 import {
   featureSummaries,
   keepMinimizedFromConfig,
+  MODE_LABELS,
+  modeScopeLabel,
   modeSettingsPair,
   splitValueLines,
   type SummaryInput,
 } from "./automationPage";
+import { ACCEPT_MODE_OPTIONS } from "./modeSettings";
 import { defaultModeSettings } from "./modeSettings";
 // @ts-expect-error Vite supplies the HTML source for the binding checks below.
 import html from "../index.html?raw";
 // @ts-expect-error Vite supplies the source text for the entry-prompt check below.
 import mainSource from "./main.ts?raw";
 
-const page = (html as string).split('id="p-auto"')[1].split("<!-- 英雄 -->")[0];
+const page = (html as string).split('id="p-game"')[1].split("<!-- 英雄 -->")[0];
 const mainList = page.split('id="autoSheet"')[0];
 
 describe("automation compatibility", () => {
@@ -37,12 +40,14 @@ describe("automation compatibility", () => {
 
   it("has exactly one control for every automation binding", () => {
     const bindings = [
-      "cfgMasterEnabled", "cfgModeScope", "cfgAutoAccept", "cfgAcceptDelay", "cfgAcceptNotify", "cfgKeepMinimized",
+      "cfgMasterEnabled", "modeScopeBtn", "modeScopeText", "cfgAutoAccept", "cfgAcceptDelay", "cfgAcceptNotify", "cfgKeepMinimized",
       "cfgAutoPlayAgain", "cfgAutoStartQueue", "cfgAutoQueueSolo", "cfgAutoHonorParty", "cfgAutoAcceptInvites", "cfgInviteGroups",
       "cfgInviteFriends", "inviteSearch", "inviteStatus", "inviteReload", "cfgAutoCard", "cardStrategy", "cardExec",
       "cfgCardDelay", "cfgAutoBench", "cfgBenchDiff", "cfgLockStopBench", "benchExec", "cfgAutoTrade", "thAccept",
       "rejTier", "friendTradePolicy", "cfgAutoChat", "cfgChatOnAccept", "cfgChatOnMine", "msgs", "msgIn", "msgAdd",
-      "cfgAutoFf", "cfgFfTime", "cfgFfSound", "cfgAutoSpells",
+      "cfgAutoFf", "cfgFfTime", "btnFfPreview", "cfgFfKillGate", "cfgFfKillDiff", "cfgAutoSpells",
+      "cfgManualSnipeMs", "cfgBenchRetryInterval", "cfgStopBenchRemaining", "cfgChatDelay",
+      "simMine", "simOffer", "simWho", "verdict",
       "cfgPrimarySpellKey", "cfgDefaultSpellPicker", "cfgRememberSpells", "btnToggleSpellMemList",
       "spellOverrideCountText", "btnResetSpellOverrides", "spellMemList",
     ];
@@ -52,16 +57,33 @@ describe("automation compatibility", () => {
       expect(ids.filter((found) => found === id), id).toHaveLength(1);
       expect(pageIds, id).toContain(id);
     }
-    // Timing knobs live on the settings page; the trade check on the hero page.
-    for (const id of ["cfgManualSnipeMs", "cfgBenchRetryInterval", "cfgStopBenchRemaining", "cfgChatDelay"]) {
-      expect(pageIds, id).not.toContain(id);
-      expect(ids.filter((found) => found === id), id).toHaveLength(1);
-    }
-    for (const id of ["simMine", "simOffer", "simIsFriend", "verdict"]) {
-      expect(pageIds, id).not.toContain(id);
-      expect(ids, id).toContain(id);
-    }
-    expect(html).toContain('data-go="auto" data-auto-target="auto-spells"');
+  });
+
+  it("keeps each timing knob under its own feature", () => {
+    const feat = (id: string) => mainList.split(`id="${id}"`)[1].split('<div class="af-feat"')[0];
+    const bench = feat("auto-bench").split('id="adv-bench" hidden')[1];
+    for (const id of ["cfgManualSnipeMs", "cfgBenchRetryInterval", "cfgStopBenchRemaining"]) expect(bench, id).toContain(`id="${id}"`);
+    expect(feat("auto-chat")).toContain('id="cfgChatDelay"');
+    expect(feat("auto-trade").split('id="adv-trade" hidden')[1]).toContain('id="simMine"');
+    expect(html).not.toContain("advancedTiming");
+    expect(html).not.toContain('data-go="auto"');
+  });
+
+  it("widens the timing ranges together with config.rs sanitize()", () => {
+    const range = (id: string) => {
+      const tag = page.match(new RegExp(`<span class="stepper" id="${id}"[^>]*>`))?.[0] ?? "";
+      return [tag.match(/data-min="([^"]+)"/)?.[1], tag.match(/data-max="([^"]+)"/)?.[1], tag.match(/data-step="([^"]+)"/)?.[1]];
+    };
+    expect(range("cfgAcceptDelay")).toEqual(["0", "11", "0.1"]);
+    expect(range("cfgCardDelay")).toEqual(["0", "60", "0.1"]);
+    expect(range("cfgBenchDiff")).toEqual(["0", "90", "1"]);
+    expect(range("thAccept")).toEqual(["0", "90", "1"]);
+    expect(range("cfgFfTime")).toEqual(["0", "3600", "5"]);
+    expect(range("cfgManualSnipeMs")).toEqual(["50", "1000", "10"]);
+    expect(range("cfgBenchRetryInterval")).toEqual(["50", "1000", "10"]);
+    expect(range("cfgStopBenchRemaining")).toEqual(["0", "90", "1"]);
+    expect(range("cfgChatDelay")).toEqual(["0", "30", "0.1"]);
+    expect(range("cfgFfKillDiff")).toEqual(["1", "30", "1"]);
   });
 
   it("nests the solo switch under the auto-queue row, off by default", () => {
@@ -71,32 +93,26 @@ describe("automation compatibility", () => {
     expect(queue).not.toMatch(/id="cfgAutoQueueSolo"[^>]*checked/);
   });
 
-  it("has one mode control, six chips, and none of the removed controls", () => {
-    expect(page.match(/id="cfgModeScope"/g)).toHaveLength(1);
-    const chips = [...page.split('id="cfgModeScope"')[1].split("</div>")[0].matchAll(/data-v="([^"]+)"/g)].map((m) => m[1]);
-    expect(chips).toEqual(["aram", "mayhem", "normal", "arena", "other", "ranked"]);
-    for (const gone of ["autoEditMode", "data-scope-row", "data-scope-toggle", "cfgFfTimeMayhem", "cfgFfLead",
-      "cfgFfKillDiffThreshold", "auto-advanced", "auto-nav", 'type="range"']) {
+  it("has one mode menu in the title row and none of the removed controls", () => {
+    const head = page.split('id="autoBody"')[0];
+    expect(head).toContain('id="modeScopeBtn"');
+    expect(head).toContain('id="cfgMasterEnabled"');
+    expect(head).not.toContain("總開關");
+    expect(Object.keys(MODE_LABELS)).toEqual(ACCEPT_MODE_OPTIONS);
+    for (const gone of ["cfgModeScope", "autoEditMode", "data-scope-row", "data-scope-toggle", "cfgFfTimeMayhem", "cfgFfLead",
+      "cfgFfKillDiffThreshold", "cfgFfSound", "auto-advanced", "auto-nav", "同路人規則", "simIsFriend"]) {
       expect(html, gone).not.toContain(gone);
     }
   });
 
-  it("puts party invites above the mode chips and every mode-governed group below", () => {
-    const [aboveChips, belowChips] = mainList.split('id="cfgModeScope"');
-    expect(aboveChips).toContain('id="cfgAutoAcceptInvites"');
-    for (const id of ["auto-before", "auto-select", "auto-game", "auto-after"]) {
-      expect(aboveChips, id).not.toContain(`id="${id}"`);
-      expect(belowChips, id).toContain(`id="${id}"`);
-    }
-  });
-
-  it("has no helper text or effective-mode tags, and 積分 only as a chip", () => {
+  it("groups features by the match timeline with no helper text", () => {
     expect(page).not.toMatch(/class="(hint|note|card-desc)"/);
     expect(page).not.toMatch(/僅 ?ARAM|ARAM · Mayhem/);
-    expect(page.match(/積分|ranked/g)).toEqual(["ranked", "積分"]);
-    expect(page).not.toMatch(/\stitle="/);
     const labels = [...mainList.matchAll(/class="af-glabel">([^<]+)</g)].map((m) => m[1]);
-    expect(labels).toEqual(["組隊", "配對前", "選角", "遊戲中", "賽後"]);
+    expect(labels).toEqual(["配對", "選角", "遊戲中", "賽後"]);
+    const order = [...mainList.matchAll(/<div class="af-feat" id="([^"]+)"/g)].map((m) => m[1]);
+    expect(order).toEqual(["auto-invite", "auto-accept", "auto-minimize", "auto-spells", "auto-card", "auto-bench",
+      "auto-trade", "auto-chat", "auto-ff", "auto-honor", "auto-again", "auto-queue"]);
   });
 
   it("gives every feature row a switch, and rows with parameters a chevron bound to them", () => {
@@ -133,7 +149,7 @@ const input: SummaryInput = {
   friendPolicy: "auto_accept",
   chatCount: 3,
   ffSeconds: 479,
-  ffSound: true,
+  ffKillGate: 0,
   queueSolo: false,
 };
 
@@ -158,15 +174,24 @@ describe("feature summaries", () => {
       inviteGroups: 0,
       invitePeople: 0,
       cardAuto: false,
-      ffSound: false,
+      ffKillGate: 5,
       ffSeconds: 478.75,
       acceptDelay: 2,
     });
     expect(sums.invite).toBe("未選好友");
     expect(sums.card).toBe("最高分 · 只建議");
-    expect(sums.ff).toBe("07:58.75 · 無提示");
+    expect(sums.ff).toBe("07:58.75 · 落後 5 殺以上");
+    expect(featureSummaries({ ...input, friendPolicy: "same_as_stranger" }).trade).toBe("5 分 · 好友照一般規則");
     expect(sums.accept).toBe("2 秒 · 提示音");
     expect(featureSummaries({ ...input, queueSolo: true }).queue).toBe("組排與單排");
+  });
+});
+
+describe("mode menu label", () => {
+  it("lists the chosen modes in menu order, or 無", () => {
+    expect(modeScopeLabel(["mayhem", "aram"])).toBe("ARAM、Mayhem");
+    expect(modeScopeLabel(["ranked", "normal", "aram"])).toBe("ARAM、一般、積分");
+    expect(modeScopeLabel([])).toBe("無");
   });
 });
 
