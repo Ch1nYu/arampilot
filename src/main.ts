@@ -19,6 +19,7 @@ import { initRankingSaveBar, renderRankingSaveBar, toProfileItemConfig } from ".
 import { initUpdaterUi } from "./updaterUi";
 import { initSettingsData, onSettingsShown } from "./settingsData";
 import { startDailyBackups } from "./backup";
+import { applyHideClientConfig, hideClientFromUI, initClientPanel } from "./clientPanel";
 import {
   applyAssistPayload, effectiveSecondarySpell, handleChampSelectLiveUI, initOverview, lastChampSelectData,
   overviewMyChampId, renderOverviewColumns, resetOverviewMiniCards, setChampUiState,
@@ -687,6 +688,7 @@ function collectConfig(): AppConfig {
     accept_notify: activeSegValue("cfgAcceptNotify") || "sound",
     accept_minimize_client: loadedMinimizeFlags.accept,
     champ_select_minimize_client: loadedMinimizeFlags.champSelect,
+    hide_client_window: hideClientFromUI(),
     auto_play_again: checkboxValue("cfgAutoPlayAgain", false),
     auto_start_queue: checkboxValue("cfgAutoStartQueue", false),
     auto_start_queue_solo: checkboxValue("cfgAutoQueueSolo", false),
@@ -930,6 +932,7 @@ function applyConfigToUI(cfg: AppConfig) {
     accept: cfg.accept_minimize_client ?? false,
     champSelect: cfg.champ_select_minimize_client ?? false,
   };
+  applyHideClientConfig(cfg.hide_client_window);
   setCheckbox("cfgAutoPlayAgain", cfg.auto_play_again ?? false);
   setCheckbox("cfgAutoStartQueue", cfg.auto_start_queue ?? false);
   setCheckbox("cfgAutoQueueSolo", cfg.auto_start_queue_solo ?? false);
@@ -1129,6 +1132,7 @@ initOverview({
   renderSpellOverrideCount,
   saveConfigImmediate,
 });
+void initClientPanel();
 
 /** Sync the phase (and queue label); `withSession` also pulls the champ select state, for a fresh connection. */
 async function syncLivePhaseAndSession(withSession: boolean) {
