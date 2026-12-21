@@ -149,44 +149,37 @@ let inChampSelect = false;
 let ticker: ReturnType<typeof setInterval> | undefined;
 let busy = false;
 
+/** Fills the sections overviewLayout.ts mounted; anything left out of the layout is skipped. */
 function ensureOverviewElements() {
-  const page = document.getElementById("p-overview");
-  if (!page || document.getElementById("cpReady")) return;
-  // One more banner beside the card / trade / chat ones, right under the phase track.
-  const ready = document.createElement("div");
-  ready.className = "alert cp-ready";
-  ready.id = "cpReady";
-  ready.hidden = true;
-  ready.innerHTML = `
-    <div class="tx"><b id="cpReadyHead"></b><span class="cp-detail" id="cpReadyDetail"></span></div>
-    <div class="btns" id="cpReadyBtns">
-      <button type="button" class="btn" id="cpDecline">拒絕</button>
-      <button type="button" class="btn primary" id="cpAccept">接受</button>
-    </div>`;
-  const track = page.querySelector(".ptrack");
-  if (track) track.after(ready);
-  else page.prepend(ready);
+  // The ready-check banner: accept / decline and the countdown.
+  const ready = document.getElementById("cpReady");
+  if (ready && !ready.firstElementChild) {
+    ready.innerHTML = `
+      <div class="tx"><b id="cpReadyHead"></b><span class="cp-detail" id="cpReadyDetail"></span></div>
+      <div class="btns" id="cpReadyBtns">
+        <button type="button" class="btn" id="cpDecline">拒絕</button>
+        <button type="button" class="btn primary" id="cpAccept">接受</button>
+      </div>`;
+    document.getElementById("cpAccept")?.addEventListener("click", () => void runAction("ready_check_accept", "接受對戰失敗"));
+    document.getElementById("cpDecline")?.addEventListener("click", () => void runAction("ready_check_decline", "拒絕對戰失敗"));
+  }
 
   // The champ select countdown continues the header's phase line: 選角 · ARAM · 剩 41 秒.
-  const timer = document.createElement("span");
-  timer.className = "cp-left";
-  timer.id = "cpChampTimer";
-  timer.hidden = true;
-  (document.getElementById("overviewPhase") ?? ready).append(timer);
+  const phase = document.getElementById("overviewPhase");
+  if (phase && !document.getElementById("cpChampTimer")) {
+    const timer = document.createElement("span");
+    timer.className = "cp-left";
+    timer.id = "cpChampTimer";
+    timer.hidden = true;
+    phase.append(timer);
+  }
 
-  const head = page.querySelector(".page-head");
-  const open = document.createElement("button");
-  open.type = "button";
-  open.className = "btn cp-open";
-  open.id = "cpOpenClient";
-  open.textContent = "打開 LoL 用戶端";
-  open.title = "把 LoL 用戶端叫到前面；這場不再自動藏起或縮小";
-  if (head) head.append(open);
-  else ready.before(open);
-
-  open.addEventListener("click", () => void runAction("open_lol_client", "打開 LoL 用戶端失敗"));
-  document.getElementById("cpAccept")?.addEventListener("click", () => void runAction("ready_check_accept", "接受對戰失敗"));
-  document.getElementById("cpDecline")?.addEventListener("click", () => void runAction("ready_check_decline", "拒絕對戰失敗"));
+  // 打開 LoL 用戶端 lives in the tray menu; this only wires the button if the layout mounts it again.
+  const open = document.getElementById("cpOpenClient");
+  if (open && !open.dataset.wired) {
+    open.dataset.wired = "1";
+    open.addEventListener("click", () => void runAction("open_lol_client", "打開 LoL 用戶端失敗"));
+  }
 }
 
 async function runAction(command: string, failTitle: string) {

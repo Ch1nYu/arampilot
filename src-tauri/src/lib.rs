@@ -650,7 +650,7 @@ async fn get_active_account(state: State<'_, SharedAccount>) -> Result<Option<Ac
     Ok(state.read().await.clone())
 }
 
-/// 打開 LoL 用戶端 (overview button and tray).
+/// 打開 LoL 用戶端 (tray menu; the overview can mount a button for it again).
 #[tauri::command]
 async fn open_lol_client(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
     minimize::open_client(&app, &lcu).await

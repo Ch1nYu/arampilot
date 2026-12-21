@@ -67,24 +67,8 @@
           <h1>總覽</h1>
           <span class="phase-now" id="overviewPhase"><i></i><em>等待連線</em></span>
         </div>
-        <div class="ptrack">
-          <div class="psteps">
-            <div class="pstep" id="st-Lobby"></div>
-            <div class="pstep" id="st-Matchmaking"></div>
-            <div class="pstep" id="st-ReadyCheck"></div>
-            <div class="pstep" id="st-ChampSelect"></div>
-            <div class="pstep" id="st-InProgress"></div>
-          </div>
-          <div class="plabels"><span>大廳</span><span>配對中</span><span>接受對戰</span><span>選角</span><span>遊戲中</span></div>
-        </div>
-        <div class="alert" id="cardSuggest" style="display:none"></div>
-        <div class="alert" id="tradeAlert" style="display:none"></div>
-        <div class="alert" id="chatSuggest" style="display:none"></div>
-        <div class="cols">
-          <div class="card hero-card" id="miniMyChamp"></div>
-          <div class="card bench-card" id="miniBench"></div>
-        </div>
-        <button type="button" class="log-line" data-go="log" data-log-view="exec" title="查看完整紀錄"><span class="t" id="logShortTime"></span><span class="x" id="logShortText"></span><span class="r" id="logShortReason"></span><svg class="go" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <!-- Sections and their order: src/overviewLayout.ts -->
+        <div class="ov" id="ovBody"></div>
       </section>
 
       <!-- 遊戲設定 -->

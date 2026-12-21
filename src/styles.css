@@ -441,52 +441,51 @@ a.go:hover { text-decoration: underline; }
 :is(.input, input[type=range]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 
-/* ---------- Overview：主視覺在左、決策面在右 ---------- */
-.ptrack { margin-bottom: 20px; }
+/* ---------- Overview (prototype 14): frameless sections stacked top to bottom.
+   Which sections exist and in which order lives in src/overviewLayout.ts. ---------- */
+#p-overview .page-head { justify-content: flex-start; }
+.ov { display: flex; flex-direction: column; gap: 20px; }
 .psteps { display: flex; gap: 6px; }
 .pstep { flex: 1; height: 4px; border-radius: 2px; background: var(--line-strong); transition: background .25s; }
 .pstep.done { background: var(--ok); }
 .pstep.now { background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent); }
 .plabels { display: flex; gap: 6px; margin-top: 8px; }
-.plabels span { flex: 1; font-size: 12px; color: var(--dim); text-align: center; }
+.plabels span { flex: 1; font-size: 12px; color: var(--dim); }
 .plabels span.now { color: var(--text); font-weight: 600; }
 
+/* Ready check / card / trade / chat banners: a tinted strip with no frame, hidden when empty. */
 .alert {
-  display: flex; align-items: center; gap: 16px;
-  background: color-mix(in srgb, var(--accent) 7%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-left: 3px solid var(--accent);
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px;
   border-radius: var(--radius);
-  padding: 14px 16px;
-  animation: alertIn .3s ease-out;
+  background: color-mix(in oklch, var(--accent) 10%, var(--surface));
+  animation: alertIn .2s ease-out;
 }
 @keyframes alertIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-.alert img, .alert .ph { width: 32px; height: 32px; border-radius: 8px; flex: none; }
+.alert img, .alert .ph { width: 36px; height: 36px; border-radius: 8px; flex: none; }
 .alert img { object-fit: cover; display: block; }
-.alert .tx { font-size: 14px; }
-.alert .tx b { font-weight: 700; }
-.alert .btns { margin-left: auto; display: flex; gap: 8px; }
-.alert .btn { font-size: 13px; padding: 9px 22px; border-radius: 7px; }
-/* Card / trade / chat suggestion banners in the overview; each is hidden when empty. */
-#p-overview .alert { margin: 12px 0; }
-/* Ready check banner, champ select countdown and open-client button (clientPanel.ts).
-   With the button at the header's end, the phase line sits beside the title. */
+.alert .tx { flex: 1; min-width: 0; font-size: 13px; }
+.alert .tx b { font-weight: 600; }
+.alert .btns { margin-left: auto; display: flex; gap: 8px; flex: none; }
+.alert .btn { font-size: 13px; padding: 7px 16px; border-radius: 7px; }
+/* Ready check details, the champ select countdown on the phase line, and the open-client
+   button if the layout mounts it in the header (clientPanel.ts). */
 #cpReady .cp-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
 .phase-now .cp-left { margin-left: -3px; font-variant-numeric: tabular-nums; }
 #p-overview .page-head .cp-open { margin-left: auto; }
 
-.cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 16px; }
-.hero-card { display: flex; flex-direction: column; }
-.hero-card h3, .bench-card h3 { display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: 0; margin-bottom: 14px; }
-.hero-card h3 .sub, .bench-card h3 .sub { margin-top: 0; font-size: 12px; font-weight: 400; color: var(--dim); letter-spacing: 0; }
-.hero { display: flex; gap: 16px; align-items: center; }
-.hero .avatar { width: 80px; height: 80px; border-radius: 16px; overflow: hidden; flex: none; background: var(--raised); }
-.hero .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.hero .ph { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 26px; color: var(--muted); }
-.hero .nm { font-size: 26px; font-weight: 700; line-height: 1.15; }
-.hero .nm.idle { font-size: 16px; font-weight: 500; color: var(--muted); }
-.hero .meta { font-size: 12px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
-.spells { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+/* 手上 on the left, 板凳 on the right. */
+.ov-cols { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 28px; align-items: start; }
+.cap { display: block; font-size: 12px; color: var(--dim); }
+.ov-me .me { display: flex; gap: 14px; align-items: center; }
+.ov-me .avatar { width: 72px; height: 72px; border-radius: 16px; overflow: hidden; flex: none; background: var(--raised); }
+.ov-me .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ov-me .avatar .ph { width: 100%; height: 100%; font-size: 24px; }
+.ov-me .me-t { display: grid; gap: 2px; min-width: 0; }
+.ov-me .nm { font-size: 18px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-me .nm.idle { font-size: 14px; font-weight: 500; color: var(--muted); }
+.tierline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spells { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .spell { display: flex; align-items: center; gap: 7px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 6px 6px; font: inherit; font-size: 13px; color: inherit; }
 button.spell { cursor: pointer; transition: border-color .15s, color .15s; }
 button.spell:not(.on):not(.more) { padding: 6px; justify-content: center; }
@@ -496,24 +495,35 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .spell.more.on { padding: 6px 12px 6px 6px; line-height: normal; }
 .spell img, .spell .ph { width: 26px; height: 26px; border-radius: 6px; }
 .spell .key { font-size: 12px; color: var(--text); border: 1px solid var(--line-strong); padding: 2px 6px; border-radius: 4px; }
-.hero-tag { margin-top: auto; padding-top: 20px; }
+.hero-tag { padding-top: 14px; }
 .hero-tag .tag { display: inline-block; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--ok); color: var(--ok); }
-.bench-card { display: flex; flex-direction: column; }
+
+.ov-bench .cap { margin-bottom: 6px; }
 .bench-list { display: flex; flex-direction: column; }
-.bench-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; }
-.bench-row img, .bench-row .ph { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; }
-.bench-row .nm { font-size: 13px; }
-.bench-row .delta { margin-left: auto; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.bench-row.hot { background: color-mix(in srgb, var(--accent) 8%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
-.bench-row.hot .delta { color: var(--accent-text, var(--accent)); font-weight: 700; }
-.bench-row .grab { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; transition: border-color .15s, color .15s; }
-.bench-row .grab:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
-.bench-row .grab.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.bench-row .grab.primary:hover { color: var(--accent-ink); }
-.bench-row .grabbing { font-size: 12px; color: var(--accent-text, var(--accent)); }
-.bench-row .ban { font-size: 12px; color: var(--dim); }
-.bench-cap { margin-top: auto; padding-top: 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
-.ov-empty { font-size: 12px; color: var(--muted); padding: 8px 0; }
+/* Fixed columns, so tier, score, gap to 手上 and the action line up from row to row. */
+.brow {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 64px 30px 36px 64px;
+  align-items: center; gap: 10px;
+  min-height: 40px; padding: 0 8px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.brow img, .brow .ph { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+.brow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brow .sc { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.brow .delta { text-align: right; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.brow .act { justify-self: end; }
+.brow.hot { background: var(--surface); }
+.brow.hot .delta { color: var(--accent-text, var(--accent)); font-weight: 600; }
+.brow .grab { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
+.brow .grab:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
+.brow .grab.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.brow .grab.primary:hover { color: var(--accent-ink); }
+.brow .grabbing { font-size: 12px; color: var(--accent-text, var(--accent)); white-space: nowrap; }
+.brow .ban { font-size: 12px; color: var(--dim); }
+.bench-cap { padding: 8px 8px 0; font-size: 12px; color: var(--muted); }
+.ov-empty { font-size: 12px; color: var(--muted); padding: 8px; }
 
 /* Last log line on the overview: the whole row opens 紀錄 → 執行紀錄. */
 .log-line {
@@ -931,7 +941,7 @@ body.chip-dragging .chip:hover { background: var(--surface); }
   .nav { padding: 8px 10px; gap: 8px; }
   .content { padding: 14px 14px 20px; }
   .card { padding: 14px; }
-  .cols { grid-template-columns: minmax(0, 1fr); }
+  .ov-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .set-row { flex-wrap: wrap; }
   .seg { height: auto; min-height: 30px; flex-wrap: wrap; }
   .seg button { min-height: 24px; padding: 3px 9px; }

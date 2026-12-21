@@ -79,6 +79,7 @@ import {
   FLAGS,
   TIER_NAMES,
 } from "./tiers";
+import { mountOverview } from "./overviewLayout";
 import { PHASE_LABELS, queueModeLabel } from "./queues";
 import { showDesktopNotification } from "./alerts";
 import {
@@ -101,6 +102,9 @@ import type {
   ProfileItemConfig,
   TierChampion,
 } from "./types";
+
+// The overview's sections first: everything below looks them up by id.
+mountOverview();
 
 function primarySpellKeyFromUI(): string {
   return (activeSegValue("cfgPrimarySpellKey") || "D").toUpperCase() === "F" ? "F" : "D";

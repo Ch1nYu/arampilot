@@ -15,7 +15,7 @@ import {
   spellName,
 } from "./spells";
 import { state } from "./state";
-import { calculateScores, UNRANKED_BASELINE_SCORE } from "./tiers";
+import { calculateScores, TIER_CLASS, UNRANKED_BASELINE_SCORE } from "./tiers";
 import type { ChampSelectUiState, TierChampion } from "./types";
 
 /** Hooks that stay in main.ts and are handed over once by `initOverview`. */
@@ -88,22 +88,26 @@ function renderMyChampColumn(myChampId: number, myChamp: TierChampion | undefine
       : myChampId > 0 && locked
         ? `<span class="tag">已鎖定</span>`
         : "";
+  const tier = myChamp?.t || "未分類";
+  const line =
+    myChampId <= 0
+      ? `<span class="nm idle">尚未選角</span>`
+      : `<b class="nm">${escapeHtml(name)}</b>${myChamp ? tierLine(tier, myScore) : ""}`;
 
   el.innerHTML = `
-    <h3>我的英雄</h3>
-    <div class="hero">
+    <div class="me">
       <span class="avatar">${avatar}</span>
-      <div>
-        ${
-          myChampId > 0
-            ? `<div class="nm">${escapeHtml(name)}</div>
-        <div class="meta">${myChamp ? `${escapeHtml(myChamp.t || "未分類")} ${myScore ?? "—"} 分` : ""}</div>`
-            : `<div class="nm idle">尚未選角</div>`
-        }
-      </div>
+      <div class="me-t"><span class="cap">手上</span>${line}</div>
     </div>
     ${myChampId > 0 ? renderOverviewSpells(myChamp) : ""}
     ${tag ? `<div class="hero-tag">${tag}</div>` : ""}`;
+}
+
+/** ● 本命 · 97: the tier dot and name, then the score when there is one. */
+export function tierLine(tier: string, score: number | null, withScore = true): string {
+  const cls = TIER_CLASS[tier];
+  const dot = `<i class="tdot${cls ? ` ${cls}` : ""}"></i>`;
+  return `<span class="tierline">${dot}${escapeHtml(tier)}${withScore && score != null ? ` · ${score}` : ""}</span>`;
 }
 
 /**
@@ -182,14 +186,13 @@ function renderBenchColumn(
               ? `<button class="grab primary" data-swap-bench="${e.id}" title="點擊換上建議的英雄">建議換</button>`
               : `<button class="grab" data-swap-bench="${e.id}" title="點擊手動換上">搶角</button>`
             : "";
-      return `<div class="bench-row${suggested ? " hot" : ""}">${thumb(
-        e.id,
-        name
-      )}
-        <span class="nm">${escapeHtml(name)}</span>
-        <span class="delta">${signedDiff(diff)}</span>
-        ${action}
-      </div>`;
+      const tier = e.champ?.t || "未分類";
+      const diffTitle = diff != null ? ` title="比手上${diff >= 0 ? "高" : "低"} ${Math.abs(diff)} 分"` : "";
+      return `<div class="brow${suggested ? " hot" : ""}">${thumb(e.id, name)}<span class="nm">${escapeHtml(name)}</span>${tierLine(
+        tier,
+        null,
+        false
+      )}<span class="sc">${e.score ?? ""}</span><span class="delta"${diffTitle}>${signedDiff(diff)}</span><span class="act">${action}</span></div>`;
     })
     .join("");
 
@@ -207,7 +210,7 @@ function renderBenchColumn(
         : `沒有建議換的英雄（${benchDiff} 分）`;
 
   el.innerHTML = `
-    <h3>板凳<span class="sub">依權重排序</span></h3>
+    <div class="cap">板凳</div>
     <div class="bench-list">${rows || `<div class="ov-empty">${overviewMyChampId > 0 ? "板凳上還沒有英雄" : "進選角後顯示板凳英雄"}</div>`}</div>
     ${caption ? `<div class="bench-cap">${caption}</div>` : ""}`;
 }
@@ -235,7 +238,7 @@ function renderTradeColumn(
 
   if (!trade || offeredId <= 0) {
     // No pending request: the banner takes zero space.
-    el.style.display = "none";
+    el.hidden = true;
     el.innerHTML = "";
     return;
   }
@@ -262,7 +265,7 @@ function renderTradeColumn(
       : "";
 
   const offeredName = offered?.n || `ID:${offeredId}`;
-  el.style.display = "";
+  el.hidden = false;
   el.innerHTML = `
     ${thumb(offeredId, offeredName)}
     <span class="tx"><b>${escapeHtml(String(traderName))}</b>（${isFriend ? "隊友" : "路人"}）想用 <b>${escapeHtml(
@@ -282,11 +285,11 @@ function renderAssistBanners() {
   if (cardEl) {
     const card = assistState.card;
     if (!card || card.champId <= 0) {
-      cardEl.style.display = "none";
+      cardEl.hidden = true;
       cardEl.innerHTML = "";
     } else {
       const name = state.profileList.find((c) => c.id === card.champId)?.n || `ID:${card.champId}`;
-      cardEl.style.display = "";
+      cardEl.hidden = false;
       cardEl.innerHTML = `
     ${thumb(card.champId, name)}
     <span class="tx"><b>${escapeHtml(name)}</b>・建議選這張${
@@ -302,10 +305,10 @@ function renderAssistBanners() {
   if (chatEl) {
     const chat = assistState.chat;
     if (!chat || !chat.text) {
-      chatEl.style.display = "none";
+      chatEl.hidden = true;
       chatEl.innerHTML = "";
     } else {
-      chatEl.style.display = "";
+      chatEl.hidden = false;
       chatEl.innerHTML = `
     <span class="tx">發送：<b>${escapeHtml(chat.text)}</b></span>
     <span class="btns"><span class="btn primary" data-send-chat="${escapeHtml(
