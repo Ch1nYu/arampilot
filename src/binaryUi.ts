@@ -219,7 +219,7 @@ export function renderOrder(swap = false) {
       : ids.map((id) => listRow(id, "")).join("");
   }
 
-  for (const id of ["binTie", "binTop", "binBottom"]) setDisabled(id, !active);
+  setDisabled("binTie", !active);
   setDisabled("binUndo", !(slot?.steps.length || canUndoRanking()));
   setDisabled("binRestart", ids.length < 2);
 }
@@ -230,8 +230,6 @@ export function orderKeyDown(e: KeyboardEvent): boolean {
     ArrowLeft: "challenger",
     ArrowRight: "pivot",
     ArrowUp: "tie",
-    " ": "top",
-    ArrowDown: "bottom",
   };
   if (keys[e.key]) {
     binaryAct(keys[e.key]);
@@ -257,8 +255,6 @@ export function initBinaryUi() {
   });
   const onClick = (id: string, fn: () => void) => document.getElementById(id)?.addEventListener("click", fn);
   onClick("binTie", () => binaryAct("tie"));
-  onClick("binTop", () => binaryAct("top"));
-  onClick("binBottom", () => binaryAct("bottom"));
   onClick("binUndo", undoBinary);
   onClick("binRestart", restartTier);
 }

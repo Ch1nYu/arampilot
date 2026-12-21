@@ -19,7 +19,7 @@ export interface BinarySession {
   clicks: number;
 }
 
-export type BinaryAction = "challenger" | "pivot" | "tie" | "top" | "bottom";
+export type BinaryAction = "challenger" | "pivot" | "tie";
 
 /**
  * Start sorting `tier`. `ids` is the tier's current order; the first `sortedCount` ids count as already
@@ -60,7 +60,7 @@ function lockCurrent(s: BinarySession, index: number, current: number): void {
 
 /**
  * Answer the current comparison. `challenger` / `pivot` close that half of the range and lock the
- * challenger as soon as the range is empty; `tie` / `top` / `bottom` lock it immediately. Each call
+ * challenger as soon as the range is empty; `tie` locks it right after the pivot. Each call
  * costs one click, and a sorted session is returned unchanged.
  */
 export function chooseBinary(s: BinarySession, action: BinaryAction): BinarySession {
@@ -81,12 +81,8 @@ export function chooseBinary(s: BinarySession, action: BinaryAction): BinarySess
   } else if (action === "pivot") {
     next.low = mid + 1;
     if (next.low > next.high) lockCurrent(next, next.low, current);
-  } else if (action === "tie") {
-    lockCurrent(next, mid + 1, current);
-  } else if (action === "top") {
-    lockCurrent(next, 0, current);
   } else {
-    lockCurrent(next, next.sorted.length, current);
+    lockCurrent(next, mid + 1, current);
   }
   return next;
 }

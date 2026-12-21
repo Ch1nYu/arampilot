@@ -66,7 +66,7 @@ describe("createBinarySession", () => {
     expect(orderedIds(empty)).toEqual([]);
     expect(pivotIndex(empty)).toBe(-1);
     expect(stepsLeft(empty)).toBe(0);
-    expect(chooseBinary(empty, "top")).toBe(empty);
+    expect(chooseBinary(empty, "tie")).toBe(empty);
 
     const single = createBinarySession("未分類", [42]);
     expect(isDone(single)).toBe(true);
@@ -124,20 +124,20 @@ describe("chooseBinary", () => {
 
   it("returns a new session and leaves the old one untouched", () => {
     const before = createBinarySession("愛角", [1, 2, 3]);
-    const after = chooseBinary(before, "top");
+    const after = chooseBinary(before, "tie");
     expect(after).not.toBe(before);
     expect(before.sorted).toEqual([1]);
     expect(before.current).toBe(2);
     expect(before.clicks).toBe(0);
-    expect(after.sorted).toEqual([2, 1]);
+    expect(after.sorted).toEqual([1, 2]);
     expect(after.current).toBe(3);
     expect(after.clicks).toBe(1);
   });
 
   it("takes the closer half and resets the range for the next challenger", () => {
-    const s = createBinarySession("本命", [1, 2, 3, 4], 3); // sorted 1,2,3; current 4
-    const after = chooseBinary(s, "top");
-    expect(after.sorted).toEqual([4, 1, 2, 3]);
+    const s = createBinarySession("本命", [1, 2, 3, 4], 3); // sorted 1,2,3; current 4; pivot index 1
+    const after = chooseBinary(s, "tie");
+    expect(after.sorted).toEqual([1, 2, 4, 3]);
     expect(after.current).toBeNull();
     expect(after.queue).toEqual([]);
     expect(isDone(after)).toBe(true);
@@ -145,8 +145,8 @@ describe("chooseBinary", () => {
 
   it("promotes the next queued id after a lock", () => {
     const s = createBinarySession("本命", [1, 2, 3, 4, 5, 6], 3); // sorted 1,2,3; current 4; queue 5,6
-    const after = chooseBinary(s, "top");
-    expect(after.sorted).toEqual([4, 1, 2, 3]);
+    const after = chooseBinary(s, "tie");
+    expect(after.sorted).toEqual([1, 2, 4, 3]);
     expect(after.current).toBe(5);
     expect(after.queue).toEqual([6]);
     expect(after.low).toBe(0);
@@ -161,12 +161,6 @@ describe("chooseBinary", () => {
     expect(after.sorted).toEqual([1, 2, 5, 3, 4]);
     expect(after.clicks).toBe(1);
     expect(isDone(after)).toBe(true);
-  });
-
-  it("anchors top and bottom at the ends", () => {
-    const s = createBinarySession("愛角", [1, 2, 3, 4, 5], 4);
-    expect(chooseBinary(s, "top").sorted).toEqual([5, 1, 2, 3, 4]);
-    expect(chooseBinary(s, "bottom").sorted).toEqual([1, 2, 3, 4, 5]);
   });
 
   it("closes one half of the range without locking while it is still open", () => {
@@ -195,7 +189,7 @@ describe("chooseBinary", () => {
   it("is a no-op on a sorted session", () => {
     const done = createBinarySession("封印", [7]);
     expect(isDone(done)).toBe(true);
-    for (const action of ["challenger", "pivot", "tie", "top", "bottom"] as const) {
+    for (const action of ["challenger", "pivot", "tie"] as const) {
       expect(chooseBinary(done, action)).toBe(done);
     }
     const finished = playOut(createBinarySession("封印", [3, 1, 2])).session;
