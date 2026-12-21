@@ -72,7 +72,7 @@ function tierHtml(tier: string, members: TierChampion[], scores: Record<number, 
   const n = `<span class="n">${members.length}</span>`;
   const head =
     tier === UNRANKED
-      ? `<button type="button" class="tier-fold" aria-expanded="${unrankedOpen}"><svg><use href="#i-chev"/></svg>${dotHtml(tier)}<span class="tn">${tier}</span>${n}</button>`
+      ? `<button type="button" class="tier-fold" aria-expanded="${unrankedOpen}"><svg><use href="#i-chev"/></svg><span class="tn">${tier}</span>${n}</button>`
       : `${dotHtml(tier)}<span class="tn">${tier}</span>${n}`;
   const range = tierRangeText(tier);
   return `<section class="tier${tier === UNRANKED ? " unr" : ""}" data-t="${tier}"><div class="tier-h"${range ? ` title="${range}"` : ""}>${head}</div><div class="chips" data-t="${tier}">${members.map((c) => chipHtml(c, scores[c.id])).join("")}</div></section>`;

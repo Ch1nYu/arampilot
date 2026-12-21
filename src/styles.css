@@ -28,19 +28,37 @@
   --shadow: 0 10px 28px oklch(0 0 0 / .45), 0 2px 6px oklch(0 0 0 / .3);
   --shadow-sm: 0 4px 14px oklch(0 0 0 / .32);
   --aug-bg: oklch(.30 .012 265);
+  /* Control edges. Dark keeps what it had: bordered controls use --line-strong, buttons and
+     search fields have no edge. Light raises them to ≥ 3:1 (WCAG 1.4.11). */
+  --ctl-line: var(--line-strong);
+  --ctl-line-soft: var(--line);
+  --ctl-edge: 0 0 #0000;
+  --sw-off: var(--line-strong);
+  --sw-knob: var(--muted);
+  --knob-shadow: 0 1px 3px oklch(0 0 0 / .35);
 }
 [data-theme="light"] {
   color-scheme: light;
-  --rail: oklch(.928 .009 260);
-  --ground: oklch(.948 .007 260);
-  --surface: oklch(.968 .005 260);
+  /* Ground sits lower than the first fog ladder (.948 → .925) and each surface step is wider
+     (contrast 1.06 → 1.08–1.10), so groups read apart without frames; menus stay at .985. */
+  --rail: oklch(.900 .010 260);
+  --ground: oklch(.925 .008 260);
+  --surface: oklch(.958 .006 260);
   --raised: oklch(.985 .003 260);
-  --hover: oklch(.915 .010 260);
-  --line: oklch(.885 .010 260);
-  --line-strong: oklch(.835 .012 260);
+  --hover: oklch(.890 .011 260);
+  --line: oklch(.862 .011 260);
+  --line-strong: oklch(.800 .013 260);
   --text: oklch(.235 .014 260);
-  --muted: oklch(.455 .016 260);
-  --dim: oklch(.505 .014 260);
+  /* Secondary text stays AA on every surface, the darkest (hover) included: muted ≥ 5.5, dim ≥ 4.7. */
+  --muted: oklch(.440 .016 260);
+  --dim: oklch(.480 .014 260);
+  /* ≥ 3.0:1 against rail, ground, surface, raised and hover alike. */
+  --ctl-line: oklch(.585 .014 260);
+  --ctl-line-soft: var(--ctl-line);
+  --ctl-edge: inset 0 0 0 1px var(--ctl-line);
+  --sw-off: var(--ctl-line);
+  --sw-knob: var(--knob);
+  --knob-shadow: 0 0 0 1px var(--ctl-line), 0 1px 2px oklch(.3 .02 260 / .25);
   --ok: oklch(.50 .11 160);
   --warn: oklch(.55 .12 68);
   --info: oklch(.52 .14 250);
@@ -242,7 +260,7 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 }
 .af-head { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 18px; max-width: 760px; }
 .af-head .modesw { margin-left: auto; }
-.modesw { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; transition: background .12s; }
+.modesw { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: 7px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; box-shadow: var(--ctl-edge); transition: background .12s; }
 .modesw:hover, .modesw[aria-expanded="true"] { background: var(--hover); }
 .modesw .lab { color: var(--dim); }
 .modesw svg { width: 14px; height: 14px; color: var(--dim); }
@@ -293,7 +311,7 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 /* Number slider: the slider for coarse moves, the box for typing and arrow keys. */
 .stepper { display: inline-flex; align-items: center; gap: 10px; flex: none; }
 .stepper input[type=range] { width: 180px; }
-.stepper .num { width: 64px; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--ground); color: var(--text); font: inherit; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; outline: none; }
+.stepper .num { width: 64px; height: 28px; padding: 0 8px; border: 1px solid var(--ctl-line-soft); border-radius: 6px; background: var(--ground); color: var(--text); font: inherit; font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; outline: none; }
 .stepper .num:focus { border-color: var(--accent); }
 .stepper .unit { width: 22px; font-size: 12px; color: var(--dim); }
 
@@ -372,21 +390,21 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 /* ---------- Controls：同高同幾何 ---------- */
 .sw { position: relative; width: 36px; height: 20px; flex: none; display: inline-block; }
 .sw input { opacity: 0; position: absolute; inset: 0; cursor: pointer; z-index: 1; margin: 0; }
-.sw i { position: absolute; inset: 0; background: var(--line-strong); border-radius: var(--radius-pill); transition: background .18s cubic-bezier(.2,.8,.2,1); }
+.sw i { position: absolute; inset: 0; background: var(--sw-off); border-radius: var(--radius-pill); transition: background .18s cubic-bezier(.2,.8,.2,1); }
 .sw i::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
-  background: var(--muted); border-radius: var(--radius-pill);
+  background: var(--sw-knob); border-radius: var(--radius-pill);
   transform: translateX(var(--thumb-offset, 0px)) scaleX(var(--thumb-scale, 1));
   transform-origin: left;
   transition: transform .18s cubic-bezier(.2,.8,.2,1), background-color .18s ease;
 }
 .sw input:checked + i { background: var(--accent); }
 .sw input:checked + i::after { --thumb-offset: 16px; background: var(--accent-ink); }
-.sw input:indeterminate + i { background: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
+.sw input:indeterminate + i { background: color-mix(in srgb, var(--accent) 60%, var(--sw-off)); }
 .sw input:indeterminate + i::after { --thumb-offset: 8px; background: var(--accent-ink); }
 .sw input:active + i::after { --thumb-scale: 1.14; }
 .sw input:checked:not(:indeterminate):active + i::after { --thumb-offset: 14px; }
-.seg { position: relative; display: inline-flex; border: 1px solid var(--line-strong); border-radius: 7px; padding: 2px; height: 30px; align-items: center; flex: none; background: var(--raised); }
+.seg { position: relative; display: inline-flex; border: 1px solid var(--ctl-line); border-radius: 7px; padding: 2px; height: 30px; align-items: center; flex: none; background: var(--raised); }
 .seg button { position: relative; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--muted); padding: 0 12px; height: 100%; line-height: 1; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; border-radius: 5px; transition: color .15s, background .15s, transform .08s; }
 .seg button.on { background: var(--accent); color: var(--accent-ink); }
 .seg:has(.seg-indicator:not([hidden])) button.on { background: transparent; }
@@ -408,12 +426,12 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 .swatch[data-accent="violet"] { background: var(--sw-violet); }
 input[type=range] { -webkit-appearance: none; appearance: none; width: 150px; height: 20px; background: transparent; outline: none; cursor: pointer; --tw: 14px; --fill: calc(var(--tw) / 2 + var(--p, .5) * (100% - var(--tw))); }
 input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: linear-gradient(to right, var(--accent) var(--fill), var(--line-strong) var(--fill)); }
-input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--knob); box-shadow: 0 1px 3px oklch(0 0 0 / .35); transition: transform .12s; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--knob); box-shadow: var(--knob-shadow); transition: transform .12s; }
 input[type=range]:active::-webkit-slider-thumb { transform: scale(1.15); }
 input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--knob); }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; transition: background .12s, color .12s, transform .08s; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; box-shadow: var(--ctl-edge); transition: background .12s, color .12s, transform .08s; }
 .btn:hover { background: var(--hover); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); font-weight: 500; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); font-weight: 500; box-shadow: none; }
 .btn.primary:hover { background: color-mix(in oklch, var(--accent) 88%, var(--text)); }
 .btn.ghost { background: transparent; color: var(--muted); }
 .btn.ghost:hover { background: var(--hover); color: var(--text); }
@@ -427,7 +445,7 @@ kbd { font: 500 11px/1 var(--font); color: var(--dim); background: var(--surface
 .seg button .n { margin-left: 5px; color: inherit; opacity: .6; font-variant-numeric: tabular-nums; }
 .seg button .tdot { margin-right: 6px; }
 .seg button.on .tdot { background: var(--accent-ink); box-shadow: none; }
-.input, select.input { background: var(--ground); border: 1px solid var(--line-strong); color: var(--text); padding: 7px 10px; border-radius: 7px; font: inherit; font-size: 12px; outline: none; }
+.input, select.input { background: var(--ground); border: 1px solid var(--ctl-line); color: var(--text); padding: 7px 10px; border-radius: 7px; font: inherit; font-size: 12px; outline: none; }
 .input:focus { border-color: var(--accent); }
 a.go { color: var(--accent-text, var(--accent)); font-size: 12px; cursor: pointer; text-decoration: none; }
 a.go:hover { text-decoration: underline; }
@@ -486,7 +504,7 @@ a.go:hover { text-decoration: underline; }
 .ov-me .nm.idle { font-size: 14px; font-weight: 500; color: var(--muted); }
 .tierline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .spells { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.spell { display: flex; align-items: center; gap: 7px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px 6px 6px; font: inherit; font-size: 13px; color: inherit; }
+.spell { display: flex; align-items: center; gap: 7px; background: var(--raised); border: 1px solid var(--ctl-line-soft); border-radius: 8px; padding: 6px 12px 6px 6px; font: inherit; font-size: 13px; color: inherit; }
 button.spell { cursor: pointer; transition: border-color .15s, color .15s; }
 button.spell:not(.on):not(.more) { padding: 6px; justify-content: center; }
 button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
@@ -516,7 +534,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .brow .act { justify-self: end; }
 .brow.hot { background: var(--surface); }
 .brow.hot .delta { color: var(--accent-text, var(--accent)); font-weight: 600; }
-.brow .grab { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--line-strong); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
+.brow .grab { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--ctl-line); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
 .brow .grab:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
 .brow .grab.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .brow .grab.primary:hover { color: var(--accent-ink); }
@@ -549,7 +567,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 /* summoner spell pickers (settings page) */
 .spell-picker { position: relative; display: flex; align-items: center; gap: 6px; flex: none; }
-.spell-btn { display: inline-flex; align-items: center; gap: 5px; background: var(--raised); border: 1px solid var(--line-strong); color: var(--muted); border-radius: 7px; padding: 4px 8px 4px 4px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
+.spell-btn { display: inline-flex; align-items: center; gap: 5px; background: var(--raised); border: 1px solid var(--ctl-line); color: var(--muted); border-radius: 7px; padding: 4px 8px 4px 4px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
 .spell-btn:hover { border-color: var(--accent); }
 .spell-btn.on { border-color: var(--accent); color: var(--accent-text, var(--accent)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .spell-btn .spell-ic, .spell-btn .ph { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; flex: none; display: block; }
@@ -591,11 +609,11 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 /* ---------- 英雄 page: one header row, tiers without boxes, make-way drag ---------- */
 .hero-head { display: flex; align-items: center; gap: 12px; min-height: 36px; margin-bottom: 18px; }
 .hero-head .head-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-.savesw { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; transition: background .12s, color .12s; }
+.savesw { display: inline-flex; align-items: center; gap: 4px; max-width: 240px; height: 30px; padding: 0 8px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; box-shadow: var(--ctl-edge); transition: background .12s, color .12s; }
 .savesw span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .savesw svg { width: 14px; height: 14px; flex: none; }
 .savesw:hover, .savesw[aria-expanded="true"] { background: var(--hover); color: var(--text); }
-.search { display: flex; align-items: center; gap: 6px; width: 168px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--surface); color: var(--dim); cursor: text; transition: background .12s; }
+.search { display: flex; align-items: center; gap: 6px; width: 168px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--surface); color: var(--dim); cursor: text; box-shadow: var(--ctl-edge); transition: background .12s; }
 .search:focus-within { background: var(--raised); outline: 2px solid color-mix(in oklch, var(--accent) 60%, transparent); }
 .search svg { width: 15px; height: 15px; flex: none; }
 .search input { width: 100%; min-width: 0; border: 0; background: none; outline: 0; color: var(--text); font: inherit; font-size: 13px; }
@@ -614,11 +632,12 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 
 .board { position: relative; }
 /* Dividers are each tier's top edge, so they travel with the row when a drag shifts it. */
-.tier { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.tier { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .board > .tier:first-of-type { border-top: 0; padding-top: 0; }
 .tier-h { display: flex; align-items: center; gap: 8px; height: 36px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .tier-h .n { font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
-.tier-fold { display: flex; align-items: center; gap: 8px; height: 30px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+/* 未分類 folds: its chevron stands where the other tiers have their dot. */
+.tier-fold { display: flex; align-items: center; gap: 6px; height: 30px; margin-left: -4px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .tier-fold:hover { background: var(--hover); }
 .tier-fold svg { width: 14px; height: 14px; color: var(--dim); transition: transform .18s cubic-bezier(.2,.8,.2,1); }
 .tier.folded .tier-fold svg { transform: rotate(-90deg); }
@@ -710,7 +729,7 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 }
 @media (max-width: 760px) {
   .ord-grid { grid-template-columns: minmax(0, 1fr); }
-  .tier { grid-template-columns: 76px minmax(0, 1fr); }
+  .tier { grid-template-columns: 96px minmax(0, 1fr); }
   .search { width: 130px; }
 }
 
