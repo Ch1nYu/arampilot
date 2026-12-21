@@ -561,9 +561,10 @@ pub struct ChampSelectSessionTracker {
     /// Champions auto bench gave up on this session after LCU kept accepting
     /// swaps that never landed; they are left out of auto suggestions.
     pub bench_given_up: HashSet<i32>,
-    /// A teammate trade (incoming or our own) is waiting for an answer. Auto
+    /// A friend or premade sent a trade request that waits for an answer. Auto
     /// bench swaps hold off meanwhile: changing champion would void the trade
     /// (2026-12-20: a friend's Yuumi offer landed as a bench swap to Malphite).
+    /// Strangers' requests and our own do not hold it (owner, 2026-12-21).
     pub trade_pending: bool,
 }
 

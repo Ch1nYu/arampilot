@@ -153,20 +153,48 @@ pub(crate) fn session_bench_champion_ids(session: &serde_json::Value) -> Vec<i32
         .unwrap_or_default()
 }
 
-/// Whether a teammate trade is waiting for an answer: one a teammate sent us,
-/// or one we sent. A bench swap now would change the champion the trade is for.
-pub(crate) fn session_has_pending_trade(session: &serde_json::Value) -> bool {
+/// Whether any teammate sent us a trade request that is still open.
+pub(crate) fn session_has_received_trade(session: &serde_json::Value) -> bool {
     session
         .get("trades")
         .and_then(|v| v.as_array())
         .is_some_and(|trades| {
-            trades.iter().any(|t| {
-                matches!(
-                    t.get("state").and_then(|v| v.as_str()),
-                    Some("RECEIVED" | "SENT" | "PENDING" | "REQUESTED" | "OUTGOING")
-                )
-            })
+            trades
+                .iter()
+                .any(|t| t.get("state").and_then(|v| v.as_str()) == Some("RECEIVED"))
         })
+}
+
+/// Whether a friend or premade party member sent us a trade request that is
+/// still open. A bench swap now would change the champion the trade is for.
+/// Requests from strangers and ones we sent do not count (owner decision
+/// 2026-12-21): at worst a stranger's pick lands on the bench for everyone.
+pub(crate) fn session_has_pending_ally_trade(
+    session: &serde_json::Value,
+    allied_puuids: &std::collections::HashSet<String>,
+    allied_summoner_ids: &std::collections::HashSet<i64>,
+) -> bool {
+    let Some(trades) = session.get("trades").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    let team = session.get("myTeam").and_then(|v| v.as_array());
+    trades.iter().any(|t| {
+        if t.get("state").and_then(|v| v.as_str()) != Some("RECEIVED") {
+            return false;
+        }
+        let Some(cell) = t.get("cellId").and_then(|v| v.as_i64()) else {
+            return false;
+        };
+        team.into_iter().flatten().any(|m| {
+            if m.get("cellId").and_then(|v| v.as_i64()) != Some(cell) {
+                return false;
+            }
+            let puuid = m.get("puuid").and_then(|v| v.as_str()).unwrap_or("");
+            let sid = m.get("summonerId").and_then(|v| v.as_i64()).unwrap_or(0);
+            (!puuid.is_empty() && allied_puuids.contains(puuid))
+                || (sid > 0 && allied_summoner_ids.contains(&sid))
+        })
+    })
 }
 
 /// Block until the local bench lock for `champion_id` has expired.
@@ -379,7 +407,7 @@ pub(crate) async fn run_auto_bench_swap(
                 // The player is deciding on a trade: leave the champion alone.
                 // The next snapshot after the trade settles suggests again.
                 drop(tr);
-                let reason = format!("隊友換角請求還沒結束，先不自動換【{}】", champ_name);
+                let reason = format!("好友或組排隊友的換角請求還沒結束，先不自動換【{}】", champ_name);
                 abort_auto_bench_swap(&app, &tracker, champion_id, token, "skip", "暫停自動換板凳", &reason)
                     .await;
                 return;
@@ -931,20 +959,36 @@ mod tests {
     #[test]
     fn test_pending_trade_holds_auto_bench() {
         // 2026-12-20: a friend's trade request arrived in the same snapshot
-        // that released a waiting bench swap. Idle slots must not count.
-        let idle = serde_json::json!({ "trades": [
-            { "id": 1, "cellId": 1, "state": "AVAILABLE" },
-            { "id": 2, "cellId": 2, "state": "INVALID" }
-        ]});
-        assert!(!session_has_pending_trade(&idle));
-        assert!(!session_has_pending_trade(&serde_json::json!({})));
-        for state in ["RECEIVED", "SENT"] {
-            let pending = serde_json::json!({ "trades": [
-                { "id": 1, "cellId": 1, "state": "AVAILABLE" },
-                { "id": 2, "cellId": 2, "state": state }
-            ]});
-            assert!(session_has_pending_trade(&pending), "{state} should hold auto bench");
+        // that released a waiting bench swap. Idle slots must not count, and
+        // since 2026-12-21 only a friend's or premade's request holds it.
+        let puuids: std::collections::HashSet<String> = ["friend".to_string()].into();
+        let sids: std::collections::HashSet<i64> = [77].into();
+        let team = json!([
+            { "cellId": 0, "puuid": "me", "summonerId": 10 },
+            { "cellId": 1, "puuid": "friend", "summonerId": 11 },
+            { "cellId": 2, "puuid": "", "summonerId": 77 },
+            { "cellId": 3, "puuid": "stranger", "summonerId": 13 }
+        ]);
+        let session = |cell: i64, state: &str| {
+            json!({ "localPlayerCellId": 0, "myTeam": team, "trades": [
+                { "id": 9, "cellId": 4, "state": "AVAILABLE" },
+                { "id": cell, "cellId": cell, "state": state }
+            ]})
+        };
+        let held = |s: &serde_json::Value| session_has_pending_ally_trade(s, &puuids, &sids);
+
+        assert!(held(&session(1, "RECEIVED")), "friend by puuid");
+        assert!(held(&session(2, "RECEIVED")), "premade by summonerId");
+        assert!(!held(&session(3, "RECEIVED")), "a stranger's request does not hold it");
+        for state in ["SENT", "PENDING", "AVAILABLE", "INVALID", "ACCEPTED", "DECLINED"] {
+            assert!(!held(&session(1, state)), "{state} from/to a friend does not hold it");
         }
+        assert!(!held(&json!({})));
+        // A request from a cell missing in myTeam cannot be classified.
+        assert!(!held(&json!({ "trades": [{ "id": 1, "cellId": 1, "state": "RECEIVED" }] })));
+
+        assert!(session_has_received_trade(&session(3, "RECEIVED")));
+        assert!(!session_has_received_trade(&session(1, "SENT")));
     }
 
     #[test]

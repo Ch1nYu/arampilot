@@ -3168,6 +3168,21 @@ fn is_card_pick_still_pending(
     current_champ_id == 0 || current_champ_id == initial_my_champ_id
 }
 
+/// Fetch the friend and premade identifiers that classify trade requests.
+async fn load_allied_identifiers(lcu: &SharedLcu, tr: &mut ChampSelectSessionTracker) {
+    let (puuids, sids) = lcu.fetch_allied_friend_identifiers().await;
+    // A single failed/empty fetch must not permanently disable friendship
+    // classification: retry a few times — an empty result is usually a
+    // transient LCU hiccup, not a friendless lobby. Stops after the cap.
+    if !puuids.is_empty() || !sids.is_empty() || tr.allies_fetch_attempts >= 2 {
+        tr.allies_loaded = true;
+    } else {
+        tr.allies_fetch_attempts += 1;
+    }
+    tr.allied_puuids = puuids;
+    tr.allied_summoner_ids = sids;
+}
+
 async fn handle_champ_select_event(
     event: &lcu::LcuEvent,
     app_handle: &tauri::AppHandle,
@@ -3246,8 +3261,16 @@ async fn handle_champ_select_event(
     // champion that just landed on the bench would be treated as if it landed
     // later, and the app would wait longer than the official 3s lock.
     update_bench_first_seen(&mut tr, data);
+    // Only a friend's or premade's open request holds auto bench, so classify
+    // the sender first; the fetch runs only once a request has arrived.
+    let mut allies_fetched = false;
     if data.get("trades").is_some() {
-        tr.trade_pending = session_has_pending_trade(data);
+        if !tr.allies_loaded && session_has_received_trade(data) {
+            load_allied_identifiers(lcu, &mut tr).await;
+            allies_fetched = true;
+        }
+        let pending = session_has_pending_ally_trade(data, &tr.allied_puuids, &tr.allied_summoner_ids);
+        tr.trade_pending = pending;
     }
     if data.get("benchChampions").is_some() {
         let bench_ids = session_bench_champion_ids(data);
@@ -3710,7 +3733,7 @@ async fn handle_champ_select_event(
             // Opt-in automation: send the swap ourselves, but only after the
             // local 3s bench lock has expired. Off by default, and never
             // while a manual snipe or another auto swap owns the bench, or
-            // while a teammate trade waits for the player's answer.
+            // while a friend's or premade's trade waits for the player's answer.
             if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay && tr.trade_pending {
                 let key = format!("trade|{}", target_champ_id);
                 if tr.last_bench_skip_log_key.as_ref() != Some(&key) {
@@ -3720,7 +3743,7 @@ async fn handle_champ_select_event(
                         serde_json::json!({
                             "kind": "skip",
                             "title": "暫停自動換板凳",
-                            "reason": format!("隊友換角請求還沒結束，先不自動換【{}】", name_of(target_champ_id))
+                            "reason": format!("好友或組排隊友的換角請求還沒結束，先不自動換【{}】", name_of(target_champ_id))
                         }),
                     );
                 }
@@ -3762,20 +3785,8 @@ async fn handle_champ_select_event(
 
     // 2. Suggest a verdict for incoming trade requests from teammates
     if let Some(trades) = data.get("trades").and_then(|v| v.as_array()) {
-        if !tr.allies_loaded {
-            let (puuids, sids) = lcu.fetch_allied_friend_identifiers().await;
-            // A single failed/empty fetch must not permanently disable friendship
-            // classification: retry a few times — an empty result is usually a
-            // transient LCU hiccup, not a friendless lobby. Stops after the cap.
-            if !puuids.is_empty() || !sids.is_empty() || tr.allies_fetch_attempts >= 2 {
-                tr.allied_puuids = puuids;
-                tr.allied_summoner_ids = sids;
-                tr.allies_loaded = true;
-            } else {
-                tr.allies_fetch_attempts += 1;
-                tr.allied_puuids = puuids;
-                tr.allied_summoner_ids = sids;
-            }
+        if !tr.allies_loaded && !allies_fetched {
+            load_allied_identifiers(lcu, &mut tr).await;
         }
 
         for t in trades {
