@@ -100,9 +100,19 @@ export function applyHideClientConfig(value: boolean | undefined) {
   loadedHide = value ?? false;
   const el = document.getElementById(HIDE_ID) as HTMLInputElement | null;
   if (el) el.checked = loadedHide;
+  syncHideRow();
 }
 
-const HIDE_HINT = "開了「保持 LoL 縮小」時，改成直接藏起用戶端，不會彈出來又縮回去";
+/** Short enough for the row summary, which the page shows while the switch is on. */
+const HIDE_SUM = "搭配「保持 LoL 縮小」，不再彈出";
+/** The whole sentence, on hover over the row. */
+const HIDE_TIP = "開了「保持 LoL 縮小」時，改成直接藏起用戶端，不會彈出來又縮回去；進遊戲時還原成最小化";
+
+/** Dims the row while off, like the page's own rows (it is added after the page paints them). */
+function syncHideRow() {
+  const el = document.getElementById(HIDE_ID) as HTMLInputElement | null;
+  document.getElementById("auto-hide-client")?.classList.toggle("off", !!el && !el.checked);
+}
 
 function injectHideSwitch() {
   if (document.getElementById(HIDE_ID)) return;
@@ -112,14 +122,18 @@ function injectHideSwitch() {
   feat.className = "af-feat";
   feat.id = "auto-hide-client";
   feat.innerHTML = `
-    <div class="af-fhead">
+    <div class="af-fhead" title="${HIDE_TIP}">
       <span class="af-ftitle" id="t-hideClient">藏起客戶端（不彈出）</span>
-      <span class="af-sum" title="${HIDE_HINT}">${HIDE_HINT}</span>
-      <label class="sw"><input type="checkbox" id="${HIDE_ID}" aria-labelledby="t-hideClient"><i></i></label>
+      <span class="af-sum">${HIDE_SUM}</span>
+      <label class="sw"><input type="checkbox" id="${HIDE_ID}" aria-labelledby="t-hideClient" aria-describedby="d-hideClient"><i></i></label>
       <span class="af-chev-sp"></span>
-    </div>`;
+    </div>
+    <span id="d-hideClient" hidden>${HIDE_TIP}</span>`;
   anchor.after(feat);
-  (document.getElementById(HIDE_ID) as HTMLInputElement).checked = loadedHide;
+  const input = document.getElementById(HIDE_ID) as HTMLInputElement;
+  input.checked = loadedHide;
+  input.addEventListener("change", syncHideRow);
+  syncHideRow();
 }
 
 /* ---------- Overview ---------- */
