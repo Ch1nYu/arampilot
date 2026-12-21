@@ -4,6 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { matchesChampion } from "./championSearch";
 import { escapeHtml, thumb } from "./html";
+import { isImeKey } from "./keyboard";
 import { addLog } from "./logs";
 import { closeMenu, openMenu, toggleMenu, type MenuEntry } from "./menu";
 import { editRanking } from "./rankingStore";
@@ -131,23 +132,103 @@ export function refreshBoardNumbers() {
   refreshEmptyState();
 }
 
+/* ---------- Search: locate, never filter ---------- */
+// Every chip stays where it is, so a drag during a search measures and scores against the whole
+// tier. Matches get a ring, the rest step back, and Enter / arrows walk the matches like Ctrl+F.
+
+/** The board row a champion is drawn in (an unknown tier is drawn as 未分類). */
+function boardTier(c: TierChampion): string {
+  return (TIER_ORDER as readonly string[]).includes(c.t) ? c.t : UNRANKED;
+}
+
+/** Every champion of a tier in ranking order: what a drag measures and drops among, whatever the search shows. */
+export function dragTierIds(list: TierChampion[], tier: string): number[] {
+  return list.filter((c) => boardTier(c) === tier).map((c) => c.id);
+}
+
+/** Ids matching the query in board order (tier by tier, as drawn); none for an empty query. */
+export function searchHits(list: TierChampion[], query: string): number[] {
+  if (!query.trim()) return [];
+  return TIER_ORDER.flatMap((t) => list.filter((c) => boardTier(c) === t && matchesChampion(query, c.id, c.n)).map((c) => c.id));
+}
+
+/** The next (or previous) match, wrapping around; -1 without matches. */
+export function stepHit(pos: number, count: number, dir: 1 | -1): number {
+  if (count <= 0) return -1;
+  return (((pos < 0 ? (dir > 0 ? -1 : 0) : pos) + dir) % count + count) % count;
+}
+
+let hitIds: number[] = [];
+let hitPos = -1;
+
 function searchQuery(): string {
   return (document.getElementById("search") as HTMLInputElement | null)?.value ?? "";
 }
 
-function applySearch() {
+/** Ring the matches. A new query starts at the first match; a redraw keeps the one stepped to. */
+function applySearch(newQuery = false) {
   const board = document.getElementById("tiers");
   if (!board) return;
   const q = searchQuery();
-  const names = new Map(state.profileList.map((c) => [c.id, c.n]));
+  const current = hitIds[hitPos];
+  hitIds = searchHits(state.profileList, q);
+  const kept = newQuery ? -1 : hitIds.indexOf(current);
+  hitPos = kept >= 0 ? kept : hitIds.length ? 0 : -1;
+  const hits = new Set(hitIds);
+  board.classList.toggle("searching", q.trim() !== "");
   board.querySelectorAll<HTMLElement>(".chip").forEach((chip) => {
-    const id = Number(chip.dataset.id);
-    chip.classList.toggle("hide", q.trim() !== "" && !matchesChampion(q, id, names.get(id) ?? ""));
+    chip.classList.toggle("hit", hits.has(Number(chip.dataset.id)));
   });
-  const open = unrankedOpen || q.trim() !== "";
+  markCurrentHit(board);
+  // 未分類 opens while it holds a match, and folds back once the search moves on.
+  const unrHit = state.profileList.some((c) => boardTier(c) === UNRANKED && hits.has(c.id));
+  const open = unrankedOpen || unrHit;
   const unr = board.querySelector<HTMLElement>(".tier.unr");
   unr?.classList.toggle("folded", !open);
   unr?.querySelector(".tier-fold")?.setAttribute("aria-expanded", String(open));
+  if (newQuery) revealHit();
+}
+
+function markCurrentHit(board: HTMLElement) {
+  const id = hitIds[hitPos];
+  board.querySelector(".chip.hit-cur")?.classList.remove("hit-cur");
+  if (id !== undefined) board.querySelector(`.chip[data-id="${id}"]`)?.classList.add("hit-cur");
+  const count = document.getElementById("searchCount");
+  if (count) {
+    const q = searchQuery().trim();
+    count.textContent = !q ? "" : hitIds.length ? `${hitPos + 1}/${hitIds.length}` : "沒有";
+  }
+}
+
+/** Scroll the current match into the middle of the page. */
+function revealHit() {
+  const id = hitIds[hitPos];
+  if (id === undefined) return;
+  document.querySelector<HTMLElement>(`#tiers .chip[data-id="${id}"]`)?.scrollIntoView({
+    block: "center",
+    behavior: reducedMotion() ? "auto" : "smooth",
+  });
+}
+
+function onSearchKey(e: KeyboardEvent) {
+  if (isImeKey(e)) return;
+  const input = e.currentTarget as HTMLInputElement;
+  if (e.key === "Escape") {
+    if (!input.value) return;
+    e.preventDefault();
+    e.stopPropagation();
+    input.value = "";
+    applySearch(true);
+    return;
+  }
+  const dir = e.key === "ArrowDown" || (e.key === "Enter" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || e.key === "Enter" ? -1 : 0;
+  if (!dir) return;
+  e.preventDefault();
+  if (!hitIds.length) return;
+  hitPos = stepHit(hitPos, hitIds.length, dir);
+  const board = document.getElementById("tiers");
+  if (board) markCurrentHit(board);
+  revealHit();
 }
 
 /** Show a chip that an action just touched. */
@@ -223,14 +304,17 @@ function measure(d: ChipDrag) {
     const box = sec.querySelector<HTMLElement>(".chips")!;
     const r = sec.getBoundingClientRect();
     const collapsed = sec.classList.contains("folded");
-    const cells = [...box.querySelectorAll<HTMLElement>(":scope > .chip:not(.hide)")];
+    const tier = sec.dataset.t ?? "";
+    // The whole tier, never only what a search rings: the drop and its scores use every neighbour.
+    const ids = dragTierIds(state.profileList, tier);
+    const cells = [...box.querySelectorAll<HTMLElement>(":scope > .chip")];
     for (const el of cells) d.chips.set(Number(el.dataset.id), el);
     const cs = getComputedStyle(box);
     const tracks = cs.gridTemplateColumns.split(" ").filter((t) => t && t !== "none");
     const br = box.getBoundingClientRect();
     const first = cells[0]?.getBoundingClientRect();
     return {
-      tier: sec.dataset.t ?? "",
+      tier,
       x0: br.left - b.left,
       y0: br.top - b.top,
       cols: Math.max(1, tracks.length),
@@ -242,7 +326,7 @@ function measure(d: ChipDrag) {
       bottom: r.bottom - b.top,
       left: r.left - b.left,
       right: r.right - b.left,
-      ids: cells.map((el) => Number(el.dataset.id)),
+      ids,
       collapsed,
     };
   });
@@ -693,10 +777,12 @@ export function initHeroPage(d: HeroPageDeps) {
       applySearch();
     }
   });
-  document.getElementById("search")?.addEventListener("input", () => {
+  const search = document.getElementById("search");
+  search?.addEventListener("input", () => {
     cancelDrag();
-    applySearch();
+    applySearch(true);
   });
+  search?.addEventListener("keydown", onSearchKey);
   const more = document.getElementById("heroMoreBtn");
   more?.addEventListener("click", () => toggleMenu(more, moreEntries, { alignEnd: true, label: "更多" }));
   document.getElementById("btnSortOpen")?.addEventListener("click", () => deps.openSort(isUnsorted() || state.profileList.some((c) => c.t === UNRANKED) ? "classify" : "order"));

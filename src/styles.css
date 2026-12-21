@@ -590,6 +590,7 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .search svg { width: 15px; height: 15px; flex: none; }
 .search input { width: 100%; min-width: 0; border: 0; background: none; outline: 0; color: var(--text); font: inherit; font-size: 13px; }
 .search input::placeholder { color: var(--dim); }
+.search-n { flex: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 /* The hint clears while the box has focus and comes back on blur when the box is still empty. */
 .search input:focus::placeholder { color: transparent; }
 
@@ -627,7 +628,13 @@ button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(
 .chip .fl.lock { color: var(--muted); }
 .chip .fl.give { color: var(--ok); }
 .chip .fl.nograb { color: var(--danger); }
-.chip.hide { display: none; }
+/* Search locates instead of filtering (heroPage.ts): every chip stays put, matches get an accent
+   ring (the current one a heavier ring and a tint), the rest step back through colour, not opacity. */
+#tiers .chip.hit { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--accent) 70%, transparent); }
+#tiers .chip.hit-cur { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in oklch, var(--accent) 12%, var(--surface)); }
+#tiers.searching .chip:not(.hit) .nm { color: var(--dim); }
+#tiers.searching .chip:not(.hit) .sc { color: color-mix(in oklch, var(--dim) 55%, var(--surface)); }
+#tiers.searching .chip:not(.hit) :is(img, .ph, .fl) { opacity: .35; }
 .chip.pulse { animation: chipPulse .26s cubic-bezier(.2,.8,.2,1); }
 @keyframes chipPulse { from { transform: scale(.94); opacity: .5; } }
 .board-empty { display: grid; justify-items: center; gap: 14px; padding: 36px 0 30px; margin-bottom: 12px; }
