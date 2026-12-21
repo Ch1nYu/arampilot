@@ -61,6 +61,15 @@ pub fn begin(auto_accept: bool, raised: bool) {
     *view() = Some(ReadyCheckView { active: true, auto_accept, raised, ..Default::default() });
 }
 
+/// The app came forward for the ready check that is on: remembered, so the
+/// window is unpinned when it ends. `None` when no ready check is on.
+pub fn mark_raised() -> Option<ReadyCheckView> {
+    let mut current = view();
+    let v = current.as_mut().filter(|v| v.active)?;
+    v.raised = true;
+    Some(v.clone())
+}
+
 /// Folds one ready-check event into the view and returns it.
 pub fn update(data: &serde_json::Value) -> ReadyCheckView {
     let (active, response, left_sec) = read(data);
@@ -88,6 +97,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The view is one static: tests that change it take turns.
+    static VIEW_TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn the_timer_counts_up_to_twelve_seconds() {
         assert_eq!(seconds_left(Some(0.0)), 12.0);
@@ -100,6 +112,7 @@ mod tests {
 
     #[test]
     fn a_ready_check_is_followed_from_start_to_answer_to_end() {
+        let _turn = VIEW_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         clear();
         assert!(!is_active());
         begin(false, true);
@@ -118,5 +131,18 @@ mod tests {
         assert!(!is_active());
         assert_eq!(current(), ReadyCheckView::default());
         assert!(!update(&serde_json::Value::Null).active, "a Delete event");
+    }
+
+    #[test]
+    fn a_late_raise_is_remembered_only_while_a_ready_check_is_on() {
+        let _turn = VIEW_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        clear();
+        assert_eq!(mark_raised(), None, "nothing to answer, nothing to pin");
+        begin(true, false);
+        update(&json!({ "state": "InProgress", "playerResponse": "None", "timer": 3.0 }));
+        let v = mark_raised().expect("auto accept failed during this ready check");
+        assert!(v.raised && v.auto_accept && v.active);
+        assert!(current().raised, "kept, so the window is unpinned when it ends");
+        clear();
     }
 }

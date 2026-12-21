@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { champSelectDeadline, champSelectPhaseLabel, readyCheckLine, secondsLeft, type ReadyCheckView } from "./clientPanel";
+import {
+  champSelectDeadline, champSelectPhaseLabel, justRaised, readyCheckLine, secondsLeft, type ReadyCheckView,
+} from "./clientPanel";
 
 const view = (over: Partial<ReadyCheckView> = {}): ReadyCheckView => ({
   active: true,
@@ -30,6 +32,17 @@ describe("readyCheckLine", () => {
     });
     expect(readyCheckLine(view({ response: "Declined" }), 4)?.buttons).toBe(false);
     expect(readyCheckLine(view({ active: false }), 4)).toBeNull();
+  });
+});
+
+describe("justRaised", () => {
+  it("shows the overview once, when the app comes forward for a ready check", () => {
+    const idle = view({ active: false, raised: false });
+    expect(justRaised(idle, view())).toBe(true);
+    expect(justRaised(view(), view({ left_sec: 8 })), "later updates of the same check").toBe(false);
+    expect(justRaised(view({ raised: false }), view()), "auto accept failed meanwhile").toBe(true);
+    expect(justRaised(idle, view({ raised: false })), "not raised").toBe(false);
+    expect(justRaised(view(), idle)).toBe(false);
   });
 });
 

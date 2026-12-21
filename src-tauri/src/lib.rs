@@ -3078,6 +3078,11 @@ fn auto_queue_allowed(cfg: &AppConfig, lobby: &serde_json::Value) -> bool {
 /// with the alert sound; [`client_panel`] keeps it on top until the ready
 /// check ends.
 fn raise_ready_check_panel(app: &tauri::AppHandle, why: &str) {
+    // Only for a ready check that is still on: the pin is lifted when it ends.
+    let Some(view) = client_panel::mark_raised() else {
+        return;
+    };
+    let _ = app.emit("client-ready-check", &view);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         show_main_window(&handle);
@@ -3106,15 +3111,13 @@ async fn update_ready_check_panel(
 ) -> Option<modes::QueueInfo> {
     let (active, response, _) = client_panel::read(data);
     let mut queue = None;
+    let mut raise = false;
     if active && !client_panel::is_active() {
         let info = lcu.fetch_current_queue().await;
         let cfg = config.read().await.clone();
         let kind = info.kind();
-        let raise = response == "None" && minimize::should_raise_panel(&cfg, kind);
-        client_panel::begin(minimize::auto_accept_applies(&cfg, kind), raise);
-        if raise {
-            raise_ready_check_panel(app, "自動接受沒開，用戶端會藏起來；請在 ARAMPilot 接受或拒絕");
-        }
+        raise = response == "None" && minimize::should_raise_panel(&cfg, kind);
+        client_panel::begin(minimize::auto_accept_applies(&cfg, kind), false);
         queue = Some(info);
     }
     let was_raised = client_panel::current().raised;
@@ -3122,7 +3125,12 @@ async fn update_ready_check_panel(
     if !view.active && was_raised {
         unpin_main_window(app);
     }
-    let _ = app.emit("client-ready-check", &view);
+    if raise {
+        // Emits the view itself, marked raised.
+        raise_ready_check_panel(app, "自動接受沒開，用戶端會藏起來；請在 ARAMPilot 接受或拒絕");
+    } else {
+        let _ = app.emit("client-ready-check", &view);
+    }
     queue
 }
 

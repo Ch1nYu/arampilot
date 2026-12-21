@@ -43,6 +43,15 @@ export function readyCheckLine(view: ReadyCheckView, left: number): { head: stri
   return { head: "找到對戰", detail, buttons: true };
 }
 
+/**
+ * The backend just brought the app forward for this ready check: show the
+ * overview, where the accept panel is. Only on that transition, so a player
+ * who moves to another page during the countdown stays there.
+ */
+export function justRaised(prev: ReadyCheckView, next: ReadyCheckView): boolean {
+  return next.active && next.raised && !(prev.active && prev.raised);
+}
+
 /** Champ select timer phases, as the overview names them. */
 export function champSelectPhaseLabel(phase: string): string {
   switch (phase) {
@@ -220,6 +229,8 @@ function render() {
 }
 
 function adoptReadyCheck(view: ReadyCheckView) {
+  // Navigation belongs to main.ts; its nav item does the switch.
+  if (justRaised(readyCheck, view)) document.querySelector<HTMLElement>('.nav[data-go="overview"]')?.click();
   readyCheck = view;
   readyCheckAt = Date.now();
   render();
