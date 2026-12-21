@@ -404,16 +404,20 @@ h1 { font-family: var(--head); font-size: 20px; font-weight: 700; letter-spacing
 .sw input:indeterminate + i::after { --thumb-offset: 8px; background: var(--accent-ink); }
 .sw input:active + i::after { --thumb-scale: 1.14; }
 .sw input:checked:not(:indeterminate):active + i::after { --thumb-offset: 14px; }
-.seg { position: relative; display: inline-flex; border: 1px solid var(--ctl-line); border-radius: 7px; padding: 2px; height: 30px; align-items: center; flex: none; background: var(--raised); }
-.seg button { position: relative; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--muted); padding: 0 12px; height: 100%; line-height: 1; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; border-radius: 5px; transition: color .15s, background .15s, transform .08s; }
+/* Segmented control: the selected pill sits --seg-gap inside the 1px edge on every side, and its
+   radius is the outer radius minus that edge and gap, so the two curves stay concentric. */
+.seg {
+  --seg-r: 7px; --seg-gap: 2px; --seg-in-r: calc(var(--seg-r) - 1px - var(--seg-gap));
+  position: relative; display: inline-flex; border: 1px solid var(--ctl-line); border-radius: var(--seg-r); padding: var(--seg-gap); height: 30px; align-items: center; flex: none; background: var(--raised);
+}
+.seg button { position: relative; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; color: var(--muted); padding: 0 12px; height: 100%; line-height: 1; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; border-radius: var(--seg-in-r); transition: color .15s, background .15s, transform .08s; }
 .seg button.on { background: var(--accent); color: var(--accent-ink); }
 .seg:has(.seg-indicator:not([hidden])) button.on { background: transparent; }
+/* Placed with left/top/width/height (formControls.ts), never scaled: a scaled layer stretched the
+   corners and blurred the edge into a grey ring, and kept the labels above it off subpixel text. */
 .seg-indicator {
-  position: absolute; inset: 0 auto auto 0; border-radius: 5px; background: var(--accent); pointer-events: none;
-  /* Reference size used by the translate/scale in formControls.ts. */
-  width: 100px; height: 24px;
-  transform-origin: top left;
-  transition: transform .18s cubic-bezier(.2,.8,.2,1);
+  position: absolute; left: 0; top: 0; border-radius: var(--seg-in-r); background: var(--accent); pointer-events: none;
+  transition: left .18s cubic-bezier(.2,.8,.2,1), width .18s cubic-bezier(.2,.8,.2,1), top .18s cubic-bezier(.2,.8,.2,1), height .18s cubic-bezier(.2,.8,.2,1);
 }
 .swatches { display: flex; gap: 8px; }
 .swatch { width: 22px; height: 22px; border: 0; border-radius: 50%; cursor: pointer; box-shadow: inset 0 0 0 1px oklch(0 0 0 / .15); transition: transform .12s; }

@@ -38,6 +38,23 @@ export function initFormControls(onChange: () => void, onCommit: () => void = on
   initSteppers(onChange, onCommit);
 }
 
+/** A segment button's box inside its `.seg`, in whole CSS pixels from the padding edge. */
+export interface SegmentBox { left: number; top: number; width: number; height: number }
+
+/** The box the selected pill takes over, or null while the button has no layout (hidden page). */
+export function segmentBox(button: HTMLElement): SegmentBox | null {
+  const { offsetLeft: left, offsetTop: top, offsetWidth: width, offsetHeight: height } = button;
+  return width && height ? { left, top, width, height } : null;
+}
+
+/** Sizes the pill itself instead of scaling a fixed box, so its corners and edges stay crisp. */
+export function placeSegmentIndicator(indicator: HTMLElement, box: SegmentBox) {
+  for (const key of ["left", "top", "width", "height"] as const) {
+    const value = `${box[key]}px`;
+    if (indicator.style[key] !== value) indicator.style[key] = value;
+  }
+}
+
 function initSegmentIndicators() {
   if (typeof ResizeObserver === "undefined" || typeof MutationObserver === "undefined") return;
   const segments = new Map<Node, { measure: () => void; showSelection: () => void }>();
@@ -57,23 +74,17 @@ function initSegmentIndicators() {
     indicator.hidden = true;
     indicator.setAttribute("aria-hidden", "true");
     seg.prepend(indicator);
-    const transforms = new Map<HTMLButtonElement, string>();
+    const boxes = new Map<HTMLButtonElement, SegmentBox | null>();
     const segment = {
       // ResizeObserver runs after layout. Changing selection leaves these button sizes intact.
       measure() {
-        for (const button of buttons) {
-          const width = button.offsetWidth;
-          const height = button.offsetHeight;
-          transforms.set(button, width && height
-            ? `translate(${button.offsetLeft}px, ${button.offsetTop}px) scale(${width / 100}, ${height / 24})`
-            : "");
-        }
+        for (const button of buttons) boxes.set(button, segmentBox(button));
       },
       showSelection() {
         const button = buttons.find((choice) => choice.classList.contains("on"));
-        const transform = button ? transforms.get(button) : undefined;
-        if (transform && indicator.style.transform !== transform) indicator.style.transform = transform;
-        indicator.hidden = !transform;
+        const box = button ? boxes.get(button) : undefined;
+        if (box) placeSegmentIndicator(indicator, box);
+        indicator.hidden = !box;
       },
     };
     segments.set(seg, segment);
