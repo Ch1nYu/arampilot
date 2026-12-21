@@ -200,7 +200,7 @@ impl Default for ModeSettings {
     fn default() -> Self {
         Self {
             auto_card_select: true,
-            card_select_delay_sec: 1.5,
+            card_select_delay_sec: 2.5,
             card_select_strategy: "highest_score".to_string(),
             auto_card_execute: false,
             auto_bench_swap: true,
@@ -264,6 +264,9 @@ pub struct AppConfig {
     pub accept_minimize_client: bool,
     /// Opt-in: minimize the League client again when champ select starts (it pops up there too).
     pub champ_select_minimize_client: bool,
+    /// Opt-in, Windows only: where the two switches above minimize the client,
+    /// hide its window instead so it never pops up (`minimize::hide_allowed`).
+    pub hide_client_window: bool,
     /// Opt-in: skip the post-game stats screen and return to the lobby after a finished game.
     pub auto_play_again: bool,
     /// Opt-in: as party leader, start matchmaking once every party member is back in the lobby.
@@ -381,6 +384,7 @@ impl Default for AppConfig {
             accept_notify: "sound".to_string(),
             accept_minimize_client: false,
             champ_select_minimize_client: false,
+            hide_client_window: false,
             auto_play_again: false,
             auto_start_queue: false,
             auto_start_queue_solo: false,
@@ -1631,6 +1635,7 @@ mod tests {
         assert!(!cfg.auto_play_again);
         assert!(!cfg.accept_minimize_client);
         assert!(!cfg.champ_select_minimize_client);
+        assert!(!cfg.hide_client_window);
         assert!(!cfg.auto_start_queue);
         assert!(!cfg.auto_honor_party);
         // A config written before these switches existed must load with them off.
@@ -1638,6 +1643,7 @@ mod tests {
         assert!(!legacy.auto_play_again);
         assert!(!legacy.accept_minimize_client);
         assert!(!legacy.champ_select_minimize_client);
+        assert!(!legacy.hide_client_window, "hiding the client is opt-in");
         assert!(!legacy.auto_start_queue);
         assert!(!legacy.auto_honor_party);
         assert!(legacy.auto_accept);
@@ -1747,6 +1753,18 @@ mod tests {
         assert_eq!(sanitized_ui_scale(0.1), UI_SCALE_MIN);
         assert_eq!(sanitized_ui_scale(f64::NAN), 1.0);
         assert_eq!(sanitized_ui_scale(1.3), 1.3);
+    }
+
+    #[test]
+    fn test_card_delay_default_is_only_for_new_installs() {
+        // Owner decision 2026-12-21: new installs wait 2.5 s; a saved value stays.
+        assert_eq!(ModeSettings::default().card_select_delay_sec, 2.5);
+        assert_eq!(AppConfig::default().aram_settings.card_select_delay_sec, 2.5);
+        let saved: ModeSettings = serde_json::from_value(serde_json::json!({
+            "card_select_delay_sec": 1.2
+        }))
+        .expect("saved ModeSettings must load");
+        assert_eq!(saved.card_select_delay_sec, 1.2);
     }
 
     #[test]

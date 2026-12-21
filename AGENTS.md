@@ -5,6 +5,7 @@
 ## 硬性邊界
 
 - 禁止任何遊戲內輸入模擬（虛擬按鍵或滑鼠）；自動化一律走本地 LCU API 與 `https://127.0.0.1:2999`。這是 Vanguard 紅線。
+  - 唯一例外（owner 2026-12-21 核准，只限 Windows、預設關閉的「藏起客戶端」）：`src-tauri/src/client_window.rs` 可以監看並顯示／隱藏 `LeagueClientUx` 的頂層 UI 視窗（`SetWinEventHook` 收視窗事件、`ShowWindowAsync`，玩家按「打開 LoL 用戶端」時加 `SetForegroundWindow`）。範圍到此為止：不送任何輸入、不注入、不讀寫記憶體、不碰遊戲本體 `League of Legends.exe` 或 Riot Client 的其他程序。要擴大範圍先問 owner。
 - `%APPDATA%/ARAMPilot/config.json` 是使用者的真實設定（舊名 `lol-aram-assistant`，啟動時自動改名）。任何寫入 profile 的路徑都必須保留每個英雄的 `elo` / `matches` 欄位，否則會清掉大比拚的累積權重。
 
 ## 驗證（宣稱完成前必跑）

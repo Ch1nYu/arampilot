@@ -1,4 +1,5 @@
 pub mod app_update;
+mod client_panel;
 mod client_window;
 pub mod config;
 pub mod dev_restart;
@@ -649,6 +650,56 @@ async fn get_active_account(state: State<'_, SharedAccount>) -> Result<Option<Ac
     Ok(state.read().await.clone())
 }
 
+/// 打開 LoL 用戶端 (overview button and tray).
+#[tauri::command]
+async fn open_lol_client(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
+    minimize::open_client(&app, &lcu).await
+}
+
+/// Accept the ready check from the app's panel.
+#[tauri::command]
+async fn ready_check_accept(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
+    let result = lcu.accept_ready_check().await;
+    let (kind, title, reason) = match &result {
+        Ok(()) => ("act", "已手動接受對戰", "POST /lol-matchmaking/v1/ready-check/accept".to_string()),
+        Err(e) => ("err", "手動接受對戰失敗", e.clone()),
+    };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+    result
+}
+
+/// Decline the ready check from the app's panel.
+#[tauri::command]
+async fn ready_check_decline(app: tauri::AppHandle, lcu: State<'_, SharedLcu>) -> Result<(), String> {
+    let result = lcu.decline_ready_check().await;
+    let (kind, title, reason) = match &result {
+        Ok(()) => ("act", "已拒絕對戰", "POST /lol-matchmaking/v1/ready-check/decline".to_string()),
+        Err(e) => ("err", "拒絕對戰失敗", e.clone()),
+    };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+    result
+}
+
+/// What the overview's client panel needs when the page opens.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ClientPanelState {
+    /// 藏起客戶端 can work on this computer (Windows, hooks installed).
+    hide_supported: bool,
+    /// Client windows the app hid right now.
+    hidden_windows: usize,
+    ready_check: client_panel::ReadyCheckView,
+}
+
+#[tauri::command]
+fn get_client_panel_state() -> ClientPanelState {
+    ClientPanelState {
+        hide_supported: minimize::hide_supported(),
+        hidden_windows: client_window::hidden_windows().len(),
+        ready_check: client_panel::current(),
+    }
+}
+
 /// Snapshot the live config into `backups/` before a destructive edit (PK apply).
 ///
 /// Returns the written path so the UI can name the backup in its log line.
@@ -1121,7 +1172,16 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
             }
             None
         }
-        MatchStep::Close => MATCHES.lock().ok().and_then(|mut m| m.finish()),
+        MatchStep::Close => {
+            // Last chance for the game id: without it the result is never filled.
+            if MATCHES.lock().is_ok_and(|m| m.missing_game_id()) {
+                let game_id = lcu.fetch_gameflow_session().await.as_ref().and_then(session_game_id);
+                if let Ok(mut m) = MATCHES.lock() {
+                    m.mark_game_started(game_id);
+                }
+            }
+            MATCHES.lock().ok().and_then(|mut m| m.finish())
+        }
         _ => None,
     };
     if let Some(record) = finished {
@@ -1147,7 +1207,7 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
     spawn(async move {
         for wait_secs in [10, 60, 180] {
             tokio::time::sleep(std::time::Duration::from_secs(wait_secs)).await;
-            if backfill_match_results(&lcu).await {
+            if backfill_match_results(&app, &lcu).await {
                 let _ = app.emit("match-history-updated", ());
             }
             let resolved = !match_history::read_records(&path)
@@ -1165,9 +1225,13 @@ fn save_match_record(app: &tauri::AppHandle, lcu: &SharedLcu, record: match_hist
 /// match history, and tags pre-0.5 records with the logged-in account when it
 /// played them; true when the file changed.
 ///
-/// Only games the client still lists are fetched: older ids would answer 404 on
-/// every page open.
-async fn backfill_match_results(lcu: &SharedLcu) -> bool {
+/// Games the client still lists are fetched every time. Games of this account
+/// that left the list still missing data are asked for by id once per run
+/// (older ids answered on every page open would only repeat the same 404s).
+/// An unknown game the client answers 404 for, or one without a game id, can
+/// never be filled ([`match_history::is_unfillable`]): it is removed after the
+/// whole file is copied to `backups/`, with one log line.
+async fn backfill_match_results(app: &tauri::AppHandle, lcu: &SharedLcu) -> bool {
     let path = match_history_path();
     let records = match_history::read_records(&path);
     let mut wanted: Vec<i64> = records
@@ -1205,6 +1269,40 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
             games.push((game_id, game));
         }
     }
+    let direct: Vec<i64> = {
+        let mut tried = DIRECT_LOOKUP_TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        match_history::direct_lookup_ids(&records, &listed, &current_puuid)
+            .into_iter()
+            .filter(|id| tried.insert(*id))
+            .collect()
+    };
+    let mut not_found = std::collections::HashSet::new();
+    let (mut found, mut failed) = (0usize, Vec::new());
+    for &game_id in &direct {
+        match lcu.lookup_game(game_id).await {
+            match_history::GameLookup::Found(game) => {
+                found += 1;
+                games.push((game_id, game));
+            }
+            match_history::GameLookup::NotFound => {
+                not_found.insert(game_id);
+            }
+            match_history::GameLookup::Failed(why) => failed.push(format!("{game_id}：{why}")),
+        }
+    }
+    if !direct.is_empty() {
+        let mut reason = format!(
+            "{} 場已不在用戶端最近 20 場：查回 {found} 場、用戶端查無 {} 場、查詢失敗 {} 場",
+            direct.len(),
+            not_found.len(),
+            failed.len()
+        );
+        if !failed.is_empty() {
+            reason.push_str(&format!("（{}）", failed.join("；")));
+        }
+        let kind = if failed.is_empty() { "sys" } else { "err" };
+        let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": "用 gameId 補對戰紀錄", "reason": reason }));
+    }
     let details = if games.is_empty() {
         Vec::new()
     } else {
@@ -1234,10 +1332,51 @@ async fn backfill_match_results(lcu: &SharedLcu) -> bool {
     let detailed = match_history::apply_details(&mut records, details);
     // Records from before 0.5 get the account that played them, once known.
     let claimed = match_history::claim_records(&mut records, &listed, &current_puuid, &current_name);
-    if !(resolved || detailed || claimed) {
+    let pruned = prune_unfillable_records(app, &path, &mut records, &listed, &current_puuid, &not_found);
+    if !(resolved || detailed || claimed || pruned) {
         return false;
     }
     match_history::write_records(&path, &records, match_history::KEEP_RECORDS).is_ok()
+}
+
+/// Games already asked for by id this run ([`match_history::direct_lookup_ids`]).
+static DIRECT_LOOKUP_TRIED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Drops records whose result and detail can never be filled: played games
+/// with no game id, or games of this account that left its match list and that
+/// the client answered 404 for by id. Backs the file up first and keeps
+/// everything when that fails. True when records were dropped.
+fn prune_unfillable_records(
+    app: &tauri::AppHandle,
+    path: &std::path::Path,
+    records: &mut Vec<match_history::MatchRecord>,
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+    not_found: &std::collections::HashSet<i64>,
+) -> bool {
+    if !records.iter().any(|r| match_history::is_unfillable(r, listed, current_puuid, not_found)) {
+        return false;
+    }
+    let backups = config::app_data_dir().join("backups");
+    let stamp = config::backup_timestamp_now();
+    let (kind, title, reason, pruned) =
+        match match_history::backup_records_file(path, &backups, &stamp, "before-prune") {
+            Ok(copy) => {
+                let gone = match_history::take_unfillable(records, listed, current_puuid, not_found);
+                let games = gone
+                    .iter()
+                    .map(|r| format!("{} {}", r.date, r.time))
+                    .collect::<Vec<_>>()
+                    .join("、");
+                let file = copy.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let reason = format!("清掉 {} 筆（{games}）；原檔備份在 backups\\{file}", gone.len());
+                ("sys", "清除補不到資料的對戰紀錄", reason, true)
+            }
+            Err(e) => ("err", "沒有清除補不到資料的對戰紀錄", format!("備份紀錄檔失敗：{e}"), false),
+        };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+    pruned
 }
 
 /// Set while a page-open backfill runs, so reopening the page does not stack them.
@@ -1273,22 +1412,48 @@ async fn get_match_history(
     lcu: State<'_, SharedLcu>,
 ) -> Result<Vec<match_history::MatchRecord>, String> {
     let records = match_history::read_records(&match_history_path());
+    spawn_backfill_if_wanted(&app, &lcu, &records);
+    Ok(records)
+}
+
+/// Runs one background backfill when `records` still wait for the client's
+/// match history and no other backfill is running or queued.
+fn spawn_backfill_if_wanted(app: &tauri::AppHandle, lcu: &SharedLcu, records: &[match_history::MatchRecord]) {
     if records.iter().any(wants_backfill)
         && !SAVE_BACKFILL_PENDING.load(std::sync::atomic::Ordering::SeqCst)
         && BACKFILL_RUNNING
             .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
             .is_ok()
     {
-        let lcu = Arc::clone(&lcu);
+        let (app, lcu) = (app.clone(), Arc::clone(lcu));
         spawn(async move {
-            let changed = backfill_match_results(&lcu).await;
+            let changed = backfill_match_results(&app, &lcu).await;
             BACKFILL_RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
             if changed {
                 let _ = app.emit("match-history-updated", ());
             }
         });
     }
-    Ok(records)
+}
+
+/// How long after a client appears the match history is backfilled: its
+/// match-history service answers only once the client has finished loading.
+const CONNECT_BACKFILL_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// A client just appeared (app start, or the client came back): fill what the
+/// last session could not. Before 0.7.2 the only retries ran 10/60/180 s after
+/// a game, so closing the client or the app right after it left the result
+/// unknown for good once 20 more games pushed it out of the client's list.
+fn backfill_after_connect(app: &tauri::AppHandle, lcu: &SharedLcu) {
+    let (app, lcu) = (app.clone(), Arc::clone(lcu));
+    spawn(async move {
+        tokio::time::sleep(CONNECT_BACKFILL_DELAY).await;
+        let records = {
+            let _guard = MATCH_FILE.lock();
+            match_history::read_records(&match_history_path())
+        };
+        spawn_backfill_if_wanted(&app, &lcu, &records);
+    });
 }
 
 #[tauri::command]
@@ -1707,6 +1872,8 @@ fn build_tray(
     )?;
     let sep_actions = PredefinedMenuItem::separator(app)?;
     let action_show = MenuItem::with_id(app, "action_show", "開啟主視窗", true, None::<&str>)?;
+    let action_client =
+        MenuItem::with_id(app, "action_open_client", "打開 LoL 用戶端", true, None::<&str>)?;
     let action_restart =
         MenuItem::with_id(app, "action_restart", "重新啟動", true, None::<&str>)?;
     let action_quit = MenuItem::with_id(app, "action_quit", "結束程式", true, None::<&str>)?;
@@ -1725,6 +1892,7 @@ fn build_tray(
             &ff,
             &sep_actions,
             &action_show,
+            &action_client,
             &action_restart,
             &action_quit,
         ],
@@ -1738,6 +1906,15 @@ fn build_tray(
             let id = event.id().0.clone();
             match id.as_str() {
                 "action_show" => show_main_window(app),
+                "action_open_client" => {
+                    let app = app.clone();
+                    spawn(async move {
+                        if let Some(lcu) = app.try_state::<SharedLcu>() {
+                            let lcu = Arc::clone(lcu.inner());
+                            let _ = minimize::open_client(&app, &lcu).await;
+                        }
+                    });
+                }
                 "action_restart" => dev_restart::request_restart(app.clone()),
                 "action_quit" => app.exit(0),
                 toggle if toggle.starts_with("toggle_") => {
@@ -1887,6 +2064,19 @@ pub fn run() {
         })
         .setup(move |app| {
             persist_backend_logs(app.handle(), exec_log_path());
+            // Client windows a crashed run left hidden come back minimized.
+            client_window::set_state_file(config::app_data_dir().join("hidden-client-windows.json"));
+            let left_hidden = client_window::show_windows_left_hidden();
+            if left_hidden > 0 {
+                let _ = app.handle().emit(
+                    "lcu-log",
+                    serde_json::json!({
+                        "kind": "act",
+                        "title": "還原用戶端",
+                        "reason": format!("上次 ARAMPilot 沒有正常關閉：把藏起的 {left_hidden} 個用戶端視窗還原成最小化"),
+                    }),
+                );
+            }
             dev_restart::cleanup_old_exe_on_startup();
             if let single_instance::Instance::Primary(listener, earlier) = instance {
                 let handle = app.handle().clone();
@@ -1959,6 +2149,7 @@ pub fn run() {
                     let _ = app_h1.emit("lcu-status", &status);
 
                     if status.connected && !status.resync {
+                        backfill_after_connect(&app_h1, &lcu_for_status);
                         // Refresh the icon cache when the client's build version
                         // changed. Runs detached so it never delays the account
                         // sync and tray updates that follow.
@@ -2117,13 +2308,20 @@ pub fn run() {
                     let _ = app_h2.emit("lcu-event", &event);
 
                     if event.uri == "/lol-matchmaking/v1/ready-check" {
+                        let queue = update_ready_check_panel(
+                            &event.data,
+                            &app_h2,
+                            &lcu_for_worker,
+                            &config_for_worker,
+                        )
+                        .await;
                         handle_ready_check_event(
                             &event.data,
                             &app_h2,
                             &lcu_for_worker,
                             &config_for_worker,
                             &rc_tracker,
-                            None,
+                            queue,
                         )
                         .await;
                     } else if event.uri == "/lol-champ-select/v1/session" {
@@ -2188,7 +2386,9 @@ pub fn run() {
                         let kind = queue.kind();
                         if phase != "ReadyCheck" {
                             rc_tracker.lock().await.reset();
+                            end_ready_check_panel(&app_h2);
                         } else if let Some(rc_data) = lcu_for_worker.fetch_ready_check().await {
+                            let _ = update_ready_check_panel(&rc_data, &app_h2, &lcu_for_worker, &config_for_worker).await;
                             handle_ready_check_event(
                                 &rc_data,
                                 &app_h2,
@@ -2359,19 +2559,22 @@ pub fn run() {
             push_ranking_version,
             list_ranking_versions,
             read_ranking_version,
-            delete_ranking_versions
+            delete_ranking_versions,
+            open_lol_client,
+            ready_check_accept,
+            ready_check_decline,
+            get_client_panel_state
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|error| {
             fatal::show_error(&fatal::startup_error_text(&error.to_string()));
             std::process::exit(1);
         })
-        .run(|_app, event| {
-            if let tauri::RunEvent::ExitRequested { api, code, .. } = event
-                && code.is_none()
-            {
-                api.prevent_exit();
-            }
+        .run(|_app, event| match event {
+            tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+            // Nothing the app hid stays hidden behind it.
+            tauri::RunEvent::Exit => minimize::on_exit(),
+            _ => {}
         });
 }
 
@@ -2929,6 +3132,69 @@ fn auto_queue_allowed(cfg: &AppConfig, lobby: &serde_json::Value) -> bool {
     modes::feature_allows(cfg, modes::Feature::AutoStartQueue, modes::queue_kind(queue_id, is_ranked))
 }
 
+/// Brings the app to the front for the ready-check panel, with the alert
+/// sound. It is not kept on top, so another window the player picks covers it.
+fn raise_ready_check_panel(app: &tauri::AppHandle, why: &str) {
+    // Only for a ready check that is still on.
+    let Some(view) = client_panel::mark_raised() else {
+        return;
+    };
+    let _ = app.emit("client-ready-check", &view);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        show_main_window(&handle);
+        if let Some(window) = handle.get_webview_window("main") {
+            let _ = window.set_focus();
+        }
+    });
+    sound::play_alert();
+    minimize::note_panel_shown();
+    let _ = app.emit(
+        "lcu-log",
+        serde_json::json!({ "kind": "act", "title": "跳出手動接受面板", "reason": why }),
+    );
+}
+
+/// The app's ready-check panel: follows every ready-check event, and on a new
+/// ready check decides whether the app must come forward (the client is about
+/// to be hidden and auto accept will not answer). Returns the queue it looked
+/// up for a new ready check, so the auto-accept handler need not ask again.
+async fn update_ready_check_panel(
+    data: &serde_json::Value,
+    app: &tauri::AppHandle,
+    lcu: &SharedLcu,
+    config: &SharedConfig,
+) -> Option<modes::QueueInfo> {
+    let (active, response, _) = client_panel::read(data);
+    let mut queue = None;
+    let mut raise = false;
+    if active && !client_panel::is_active() {
+        let info = lcu.fetch_current_queue().await;
+        let cfg = config.read().await.clone();
+        let kind = info.kind();
+        raise = response == "None" && minimize::should_raise_panel(&cfg, kind);
+        client_panel::begin(minimize::auto_accept_applies(&cfg, kind), false);
+        queue = Some(info);
+    }
+    let view = client_panel::update(data);
+    if raise {
+        // Emits the view itself, marked raised.
+        raise_ready_check_panel(app, "自動接受沒開，用戶端會藏起來；請在 ARAMPilot 接受或拒絕");
+    } else {
+        let _ = app.emit("client-ready-check", &view);
+    }
+    queue
+}
+
+/// The phase left the ready check without a closing ready-check event.
+fn end_ready_check_panel(app: &tauri::AppHandle) {
+    if !client_panel::is_active() {
+        return;
+    }
+    client_panel::clear();
+    let _ = app.emit("client-ready-check", client_panel::current());
+}
+
 /// Handle ReadyCheck events directly in the Rust backend so minimizing to the system
 /// tray never suffers from WebView2 background timer throttling.
 async fn handle_ready_check_event(
@@ -3110,6 +3376,7 @@ async fn handle_ready_check_event(
                 }
                 let mut rc = rc_clone.lock().await;
                 rc.accepted_this_phase = false;
+                drop(rc);
                 let _ = app_h.emit(
                     "lcu-log",
                     serde_json::json!({
@@ -3118,6 +3385,10 @@ async fn handle_ready_check_event(
                         "reason": e,
                     }),
                 );
+                // The client may be hidden: the player answers in the app.
+                if config_clone.read().await.hide_client_window && minimize::hide_supported() {
+                    raise_ready_check_panel(&app_h, "自動接受失敗，請在 ARAMPilot 接受或拒絕");
+                }
             }
         }
     });
@@ -3226,6 +3497,21 @@ fn is_card_pick_still_pending(
     current_champ_id == 0 || current_champ_id == initial_my_champ_id
 }
 
+/// Fetch the friend and premade identifiers that classify trade requests.
+async fn load_allied_identifiers(lcu: &SharedLcu, tr: &mut ChampSelectSessionTracker) {
+    let (puuids, sids) = lcu.fetch_allied_friend_identifiers().await;
+    // A single failed/empty fetch must not permanently disable friendship
+    // classification: retry a few times — an empty result is usually a
+    // transient LCU hiccup, not a friendless lobby. Stops after the cap.
+    if !puuids.is_empty() || !sids.is_empty() || tr.allies_fetch_attempts >= 2 {
+        tr.allies_loaded = true;
+    } else {
+        tr.allies_fetch_attempts += 1;
+    }
+    tr.allied_puuids = puuids;
+    tr.allied_summoner_ids = sids;
+}
+
 async fn handle_champ_select_event(
     event: &lcu::LcuEvent,
     app_handle: &tauri::AppHandle,
@@ -3304,8 +3590,16 @@ async fn handle_champ_select_event(
     // champion that just landed on the bench would be treated as if it landed
     // later, and the app would wait longer than the official 3s lock.
     update_bench_first_seen(&mut tr, data);
+    // Only a friend's or premade's open request holds auto bench, so classify
+    // the sender first; the fetch runs only once a request has arrived.
+    let mut allies_fetched = false;
     if data.get("trades").is_some() {
-        tr.trade_pending = session_has_pending_trade(data);
+        if !tr.allies_loaded && session_has_received_trade(data) {
+            load_allied_identifiers(lcu, &mut tr).await;
+            allies_fetched = true;
+        }
+        let pending = session_has_pending_ally_trade(data, &tr.allied_puuids, &tr.allied_summoner_ids);
+        tr.trade_pending = pending;
     }
     if data.get("benchChampions").is_some() {
         let bench_ids = session_bench_champion_ids(data);
@@ -3768,7 +4062,7 @@ async fn handle_champ_select_event(
             // Opt-in automation: send the swap ourselves, but only after the
             // local 3s bench lock has expired. Off by default, and never
             // while a manual snipe or another auto swap owns the bench, or
-            // while a teammate trade waits for the player's answer.
+            // while a friend's or premade's trade waits for the player's answer.
             if settings.auto_bench_execute && offer != engine::AutoBenchOffer::Stay && tr.trade_pending {
                 let key = format!("trade|{}", target_champ_id);
                 if tr.last_bench_skip_log_key.as_ref() != Some(&key) {
@@ -3778,7 +4072,7 @@ async fn handle_champ_select_event(
                         serde_json::json!({
                             "kind": "skip",
                             "title": "暫停自動換板凳",
-                            "reason": format!("隊友換角請求還沒結束，先不自動換{}", name_of(target_champ_id))
+                            "reason": format!("好友或組排隊友的換角請求還沒結束，先不自動換{}", name_of(target_champ_id))
                         }),
                     );
                 }
@@ -3820,20 +4114,8 @@ async fn handle_champ_select_event(
 
     // 2. Suggest a verdict for incoming trade requests from teammates
     if let Some(trades) = data.get("trades").and_then(|v| v.as_array()) {
-        if !tr.allies_loaded {
-            let (puuids, sids) = lcu.fetch_allied_friend_identifiers().await;
-            // A single failed/empty fetch must not permanently disable friendship
-            // classification: retry a few times — an empty result is usually a
-            // transient LCU hiccup, not a friendless lobby. Stops after the cap.
-            if !puuids.is_empty() || !sids.is_empty() || tr.allies_fetch_attempts >= 2 {
-                tr.allied_puuids = puuids;
-                tr.allied_summoner_ids = sids;
-                tr.allies_loaded = true;
-            } else {
-                tr.allies_fetch_attempts += 1;
-                tr.allied_puuids = puuids;
-                tr.allied_summoner_ids = sids;
-            }
+        if !tr.allies_loaded && !allies_fetched {
+            load_allied_identifiers(lcu, &mut tr).await;
         }
 
         for t in trades {

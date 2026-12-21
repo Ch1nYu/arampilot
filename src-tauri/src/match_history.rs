@@ -259,6 +259,12 @@ impl MatchCollector {
         }
     }
 
+    /// The open record reached the game but has no game id yet (every lookup
+    /// at GameStart / InProgress failed), so its result could never be filled.
+    pub fn missing_game_id(&self) -> bool {
+        self.played && self.current.as_ref().is_some_and(|r| r.game_id.is_none())
+    }
+
     /// Ignores 0 and negative ids; a later valid id overwrites.
     pub fn set_champion(&mut self, champion_id: i64) {
         if champion_id <= 0 {
@@ -371,8 +377,6 @@ pub fn apply_match_history(records: &mut [MatchRecord], games: &serde_json::Valu
     changed
 }
 
-/// Game ids of the client's recent match-history payload, read from the same
-/// JSON path as [`apply_match_history`]. Malformed payloads list no games.
 /// Whether `game_id` has dropped out of the client's match list for good: not
 /// listed, and older than every game that is. A game that just ended is newer
 /// than all of them (the list lags the end of the game), so it still counts.
@@ -380,6 +384,121 @@ pub fn left_match_list(game_id: i64, listed: &std::collections::HashSet<i64>) ->
     !listed.contains(&game_id) && listed.iter().min().is_some_and(|&oldest| game_id < oldest)
 }
 
+/// What `GET /lol-match-history/v1/games/{gameId}` said about one game.
+#[derive(Debug, Clone, PartialEq)]
+pub enum GameLookup {
+    Found(serde_json::Value),
+    /// HTTP 404: the client's match history has no such game.
+    NotFound,
+    /// No answer, another status or an unusable body: try again another run.
+    Failed(String),
+}
+
+/// Classifies the games endpoint's reply for `game_id`. Only a 404 is "not
+/// found"; a 200 counts only when it is that game with its participants.
+pub fn classify_game_lookup(status: u16, body: Option<serde_json::Value>, game_id: i64) -> GameLookup {
+    match status {
+        404 => GameLookup::NotFound,
+        200..=299 => match body {
+            Some(game)
+                if game.get("gameId").and_then(|v| v.as_i64()) == Some(game_id)
+                    && game
+                        .get("participants")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|p| !p.is_empty()) =>
+            {
+                GameLookup::Found(game)
+            }
+            _ => GameLookup::Failed(format!("HTTP {status}，內容不是這場對戰")),
+        },
+        _ => GameLookup::Failed(format!("HTTP {status}")),
+    }
+}
+
+/// How many games one run looks up by id outside the client's match list.
+pub const MAX_DIRECT_LOOKUPS: usize = 20;
+
+/// Games of the logged-in account (`current_puuid`, whose match list `listed`
+/// is) that left that list while still missing their result or detail, newest
+/// first. The client may still answer for them by id, so they are looked up
+/// one by one instead of being given up on.
+pub fn direct_lookup_ids(
+    records: &[MatchRecord],
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+) -> Vec<i64> {
+    if current_puuid.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut ids: Vec<i64> = records
+        .iter()
+        .filter(|r| r.puuid.as_deref() == Some(current_puuid))
+        .filter(|r| needs_detail(r) || r.result == MatchResult::Unknown)
+        .filter_map(|r| r.game_id)
+        .filter(|id| left_match_list(*id, listed))
+        .collect();
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    ids.dedup();
+    ids.truncate(MAX_DIRECT_LOOKUPS);
+    ids
+}
+
+/// A record that can never get a result or per-game detail, so it would show
+/// "result unknown" forever: it reached the game and has neither, and either
+/// has no game id to look up, or names a game of the logged-in account
+/// (`current_puuid`, whose match list `listed` is) that has dropped out of that
+/// list and that the client answered 404 for when asked by id (`not_found`).
+/// Records of another account or with no account are never judged; dodges
+/// (`NotPlayed`) are never unfillable.
+pub fn is_unfillable(
+    record: &MatchRecord,
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+    not_found: &std::collections::HashSet<i64>,
+) -> bool {
+    if record.result != MatchResult::Unknown || record.detail.is_some() {
+        return false;
+    }
+    match record.game_id {
+        None => true,
+        Some(game_id) => {
+            let mine = !current_puuid.trim().is_empty()
+                && record.puuid.as_deref() == Some(current_puuid);
+            mine && left_match_list(game_id, listed) && not_found.contains(&game_id)
+        }
+    }
+}
+
+/// Removes every [`is_unfillable`] record and returns them in file order.
+pub fn take_unfillable(
+    records: &mut Vec<MatchRecord>,
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+    not_found: &std::collections::HashSet<i64>,
+) -> Vec<MatchRecord> {
+    let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(records)
+        .into_iter()
+        .partition(|r| is_unfillable(r, listed, current_puuid, not_found));
+    *records = kept;
+    gone
+}
+
+/// Copies the match-history file to `<backups>/match-history-<stamp>-<reason>.jsonl`
+/// before records are removed from it. Returns the copy's path.
+pub fn backup_records_file(
+    path: &std::path::Path,
+    backups: &std::path::Path,
+    stamp: &str,
+    reason: &str,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(backups).map_err(|e| e.to_string())?;
+    let copy = backups.join(format!("match-history-{stamp}-{reason}.jsonl"));
+    std::fs::copy(path, &copy).map_err(|e| e.to_string())?;
+    Ok(copy)
+}
+
+/// Game ids of the client's recent match-history payload, read from the same
+/// JSON path as [`apply_match_history`]. Malformed payloads list no games.
 pub fn listed_game_ids(list: &serde_json::Value) -> std::collections::HashSet<i64> {
     let games = list
         .get("games")
@@ -787,6 +906,19 @@ mod tests {
         assert_eq!(record.queue_id, Some(2400));
         assert!(!collector.is_open());
         assert!(collector.finish().is_none());
+    }
+
+    #[test]
+    fn test_missing_game_id_only_after_game_start_without_id() {
+        let mut c = MatchCollector::new();
+        assert!(!c.missing_game_id(), "nothing open");
+        c.start("2026-12-21", "12:00:00", Some(2400));
+        assert!(!c.missing_game_id(), "champ select only: a dodge needs no id");
+        c.mark_game_started(None);
+        assert!(c.missing_game_id());
+        c.mark_game_started(Some(42));
+        assert!(!c.missing_game_id());
+        assert_eq!(c.finish().unwrap().game_id, Some(42));
     }
 
     #[test]
@@ -1461,4 +1593,131 @@ mod tests {
         assert!(!left_match_list(400, &std::collections::HashSet::new()), "an empty list proves nothing");
     }
 
+    #[test]
+    fn test_unfillable_records_are_only_dead_unknowns_of_this_account() {
+        // The owner's 2026-12-11/12 Mayhem games: played to the end, but the
+        // client closed (or the app quit) before their result was fetched, and
+        // they later fell out of the client's last 20 games.
+        let listed: std::collections::HashSet<i64> = [472_000_000, 473_000_000].into_iter().collect();
+        let gone_404: std::collections::HashSet<i64> = [470_901_267, 472_000_000, 474_000_000].into_iter().collect();
+        let mine = |game_id: Option<i64>, result: MatchResult| MatchRecord {
+            puuid: Some("me".into()),
+            ..sample_record(game_id, result)
+        };
+        let dead = |r: &MatchRecord| is_unfillable(r, &listed, "me", &gone_404);
+        assert!(dead(&mine(Some(470_901_267), MatchResult::Unknown)), "left the list, then 404 by id");
+        assert!(dead(&mine(None, MatchResult::Unknown)), "no id to look up");
+
+        assert!(
+            !is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "me", &Default::default()),
+            "not asked by id yet, or the lookup failed: keep it"
+        );
+        assert!(!dead(&mine(Some(474_000_000), MatchResult::Unknown)), "just ended");
+        assert!(!dead(&mine(Some(472_000_000), MatchResult::Unknown)), "still listed");
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &Default::default(), "me", &gone_404));
+        assert!(!dead(&mine(Some(470_901_267), MatchResult::Win)));
+        assert!(!dead(&mine(None, MatchResult::NotPlayed)), "a dodge stays");
+        let detailed = MatchRecord { detail: Some(fixture_detail("me")), ..mine(Some(470_901_267), MatchResult::Unknown) };
+        assert!(!dead(&detailed));
+        // Another account's list says nothing about this account's games.
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "alt", &gone_404));
+        assert!(!is_unfillable(&mine(Some(470_901_267), MatchResult::Unknown), &listed, "", &gone_404));
+        let legacy = sample_record(Some(470_901_267), MatchResult::Unknown);
+        assert!(!dead(&legacy), "no account on the record");
+    }
+
+    #[test]
+    fn test_direct_lookup_asks_only_for_this_accounts_games_off_the_list() {
+        let listed: std::collections::HashSet<i64> = [500, 510].into_iter().collect();
+        let mine = |game_id: Option<i64>, result: MatchResult| MatchRecord {
+            puuid: Some("me".into()),
+            ..sample_record(game_id, result)
+        };
+        let records = vec![
+            mine(Some(400), MatchResult::Unknown),
+            mine(Some(450), MatchResult::Win),              // result, but no detail yet
+            MatchRecord { detail: Some(fixture_detail("me")), ..mine(Some(460), MatchResult::Win) },
+            mine(Some(470), MatchResult::NotPlayed),
+            mine(None, MatchResult::Unknown),
+            mine(Some(505), MatchResult::Unknown),          // inside the list's range
+            mine(Some(520), MatchResult::Unknown),          // just ended
+            MatchRecord { puuid: Some("alt".into()), ..sample_record(Some(300), MatchResult::Unknown) },
+            sample_record(Some(310), MatchResult::Unknown), // no account
+        ];
+        assert_eq!(direct_lookup_ids(&records, &listed, "me"), vec![450, 400]);
+        assert!(direct_lookup_ids(&records, &listed, "").is_empty());
+        assert!(direct_lookup_ids(&records, &Default::default(), "me").is_empty());
+        let many: Vec<_> = (0..30).map(|i| mine(Some(100 + i), MatchResult::Unknown)).collect();
+        let ids = direct_lookup_ids(&many, &listed, "me");
+        assert_eq!(ids.len(), MAX_DIRECT_LOOKUPS);
+        assert_eq!(ids[0], 129, "newest first");
+    }
+
+    #[test]
+    fn test_classify_game_lookup_only_trusts_404_and_the_right_game() {
+        let game = fixture();
+        let id = game["gameId"].as_i64().unwrap();
+        assert_eq!(classify_game_lookup(200, Some(game.clone()), id), GameLookup::Found(game.clone()));
+        assert_eq!(classify_game_lookup(404, None, id), GameLookup::NotFound);
+        assert!(matches!(classify_game_lookup(200, Some(game), id + 1), GameLookup::Failed(_)), "another game");
+        assert!(matches!(classify_game_lookup(200, Some(serde_json::json!({})), id), GameLookup::Failed(_)));
+        assert!(matches!(classify_game_lookup(200, None, id), GameLookup::Failed(_)));
+        assert!(matches!(classify_game_lookup(500, None, id), GameLookup::Failed(_)));
+        assert!(matches!(classify_game_lookup(0, None, id), GameLookup::Failed(_)), "no answer");
+    }
+
+    #[test]
+    fn test_off_list_games_are_filled_by_id_and_only_404s_are_dropped() {
+        // Mock of one backfill run on the owner's case: the list holds newer
+        // games only; the games endpoint answers per id.
+        let fixture_id = fixture()["gameId"].as_i64().unwrap();
+        let listed: std::collections::HashSet<i64> = [fixture_id + 10, fixture_id + 20].into_iter().collect();
+        let mine = |game_id: i64| MatchRecord {
+            puuid: Some("puuid-6".into()),
+            ..sample_record(Some(game_id), MatchResult::Unknown)
+        };
+        let (found, gone, flaky) = (fixture_id, fixture_id - 1, fixture_id - 2);
+        let mut records = vec![mine(flaky), mine(gone), mine(found)];
+        let lookups = |id: i64| match id {
+            id if id == found => classify_game_lookup(200, Some(fixture()), id),
+            id if id == gone => classify_game_lookup(404, None, id),
+            id => classify_game_lookup(503, None, id),
+        };
+        let asked = direct_lookup_ids(&records, &listed, "puuid-6");
+        assert_eq!(asked, vec![found, gone, flaky]);
+        let mut details = Vec::new();
+        let mut not_found = std::collections::HashSet::new();
+        for id in asked {
+            match lookups(id) {
+                GameLookup::Found(game) => {
+                    details.push((id, parse_game_detail(&game, "puuid-6", &no_augments()).unwrap()))
+                }
+                GameLookup::NotFound => {
+                    not_found.insert(id);
+                }
+                GameLookup::Failed(_) => {}
+            }
+        }
+        assert!(apply_details(&mut records, details));
+        let dropped = take_unfillable(&mut records, &listed, "puuid-6", &not_found);
+        assert_eq!(dropped.iter().map(|r| r.game_id).collect::<Vec<_>>(), vec![Some(gone)]);
+        let kept: Vec<_> = records.iter().map(|r| (r.game_id, r.result)).collect();
+        assert_eq!(kept[0], (Some(flaky), MatchResult::Unknown), "a failed lookup keeps the record");
+        assert_eq!(kept[1].0, Some(found));
+        assert_ne!(kept[1].1, MatchResult::Unknown, "filled from the game by id");
+        assert!(records[1].detail.is_some());
+    }
+
+    #[test]
+    fn test_backup_records_file_copies_before_pruning() {
+        let dir = temp_dir("prune-backup");
+        let path = dir.join("match-history.jsonl");
+        let record = sample_record(Some(1), MatchResult::Unknown);
+        append_record(&path, &record, KEEP_RECORDS).unwrap();
+        let copy = backup_records_file(&path, &dir.join("backups"), "20261221-120000", "before-prune").unwrap();
+        assert!(copy.ends_with("backups/match-history-20261221-120000-before-prune.jsonl"));
+        assert_eq!(read_records(&copy), vec![record]);
+        assert!(backup_records_file(&dir.join("missing.jsonl"), &dir.join("backups"), "x", "y").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

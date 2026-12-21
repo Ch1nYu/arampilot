@@ -482,6 +482,11 @@ a.go:hover { text-decoration: underline; }
 .alert .btn { font-size: 13px; padding: 9px 22px; border-radius: 7px; }
 /* Card / trade / chat suggestion banners in the overview; each is hidden when empty. */
 #p-overview .alert { margin: 12px 0; }
+/* Ready check banner, champ select countdown and open-client button (clientPanel.ts).
+   With the button at the header's end, the phase line sits beside the title. */
+#cpReady .cp-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
+.phase-now .cp-left { margin-left: -3px; font-variant-numeric: tabular-nums; }
+#p-overview .page-head .cp-open { margin-left: auto; }
 
 .cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 16px; }
 .hero-card { display: flex; flex-direction: column; }

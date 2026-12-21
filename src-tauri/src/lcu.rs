@@ -891,9 +891,21 @@ impl LcuManager {
         self.send_unit(reqwest::Method::POST, path, None).await
     }
 
+    /// Decline the ready check (the player's own button on the accept panel).
+    pub async fn decline_ready_check(&self) -> Result<(), String> {
+        self.send_unit(reqwest::Method::POST, "/lol-matchmaking/v1/ready-check/decline", None)
+            .await
+    }
+
     /// Minimize the League client window (the client pops itself up on a ready check).
     pub async fn minimize_client(&self) -> Result<(), String> {
         self.send_unit(reqwest::Method::POST, "/riotclient/ux-minimize", None).await
+    }
+
+    /// Show the League client window ("Shows the ux process if it exists;
+    /// create and show if it does not."); only on the player's request.
+    pub async fn show_client(&self) -> Result<(), String> {
+        self.send_unit(reqwest::Method::POST, "/riotclient/ux-show", None).await
     }
 
     /// Champions the local player may play in this champ select
@@ -1269,6 +1281,23 @@ impl LcuManager {
     pub async fn fetch_game(&self, game_id: i64) -> Option<serde_json::Value> {
         self.get_json_opt(&format!("/lol-match-history/v1/games/{game_id}"))
             .await
+    }
+
+    /// [`Self::fetch_game`] for a game outside the recent list: tells "the client
+    /// has no such game" (404) apart from a request that failed.
+    pub async fn lookup_game(&self, game_id: i64) -> crate::match_history::GameLookup {
+        use crate::match_history::{GameLookup, classify_game_lookup};
+        let path = format!("/lol-match-history/v1/games/{game_id}");
+        let Some(req) = self.request(reqwest::Method::GET, &path, None).await else {
+            return GameLookup::Failed(NOT_CONNECTED.to_string());
+        };
+        let res = match req.send().await {
+            Ok(res) => res,
+            Err(e) => return GameLookup::Failed(e.to_string()),
+        };
+        let status = res.status().as_u16();
+        let body = if res.status().is_success() { res.json().await.ok() } else { None };
+        classify_game_lookup(status, body, game_id)
     }
 
     /// Honor ballot of the just-finished game; `None` when unavailable
