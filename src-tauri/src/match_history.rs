@@ -1720,4 +1720,56 @@ mod tests {
         assert!(backup_records_file(&dir.join("missing.jsonl"), &dir.join("backups"), "x", "y").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // ---- rc.3 audit repros (expected to fail until fixed) ----
+
+    /// A handle opened before the rewrite sees the old file only if the rewrite swaps
+    /// in a new one. Seeing the new text proves the live file is truncated in place,
+    /// so a crash or power cut mid-write loses the whole history.
+    #[test]
+    fn audit_rc3_a_history_rewrite_never_truncates_the_live_file() {
+        use std::io::Read;
+        let dir = temp_dir("audit-atomic");
+        let path = dir.join("match-history.jsonl");
+        let old: Vec<_> = (1..=50).map(|i| sample_record(Some(i), MatchResult::Unknown)).collect();
+        write_records(&path, &old, KEEP_RECORDS).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        write_records(&path, &[sample_record(Some(99), MatchResult::Win)], KEEP_RECORDS).unwrap();
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        drop(reader);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(seen.len(), before.len(), "the live file was truncated and rewritten in place");
+    }
+
+    /// A crash cut the last line short; the next finished game must still be kept.
+    #[test]
+    fn audit_rc3_a_torn_last_line_does_not_swallow_the_next_game() {
+        let dir = temp_dir("audit-torn");
+        let path = dir.join("match-history.jsonl");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, "{\"gameId\":1,\"date\":\"2026-12-2").unwrap();
+        append_record(&path, &sample_record(Some(2), MatchResult::Win), KEEP_RECORDS).unwrap();
+        let ids: Vec<_> = read_records(&path).iter().map(|r| r.game_id).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(ids, vec![Some(2)], "the new game was glued to the torn line and lost");
+    }
+
+    /// Same crash, but the cut falls inside a Chinese character: the file is no longer
+    /// valid UTF-8 as a whole, and every earlier game disappears from the app.
+    #[test]
+    fn audit_rc3_a_cut_inside_a_character_does_not_hide_every_game() {
+        let dir = temp_dir("audit-utf8");
+        let path = dir.join("match-history.jsonl");
+        let good: Vec<_> = (1..=50).map(|i| sample_record(Some(i), MatchResult::Win)).collect();
+        write_records(&path, &good, KEEP_RECORDS).unwrap();
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice("{\"champion\":\"努".as_bytes());
+        bytes.pop();
+        std::fs::write(&path, bytes).unwrap();
+        let left = read_records(&path).len();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(left, 50, "one torn character hides all 50 intact games");
+    }
 }

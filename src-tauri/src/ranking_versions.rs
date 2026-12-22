@@ -302,4 +302,95 @@ mod tests {
         assert_eq!(list_versions(&dir, "rs-a").unwrap().len(), 1);
         fs::remove_dir_all(&dir).ok();
     }
+
+    // ---- rc.3 audit repros (expected to fail until fixed) ----
+
+    /// Copy of the startup gate around `prune_orphans` in `run()` (lib.rs).
+    fn audit_startup(dir: &Path) -> crate::config::AppConfig {
+        let (cfg, load_failed) = crate::config::ConfigManager::at(dir.to_path_buf()).load_checked();
+        if !load_failed {
+            let live: Vec<String> = cfg.ranking_saves.iter().map(|s| s.id.clone()).collect();
+            if !live.is_empty() {
+                prune_orphans(dir, &live);
+            }
+        }
+        cfg
+    }
+
+    /// Import a friend's settings, restart, change your mind and restore the backup the
+    /// app made before the import: the save is back but its versions are gone.
+    #[test]
+    fn audit_rc3_version_history_survives_an_undone_import() {
+        use crate::config::{read_config_backup, write_config_backup, AppConfig, ConfigManager, RankingSave};
+        let dir = temp_dir("audit-import");
+        let config = |id: &str| AppConfig {
+            ranking_saves: vec![RankingSave { id: id.into(), name: "存檔 1".into(), items: vec![] }],
+            active_ranking_save: id.into(),
+            ..AppConfig::default()
+        };
+        let mgr = ConfigManager::at(dir.clone());
+        assert!(mgr.save(&config("rs-mine")).is_ok());
+        for i in 0..5 {
+            let items = vec![item(1, "本命", Some(f64::from(i)), None)];
+            push_version(&dir, "rs-mine", &format!("20261221-10000{i}"), "open", "", items).unwrap();
+        }
+        // configTransfer.ts: back up, then save the imported config.
+        let mine = fs::read_to_string(dir.join("config.json")).unwrap();
+        let backup = write_config_backup(&dir, "config", "20261221-110000", "import", &mine).unwrap();
+        assert!(mgr.save(&config("rs-friend")).is_ok());
+        audit_startup(&dir);
+        let restored = read_config_backup(&dir, backup.file_name().unwrap().to_str().unwrap()).unwrap();
+        assert!(mgr.save(&restored).is_ok());
+        let cfg = audit_startup(&dir);
+        assert_eq!(cfg.ranking_saves[0].id, "rs-mine", "the save itself is back");
+        let left = list_versions(&dir, "rs-mine").unwrap().len();
+        fs::remove_dir_all(&dir).ok();
+        assert_eq!(left, 5, "the restored save lost its versions");
+    }
+
+    /// config.json turns out corrupt -> defaults are written -> the page saves one
+    /// brand-new save -> the next start prunes the history of every real save.
+    #[test]
+    fn audit_rc3_version_history_survives_a_corrupt_config() {
+        use crate::config::{ConfigManager, RankingSave};
+        let dir = temp_dir("audit-corrupt");
+        let ranking = vec![item(1, "本命", Some(1600.0), Some(3))];
+        push_version(&dir, "rs-main", "20261221-100000", "open", "", ranking).unwrap();
+        fs::write(dir.join("config.json"), "{ \"ranking_saves\": [ {\"id\": \"rs-ma").unwrap();
+
+        let mut cfg = audit_startup(&dir); // launch 1: file moved aside, defaults written
+        assert_eq!(list_versions(&dir, "rs-main").unwrap().len(), 1, "launch 1 keeps it");
+        // The page always creates a first save and writes it (roster seeding in main.ts).
+        cfg.ranking_saves = vec![RankingSave { id: "rs-new".into(), name: "存檔 1".into(), items: vec![] }];
+        cfg.active_ranking_save = "rs-new".into();
+        assert!(ConfigManager::at(dir.clone()).save(&cfg).is_ok());
+
+        audit_startup(&dir); // launch 2
+        let left = list_versions(&dir, "rs-main").unwrap().len();
+        fs::remove_dir_all(&dir).ok();
+        assert_eq!(left, 1, "launch 2 deleted the version history of the user's real save");
+    }
+
+    /// Something (antivirus, a sync tool) holds the file for a moment while a version is pushed.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn audit_rc3_a_brief_file_lock_does_not_wipe_the_history() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir("audit-lock");
+        for i in 0..10 {
+            let items = vec![item(1, "本命", Some(f64::from(i)), None)];
+            push_version(&dir, "rs-a", &format!("20261221-1000{i:02}"), "open", "", items).unwrap();
+        }
+        let path = versions_file(&dir, "rs-a").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            drop(held);
+        });
+        let pushed = push_version(&dir, "rs-a", "20261221-110000", "switch", "", vec![item(2, "愛角", None, None)]);
+        release.join().unwrap();
+        let left = list_versions(&dir, "rs-a").unwrap().len();
+        fs::remove_dir_all(&dir).ok();
+        assert!(left >= 10, "push returned {pushed:?} and left {left} of the 10 older versions + 1");
+    }
 }
