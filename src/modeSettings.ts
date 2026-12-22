@@ -29,12 +29,6 @@ export const ACCEPT_MODE_OPTIONS = ["aram", "mayhem", "normal", "arena", "other"
 /** Ranked only ever gets the ready-check accept and its minimize. */
 const NO_RANKED = ACCEPT_MODE_OPTIONS.filter((m) => m !== "ranked");
 
-const LEGACY_ACCEPT_MODES: Record<string, string[]> = {
-  ARAM: ["aram"],
-  Mayhem: ["mayhem"],
-  "其他": ["normal", "arena", "other"],
-};
-
 export const REJECT_TIER_VALUES: Record<string, string[]> = {
   "本命": ["本命"],
   "本命愛角": ["本命", "愛角"],
@@ -46,19 +40,6 @@ export function rejectTiersToValue(tiers: string[]): string {
   const love = tiers.includes("愛角");
   if (top && love) return "本命愛角";
   return top ? "本命" : "";
-}
-
-/**
- * Mirror of `modes::normalize_accept_modes`: new ids win when any are
- * present, otherwise legacy ARAM / Mayhem / 其他 migrate. Custom is never
- * kept; an empty result means aram + mayhem.
- */
-export function normalizeAcceptModes(value: unknown): string[] {
-  const raw = Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : [];
-  const hasNew = raw.some((m) => ACCEPT_MODE_OPTIONS.includes(m) || m === "custom");
-  const picked = new Set(hasNew ? raw : raw.flatMap((m) => LEGACY_ACCEPT_MODES[m] ?? []));
-  const list = ACCEPT_MODE_OPTIONS.filter((m) => picked.has(m));
-  return list.length > 0 ? list : ["aram", "mayhem"];
 }
 
 /** `feature_mode_overrides` keys (mirror of `modes::OVERRIDE_*`). The page never writes them. */

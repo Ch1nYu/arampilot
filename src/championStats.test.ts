@@ -6,7 +6,6 @@ import {
   kdaRatio,
   recordsForAccount,
   sortStats,
-  statBadge,
   unownedGames,
   winRate,
 } from "./championStats";
@@ -120,7 +119,7 @@ describe("recordsForAccount", () => {
   });
 });
 
-describe("sortStats and statBadge", () => {
+describe("sortStats", () => {
   const a = aggregateByChampion([rec({ championId: 1 }), rec({ championId: 1, result: "loss" })])[0];
   const b = aggregateByChampion([rec({ championId: 2 })])[0];
 
@@ -128,11 +127,6 @@ describe("sortStats and statBadge", () => {
     expect(sortStats([b, a], "games").map((s) => s.championId)).toEqual([1, 2]);
     expect(sortStats([a, b], "winRate").map((s) => s.championId)).toEqual([2, 1]);
     expect(sortStats([a, b], "winRate", false).map((s) => s.championId)).toEqual([1, 2]);
-  });
-
-  it("greys out small samples", () => {
-    expect(statBadge(a)).toEqual({ text: "2 場 50%", low: true });
-    expect(statBadge(undefined)).toBeNull();
   });
 });
 

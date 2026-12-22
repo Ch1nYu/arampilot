@@ -122,9 +122,3 @@ export function sortStats(stats: ChampionStat[], key: StatSortKey, desc = true):
     return a.championId - b.championId;
   });
 }
-
-/** `12 場 58%` for a hero card; `low` when the sample is too small to trust. */
-export function statBadge(s: ChampionStat | undefined): { text: string; low: boolean } | null {
-  if (!s || s.games === 0) return null;
-  return { text: `${s.games} 場 ${Math.round(winRate(s) * 100)}%`, low: s.games < MIN_SAMPLE };
-}

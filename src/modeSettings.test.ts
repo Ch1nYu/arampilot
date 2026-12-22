@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   defaultModeSettings,
-  normalizeAcceptModes,
   normalizeModeScope,
   normalizeModeSettings,
   normalizeOverrides,
@@ -53,30 +52,6 @@ describe("normalizeModeSettings", () => {
     expect(normalizeModeSettings(rawSettings({ default_secondary_spell: 999 })).default_secondary_spell).toBe(
       d.default_secondary_spell
     );
-  });
-});
-
-describe("normalizeAcceptModes", () => {
-  it("migrates the legacy default", () => {
-    expect(normalizeAcceptModes(["ARAM", "TFT", "Mayhem", 7])).toEqual(["aram", "mayhem"]);
-  });
-
-  it("migrates legacy 其他 to normal, arena and other", () => {
-    expect(normalizeAcceptModes(["其他"])).toEqual(["normal", "arena", "other"]);
-    expect(normalizeAcceptModes(["Mayhem", "其他", "ARAM"])).toEqual(["aram", "mayhem", "normal", "arena", "other"]);
-  });
-
-  it("falls back to aram and mayhem when nothing survives", () => {
-    expect(normalizeAcceptModes([])).toEqual(["aram", "mayhem"]);
-    expect(normalizeAcceptModes(["TFT"])).toEqual(["aram", "mayhem"]);
-    expect(normalizeAcceptModes(undefined)).toEqual(["aram", "mayhem"]);
-    expect(normalizeAcceptModes(["custom"])).toEqual(["aram", "mayhem"]);
-    expect(normalizeAcceptModes(["ranked", "custom"])).toEqual(["ranked"]);
-  });
-
-  it("prefers new ids over the legacy mirror, keeps ranked and drops custom", () => {
-    expect(normalizeAcceptModes(["normal", "其他"])).toEqual(["normal"]);
-    expect(normalizeAcceptModes(["other", "ranked", "aram", "custom", "ARAM"])).toEqual(["aram", "other", "ranked"]);
   });
 });
 

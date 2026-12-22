@@ -142,12 +142,6 @@ export function activeSegValue(id: string): string {
   return el?.dataset.v || "";
 }
 
-export function setChkValues(id: string, values: string[]) {
-  document.querySelectorAll<HTMLElement>(`#${id} button`).forEach((b) => {
-    b.classList.toggle("on", values.includes(b.dataset.v || ""));
-  });
-}
-
 export function activeChkValues(id: string): string[] {
   return Array.from(document.querySelectorAll<HTMLElement>(`#${id} button.on`)).map((b) => b.dataset.v || "");
 }

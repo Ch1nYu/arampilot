@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri_app_lib::lcu::LcuManager;
 
+/// Talks to the running LoL client (read-only): `cargo test --test lcu_live_test -- --ignored`.
 #[tokio::test]
+#[ignore = "needs a running LoL client"]
 async fn test_live_lcu_connection() {
     let detected = LcuManager::detect_auth();
     println!("Detected LCU Auth: {:?}", detected);
