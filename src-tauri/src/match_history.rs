@@ -8,7 +8,7 @@
 //! are driven explicitly by the caller.
 
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 
 /// How many records `match-history.jsonl` keeps.
 pub const KEEP_RECORDS: usize = 200;
@@ -443,6 +443,23 @@ pub fn direct_lookup_ids(
     ids
 }
 
+/// Games to stop asking for this run: still incomplete and gone from `listed`,
+/// the match list of `current_puuid`. A game tagged with another account is not
+/// judged by this list, so it is filled once that account logs in again.
+pub fn games_to_give_up(
+    records: &[MatchRecord],
+    listed: &std::collections::HashSet<i64>,
+    current_puuid: &str,
+) -> Vec<i64> {
+    records
+        .iter()
+        .filter(|r| needs_detail(r) || r.result == MatchResult::Unknown)
+        .filter(|r| r.puuid.as_deref().is_none_or(|p| p.is_empty() || p == current_puuid))
+        .filter_map(|r| r.game_id)
+        .filter(|id| left_match_list(*id, listed))
+        .collect()
+}
+
 /// A record that can never get a result or per-game detail, so it would show
 /// "result unknown" forever: it reached the game and has neither, and either
 /// has no game id to look up, or names a game of the logged-in account
@@ -713,19 +730,21 @@ pub fn apply_details(records: &mut [MatchRecord], details: Vec<(i64, GameDetail)
     changed
 }
 
-/// Missing file -> empty vec; lines that fail to parse are skipped. Oldest
-/// first (file order).
+/// Missing file -> empty vec; lines that fail to parse are skipped, even when
+/// they are not valid UTF-8 (a write cut off inside a character). Oldest first
+/// (file order).
 pub fn read_records(path: &std::path::Path) -> Vec<MatchRecord> {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    text.lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
+    bytes
+        .split(|&b| b == b'\n')
+        .filter_map(|line| serde_json::from_slice(line).ok())
         .collect()
 }
 
-/// Rewrites the whole file (creating parent dirs), one JSON object per line,
-/// keeping only the last `keep` records.
+/// Swaps in a whole new file (creating parent dirs), one JSON object per line,
+/// keeping only the last `keep` records. A crash leaves the old file intact.
 pub fn write_records(
     path: &std::path::Path,
     records: &[MatchRecord],
@@ -741,7 +760,7 @@ pub fn write_records(
         text.push_str(&line);
         text.push('\n');
     }
-    std::fs::write(path, text)
+    crate::config::write_atomic(path, &text).map_err(std::io::Error::other)
 }
 
 /// Appends one record; if the file then holds more than `keep` records, it is
@@ -754,14 +773,24 @@ pub fn append_record(
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let line = serde_json::to_string(record).map_err(std::io::Error::other)?;
+    let mut line = serde_json::to_string(record).map_err(std::io::Error::other)?;
+    line.push('\n');
     {
         let mut file = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(path)?;
+        // A crash can leave the last line cut short; start on a fresh one.
+        if file.seek(SeekFrom::End(0))? > 0 {
+            file.seek(SeekFrom::End(-1))?;
+            let mut last = [0];
+            file.read_exact(&mut last)?;
+            if last != *b"\n" {
+                line.insert(0, '\n');
+            }
+        }
         file.write_all(line.as_bytes())?;
-        file.write_all(b"\n")?;
     }
     let records = read_records(path);
     if records.len() > keep {
@@ -1721,14 +1750,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ---- rc.3 audit repros (expected to fail until fixed) ----
-
     /// A handle opened before the rewrite sees the old file only if the rewrite swaps
     /// in a new one. Seeing the new text proves the live file is truncated in place,
     /// so a crash or power cut mid-write loses the whole history.
     #[test]
-    fn audit_rc3_a_history_rewrite_never_truncates_the_live_file() {
-        use std::io::Read;
+    fn test_a_history_rewrite_never_truncates_the_live_file() {
         let dir = temp_dir("audit-atomic");
         let path = dir.join("match-history.jsonl");
         let old: Vec<_> = (1..=50).map(|i| sample_record(Some(i), MatchResult::Unknown)).collect();
@@ -1745,7 +1771,7 @@ mod tests {
 
     /// A crash cut the last line short; the next finished game must still be kept.
     #[test]
-    fn audit_rc3_a_torn_last_line_does_not_swallow_the_next_game() {
+    fn test_a_torn_last_line_does_not_swallow_the_next_game() {
         let dir = temp_dir("audit-torn");
         let path = dir.join("match-history.jsonl");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1759,7 +1785,7 @@ mod tests {
     /// Same crash, but the cut falls inside a Chinese character: the file is no longer
     /// valid UTF-8 as a whole, and every earlier game disappears from the app.
     #[test]
-    fn audit_rc3_a_cut_inside_a_character_does_not_hide_every_game() {
+    fn test_a_cut_inside_a_character_does_not_hide_every_game() {
         let dir = temp_dir("audit-utf8");
         let path = dir.join("match-history.jsonl");
         let good: Vec<_> = (1..=50).map(|i| sample_record(Some(i), MatchResult::Win)).collect();
@@ -1771,5 +1797,19 @@ mod tests {
         let left = read_records(&path).len();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(left, 50, "one torn character hides all 50 intact games");
+    }
+
+    #[test]
+    fn test_only_games_of_the_logged_in_account_are_given_up() {
+        let owned = |id: i64, puuid: Option<&str>| MatchRecord {
+            puuid: puuid.map(str::to_string),
+            ..sample_record(Some(id), MatchResult::Unknown)
+        };
+        let records =
+            vec![owned(1, Some("main")), owned(2, Some("alt")), owned(3, None), owned(4, Some("")), owned(50, Some("main"))];
+        let listed: std::collections::HashSet<i64> = [10, 50].into_iter().collect();
+        assert_eq!(games_to_give_up(&records, &listed, "main"), vec![1, 3, 4]);
+        assert_eq!(games_to_give_up(&records, &listed, "alt"), vec![2, 3, 4]);
+        assert_eq!(games_to_give_up(&records, &listed, ""), vec![3, 4], "account unknown: judge untagged games only");
     }
 }

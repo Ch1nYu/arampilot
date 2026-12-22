@@ -1246,21 +1246,15 @@ async fn backfill_match_results(app: &tauri::AppHandle, lcu: &SharedLcu) -> bool
         return false;
     };
     let listed = match_history::listed_game_ids(&list);
-    if let Ok(mut gave_up) = BACKFILL_GAVE_UP.lock() {
-        gave_up.extend(
-            records
-                .iter()
-                .filter(|r| match_history::needs_detail(r) || r.result == match_history::MatchResult::Unknown)
-                .filter_map(|r| r.game_id)
-                .filter(|id| match_history::left_match_list(*id, &listed)),
-        );
-    }
     let summoner = lcu.fetch_current_summoner().await;
     let current_puuid = summoner
         .as_ref()
         .and_then(|s| Some(s.get("puuid")?.as_str()?.to_string()))
         .unwrap_or_default();
     let current_name = summoner.as_ref().map(match_history::identity_name).unwrap_or_default();
+    if let Ok(mut gave_up) = BACKFILL_GAVE_UP.lock() {
+        gave_up.extend(match_history::games_to_give_up(&records, &listed, &current_puuid));
+    }
     wanted.retain(|game_id| listed.contains(game_id));
     wanted.sort_unstable();
     let mut games = Vec::with_capacity(wanted.len());
