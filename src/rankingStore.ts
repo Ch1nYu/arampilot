@@ -255,7 +255,8 @@ export async function deleteSave(id: string): Promise<boolean> {
   }
   history.clear();
   d.render();
-  await d.saveNow();
+  // Not on disk (saveNow logged why): the save is back after a restart, so keep its versions.
+  if (!(await d.saveNow())) return true;
   try {
     await invoke("delete_ranking_versions", { saveId: id });
   } catch (err) {

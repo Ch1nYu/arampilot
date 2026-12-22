@@ -2000,12 +2000,6 @@ pub fn run() {
     // Defaults from an unreadable file must not delete the user's key.
     if !initial_load_failed {
         config::sync_windows_auto_start(initial_config.auto_start, false);
-        // Version files of saves that are gone (deleted, or replaced by an import or a
-        // restored backup). Skipped when the file could not be read: defaults hold no saves.
-        let live: Vec<String> = initial_config.ranking_saves.iter().map(|s| s.id.clone()).collect();
-        if !live.is_empty() {
-            ranking_versions::prune_orphans(&config::app_data_dir(), &live);
-        }
     }
     let initial_config_for_tray = initial_config.clone();
     let shared_config: SharedConfig = Arc::new(RwLock::new(initial_config));

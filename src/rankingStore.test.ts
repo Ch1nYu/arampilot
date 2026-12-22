@@ -243,11 +243,12 @@ describe("delete", () => {
   });
 });
 
-describe("rc.3 audit repros (expected to fail until fixed)", () => {
-  it("audit_rc3: keeps the version history when the delete could not be written to disk", async () => {
+describe("delete that could not be saved", () => {
+  it("keeps the version history and does not report success", async () => {
     deps.saveNow.mockResolvedValueOnce(false);
     await deleteSave("b");
     // config.json still holds the save, so it is back after a restart.
     expect(invokeMock.mock.calls.map(([cmd]) => cmd)).not.toContain("delete_ranking_versions");
+    expect(deps.toast).not.toHaveBeenCalled();
   });
 });

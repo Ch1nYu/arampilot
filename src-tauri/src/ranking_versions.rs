@@ -6,6 +6,10 @@
 //! `backups/` folder on purpose: restoring a version only loads that save's
 //! ranking into the working ranking (the frontend then autosaves as usual), it
 //! never replaces the config file.
+//!
+//! Only deleting a save removes its file. Saves that an import, a restored
+//! backup or a corrupt config replaced can still come back from `backups/`, so
+//! their files stay (a few hundred KB at most each).
 
 use crate::config::{is_backup_stamp, safe_file_stem, write_atomic, ChampionProfileItem};
 use serde::{Deserialize, Serialize};
@@ -79,12 +83,29 @@ fn same_ranking(a: &[ChampionProfileItem], b: &[ChampionProfileItem]) -> bool {
         })
 }
 
-fn read_list(path: &Path) -> Vec<RankingVersion> {
-    // A missing or unreadable file is an empty history; the next push rewrites it.
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<RankingVersion>>(&raw).ok())
-        .unwrap_or_default()
+/// A missing file is an empty history. One that is there but cannot be read (held
+/// by antivirus or a sync tool) is an error after a few tries, so a push never
+/// replaces versions it could not see. Damaged content is moved to `.corrupt`.
+fn read_list(path: &Path) -> Result<Vec<RankingVersion>, String> {
+    let mut attempt = 0;
+    let raw = loop {
+        match fs::read(path) {
+            Ok(raw) => break raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if attempt == 4 => return Err(format!("無法讀取版本紀錄：{e}")),
+            Err(_) => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20 * attempt));
+            }
+        }
+    };
+    match serde_json::from_slice(&raw) {
+        Ok(list) => Ok(list),
+        Err(_) => {
+            fs::rename(path, path.with_extension("json.corrupt")).map_err(|e| format!("版本紀錄檔已損壞：{e}"))?;
+            Ok(Vec::new())
+        }
+    }
 }
 
 fn write_list(path: &Path, list: &[RankingVersion]) -> Result<(), String> {
@@ -111,7 +132,7 @@ pub fn push_version(
     }
     let path = versions_file(data_dir, save_id)?;
     let _guard = lock();
-    let mut list = read_list(&path);
+    let mut list = read_list(&path)?;
     if list.first().is_some_and(|newest| same_ranking(&newest.items, &items)) {
         return Ok(false);
     }
@@ -134,7 +155,7 @@ pub fn push_version(
 pub fn list_versions(data_dir: &Path, save_id: &str) -> Result<Vec<RankingVersionMeta>, String> {
     let path = versions_file(data_dir, save_id)?;
     let _guard = lock();
-    Ok(read_list(&path)
+    Ok(read_list(&path)?
         .into_iter()
         .map(|v| RankingVersionMeta {
             champions: v.items.iter().filter(|i| i.tier != "未分類").count(),
@@ -150,7 +171,7 @@ pub fn list_versions(data_dir: &Path, save_id: &str) -> Result<Vec<RankingVersio
 pub fn read_version(data_dir: &Path, save_id: &str, version_id: &str) -> Result<Vec<ChampionProfileItem>, String> {
     let path = versions_file(data_dir, save_id)?;
     let _guard = lock();
-    read_list(&path)
+    read_list(&path)?
         .into_iter()
         .find(|v| v.id == version_id)
         .map(|v| v.items)
@@ -166,24 +187,6 @@ pub fn delete_versions(data_dir: &Path, save_id: &str) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("無法刪除版本紀錄：{e}")),
     }
-}
-
-/// Remove history files of saves that no longer exist (deleted elsewhere, or
-/// replaced by an import / restored backup). Returns how many were removed.
-pub fn prune_orphans(data_dir: &Path, live_ids: &[String]) -> usize {
-    let keep: Vec<String> = live_ids.iter().map(|id| format!("{}.json", safe_file_stem(id.trim()))).collect();
-    let _guard = lock();
-    let Ok(entries) = fs::read_dir(versions_dir(data_dir)) else {
-        return 0;
-    };
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".json") && !keep.contains(&name) && fs::remove_file(entry.path()).is_ok() {
-            removed += 1;
-        }
-    }
-    removed
 }
 
 #[cfg(test)]
@@ -276,23 +279,20 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_and_prune_orphans() {
-        let dir = temp_dir("prune");
-        for id in ["rs-a", "rs-b", "rs-c"] {
+    fn test_delete_removes_only_that_save() {
+        let dir = temp_dir("delete");
+        for id in ["rs-a", "rs-b"] {
             push_version(&dir, id, "20261221-100000", "open", "", vec![item(1, "本命", None, None)]).unwrap();
         }
         delete_versions(&dir, "rs-a").unwrap();
         delete_versions(&dir, "rs-a").unwrap();
         assert!(list_versions(&dir, "rs-a").unwrap().is_empty());
-        assert_eq!(prune_orphans(&dir, &["rs-b".to_string()]), 1);
         assert_eq!(list_versions(&dir, "rs-b").unwrap().len(), 1);
-        assert!(list_versions(&dir, "rs-c").unwrap().is_empty());
-        assert_eq!(prune_orphans(&temp_dir("none"), &[]), 0);
         fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn test_unreadable_file_reads_as_empty_and_is_rewritten() {
+    fn test_damaged_file_is_kept_aside_and_a_new_history_starts() {
         let dir = temp_dir("corrupt");
         let path = versions_file(&dir, "rs-a").unwrap();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -303,78 +303,10 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    // ---- rc.3 audit repros (expected to fail until fixed) ----
-
-    /// Copy of the startup gate around `prune_orphans` in `run()` (lib.rs).
-    fn audit_startup(dir: &Path) -> crate::config::AppConfig {
-        let (cfg, load_failed) = crate::config::ConfigManager::at(dir.to_path_buf()).load_checked();
-        if !load_failed {
-            let live: Vec<String> = cfg.ranking_saves.iter().map(|s| s.id.clone()).collect();
-            if !live.is_empty() {
-                prune_orphans(dir, &live);
-            }
-        }
-        cfg
-    }
-
-    /// Import a friend's settings, restart, change your mind and restore the backup the
-    /// app made before the import: the save is back but its versions are gone.
-    #[test]
-    fn audit_rc3_version_history_survives_an_undone_import() {
-        use crate::config::{read_config_backup, write_config_backup, AppConfig, ConfigManager, RankingSave};
-        let dir = temp_dir("audit-import");
-        let config = |id: &str| AppConfig {
-            ranking_saves: vec![RankingSave { id: id.into(), name: "存檔 1".into(), items: vec![] }],
-            active_ranking_save: id.into(),
-            ..AppConfig::default()
-        };
-        let mgr = ConfigManager::at(dir.clone());
-        assert!(mgr.save(&config("rs-mine")).is_ok());
-        for i in 0..5 {
-            let items = vec![item(1, "本命", Some(f64::from(i)), None)];
-            push_version(&dir, "rs-mine", &format!("20261221-10000{i}"), "open", "", items).unwrap();
-        }
-        // configTransfer.ts: back up, then save the imported config.
-        let mine = fs::read_to_string(dir.join("config.json")).unwrap();
-        let backup = write_config_backup(&dir, "config", "20261221-110000", "import", &mine).unwrap();
-        assert!(mgr.save(&config("rs-friend")).is_ok());
-        audit_startup(&dir);
-        let restored = read_config_backup(&dir, backup.file_name().unwrap().to_str().unwrap()).unwrap();
-        assert!(mgr.save(&restored).is_ok());
-        let cfg = audit_startup(&dir);
-        assert_eq!(cfg.ranking_saves[0].id, "rs-mine", "the save itself is back");
-        let left = list_versions(&dir, "rs-mine").unwrap().len();
-        fs::remove_dir_all(&dir).ok();
-        assert_eq!(left, 5, "the restored save lost its versions");
-    }
-
-    /// config.json turns out corrupt -> defaults are written -> the page saves one
-    /// brand-new save -> the next start prunes the history of every real save.
-    #[test]
-    fn audit_rc3_version_history_survives_a_corrupt_config() {
-        use crate::config::{ConfigManager, RankingSave};
-        let dir = temp_dir("audit-corrupt");
-        let ranking = vec![item(1, "本命", Some(1600.0), Some(3))];
-        push_version(&dir, "rs-main", "20261221-100000", "open", "", ranking).unwrap();
-        fs::write(dir.join("config.json"), "{ \"ranking_saves\": [ {\"id\": \"rs-ma").unwrap();
-
-        let mut cfg = audit_startup(&dir); // launch 1: file moved aside, defaults written
-        assert_eq!(list_versions(&dir, "rs-main").unwrap().len(), 1, "launch 1 keeps it");
-        // The page always creates a first save and writes it (roster seeding in main.ts).
-        cfg.ranking_saves = vec![RankingSave { id: "rs-new".into(), name: "存檔 1".into(), items: vec![] }];
-        cfg.active_ranking_save = "rs-new".into();
-        assert!(ConfigManager::at(dir.clone()).save(&cfg).is_ok());
-
-        audit_startup(&dir); // launch 2
-        let left = list_versions(&dir, "rs-main").unwrap().len();
-        fs::remove_dir_all(&dir).ok();
-        assert_eq!(left, 1, "launch 2 deleted the version history of the user's real save");
-    }
-
     /// Something (antivirus, a sync tool) holds the file for a moment while a version is pushed.
     #[cfg(target_os = "windows")]
     #[test]
-    fn audit_rc3_a_brief_file_lock_does_not_wipe_the_history() {
+    fn test_a_brief_file_lock_does_not_wipe_the_history() {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = temp_dir("audit-lock");
         for i in 0..10 {
