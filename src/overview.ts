@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { applyAssist, emptyAssist, type AssistPayload, type AssistState } from "./assist";
+import { applyAssist, cardPickDone, emptyAssist, type AssistPayload, type AssistState } from "./assist";
 import { checkboxValue } from "./formControls";
 import { escapeHtml, img, thumb } from "./html";
 import { addLog } from "./logs";
@@ -57,6 +57,17 @@ export function applyAssistPayload(payload: AssistPayload) {
   assistState = applyAssist(assistState, payload);
 }
 
+const drawnHtml = new WeakMap<HTMLElement, string>();
+/**
+ * Draw only what changed. Every champ select event redraws the columns, and replacing a button
+ * between the press and the release of the mouse loses the click.
+ */
+export function setHtml(el: HTMLElement, html: string) {
+  if (drawnHtml.get(el) === html) return;
+  drawnHtml.set(el, html);
+  el.innerHTML = html;
+}
+
 function isAlliedMember(member: any): boolean {
   if (!member) return false;
   const puuid = typeof member.puuid === "string" ? member.puuid : "";
@@ -94,13 +105,13 @@ function renderMyChampColumn(myChampId: number, myChamp: TierChampion | undefine
       ? `<span class="nm idle">尚未選角</span>`
       : `<b class="nm">${escapeHtml(name)}</b>${myChamp ? tierLine(tier, myScore) : ""}`;
 
-  el.innerHTML = `
+  setHtml(el, `
     <div class="me">
       <span class="avatar">${avatar}</span>
       <div class="me-t"><span class="cap">手上</span>${line}</div>
     </div>
     ${myChampId > 0 ? renderOverviewSpells(myChamp) : ""}
-    ${tag ? `<div class="hero-tag">${tag}</div>` : ""}`;
+    ${tag ? `<div class="hero-tag">${tag}</div>` : ""}`);
 }
 
 /** ● 本命 · 97: the tier dot and name, then the score when there is one. */
@@ -209,10 +220,10 @@ function renderBenchColumn(
         ? `建議換上 ${escapeHtml(suggestedName)}${suggestedReason ? `・${escapeHtml(suggestedReason)}` : ""}`
         : `沒有建議換的英雄（${benchDiff} 分）`;
 
-  el.innerHTML = `
+  setHtml(el, `
     <div class="cap">板凳</div>
     <div class="bench-list">${rows || `<div class="ov-empty">${overviewMyChampId > 0 ? "板凳上還沒有英雄" : "進選角後顯示板凳英雄"}</div>`}</div>
-    ${caption ? `<div class="bench-cap">${caption}</div>` : ""}`;
+    ${caption ? `<div class="bench-cap">${caption}</div>` : ""}`);
 }
 
 function renderTradeColumn(
@@ -239,7 +250,7 @@ function renderTradeColumn(
   if (!trade || offeredId <= 0) {
     // No pending request: the banner takes zero space.
     el.hidden = true;
-    el.innerHTML = "";
+    setHtml(el, "");
     return;
   }
 
@@ -266,14 +277,14 @@ function renderTradeColumn(
 
   const offeredName = offered?.n || `ID:${offeredId}`;
   el.hidden = false;
-  el.innerHTML = `
+  setHtml(el, `
     ${thumb(offeredId, offeredName)}
     <span class="tx"><b>${escapeHtml(String(traderName))}</b>（${isFriend ? "隊友" : "路人"}）想用 <b>${escapeHtml(
       offeredName
     )}</b> 換你的 <b>${escapeHtml(myName)}</b>・分差 ${signedDiff(diff)}（門檻 ${tradeDiff}）${
       suggestLabel ? `・${suggestLabel}` : ""
     }${reasonText ? `・${reasonText}` : ""}</span>
-    <span class="btns">${buttons}</span>`;
+    <span class="btns">${buttons}</span>`);
 }
 
 /**
@@ -284,20 +295,20 @@ function renderAssistBanners() {
   const cardEl = document.getElementById("cardSuggest");
   if (cardEl) {
     const card = assistState.card;
-    if (!card || card.champId <= 0) {
+    if (!card || card.champId <= 0 || cardPickDone(lastChampSelectData, card.actionId)) {
       cardEl.hidden = true;
-      cardEl.innerHTML = "";
+      setHtml(cardEl, "");
     } else {
       const name = state.profileList.find((c) => c.id === card.champId)?.n || `ID:${card.champId}`;
       cardEl.hidden = false;
-      cardEl.innerHTML = `
+      setHtml(cardEl, `
     ${thumb(card.champId, name)}
     <span class="tx"><b>${escapeHtml(name)}</b>・建議選這張${
         card.reason ? `<span class="reason">${escapeHtml(card.reason)}</span>` : ""
       }</span>
     <span class="btns"><span class="btn primary" data-pick-card="${card.champId}" data-pick-action="${
         card.actionId
-      }">選這張</span></span>`;
+      }">選這張</span></span>`);
     }
   }
 
@@ -306,14 +317,14 @@ function renderAssistBanners() {
     const chat = assistState.chat;
     if (!chat || !chat.text) {
       chatEl.hidden = true;
-      chatEl.innerHTML = "";
+      setHtml(chatEl, "");
     } else {
       chatEl.hidden = false;
-      chatEl.innerHTML = `
+      setHtml(chatEl, `
     <span class="tx">發送：<b>${escapeHtml(chat.text)}</b></span>
     <span class="btns"><span class="btn primary" data-send-chat="${escapeHtml(
       chat.chatId
-    )}">發送</span><span class="btn" data-skip-chat="1">略過</span></span>`;
+    )}">發送</span><span class="btn" data-skip-chat="1">略過</span></span>`);
     }
   }
 }

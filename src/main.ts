@@ -167,6 +167,8 @@ function go(p: string) {
   document.querySelectorAll(".nav").forEach((n) => n.classList.toggle("on", (n as HTMLElement).dataset.go === p));
   if (p === "settings") onSettingsShown();
   if ((p === "overview") !== wasOverview) schedulePoll(p === "overview");
+  // Tiers and thresholds may have changed on the other pages since the last champ select event.
+  if (p === "overview" && !wasOverview) renderOverviewColumns();
   const c = document.querySelector(".content");
   if (c) c.scrollTop = 0;
 }

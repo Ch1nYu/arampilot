@@ -111,3 +111,12 @@ function clearAssist(state: AssistState, target: AssistClearTarget): AssistState
   }
   return next;
 }
+
+/**
+ * Whether the pick a card suggestion was made for is finished: by the app's own
+ * pick, in the client, or by the timer. The backend sends no clear for it.
+ */
+export function cardPickDone(session: any, actionId: number): boolean {
+  const groups: unknown[] = Array.isArray(session?.actions) ? session.actions : [];
+  return groups.flat().some((a: any) => a?.id === actionId && a.completed === true);
+}

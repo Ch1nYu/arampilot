@@ -271,4 +271,11 @@ export async function initClientPanel() {
       render();
     }
   });
+  // A window opened from the tray in the middle of champ select missed the events so far.
+  const session = await invoke<any>("get_champ_select_session").catch(() => null);
+  if (session && !champDeadline) {
+    inChampSelect = true;
+    champDeadline = champSelectDeadline(session, Date.now());
+    render();
+  }
 }

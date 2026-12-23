@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAssist, emptyAssist, type AssistState, type AssistPayload } from "./assist";
+import { applyAssist, cardPickDone, emptyAssist, type AssistState, type AssistPayload } from "./assist";
 
 const cardPayload: AssistPayload = {
   kind: "card",
@@ -184,6 +184,21 @@ describe("applyAssist immutability", () => {
     ];
     for (const payload of payloads) {
       expect(applyAssist(before, payload)).not.toBe(before);
+    }
+  });
+});
+
+describe("cardPickDone", () => {
+  const session = (completed: boolean) => ({ actions: [[{ id: 3, completed: true }], [{ id: 5, completed }]] });
+
+  it("is done once the suggested pick action is completed, whoever picked", () => {
+    expect(cardPickDone(session(false), 5)).toBe(false);
+    expect(cardPickDone(session(true), 5)).toBe(true);
+  });
+
+  it("keeps the suggestion while the session is unknown or lacks the action", () => {
+    for (const data of [null, {}, { actions: null }, { actions: [null] }, session(true)]) {
+      expect(cardPickDone(data, 9)).toBe(false);
     }
   });
 });
