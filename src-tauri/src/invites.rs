@@ -57,7 +57,8 @@ fn is_chosen(friend: &Value, groups: &[String], puuids: &[String]) -> bool {
     let group = friend
         .get("groupName")
         .and_then(Value::as_str)
-        .unwrap_or("");
+        .unwrap_or("")
+        .trim();
     !group.is_empty() && groups.iter().any(|chosen| chosen == group)
 }
 
@@ -448,5 +449,21 @@ mod tests {
     fn test_friend_directory_tolerates_missing_payloads() {
         let directory = friend_directory(&json!(null), &json!(null));
         assert_eq!(directory, json!({ "groups": [], "friends": [] }));
+    }
+
+    #[test]
+    fn test_group_name_with_outer_spaces_still_matches() {
+        // The picker shows, and the config stores, the trimmed name.
+        let mut friend = friends()[1].clone();
+        friend["groupName"] = json!("ARAM 好友 ");
+        let shown = friend_directory(&json!([friend]), &json!([]))["friends"][0]["groupName"].clone();
+        let picked = pick_invitation(
+            &json!([invitation("inv-space", "puuid-aram", "2026-11-20T10:00:00")]),
+            &json!([friend]),
+            &[shown.as_str().unwrap().to_string()],
+            &[],
+            &HashSet::new(),
+        );
+        assert_eq!(picked.map(|(id, _)| id), Some("inv-space".to_string()));
     }
 }
