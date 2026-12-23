@@ -56,6 +56,10 @@ pub struct ItemEntry {
 pub struct GameData {
     pub augments: HashMap<i64, AugmentEntry>,
     pub items: HashMap<i64, ItemEntry>,
+    /// Client build both tables were read from; empty when unknown (files
+    /// written before 0.7.2).
+    #[serde(default)]
+    pub version: String,
 }
 
 /// Map the client's rarity key to the frontend's rarity name; anything else
@@ -190,6 +194,15 @@ fn cache() -> &'static Mutex<GameData> {
     &CACHE
 }
 
+/// Tests that fill the process-wide table take turns.
+#[cfg(test)]
+pub(crate) static CACHE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(test)]
+pub(crate) fn set_cached(data: GameData) {
+    *cached() = data;
+}
+
 /// Lock [`cache`], recovering a poisoned guard: the table is plain data and
 /// stays usable after a panic elsewhere.
 fn cached() -> std::sync::MutexGuard<'static, GameData> {
@@ -253,7 +266,20 @@ pub async fn ensure(lcu: &LcuManager, augment_ids: &[i64], item_ids: &[i64]) -> 
     // Claim the attempt before the awaits: two concurrent callers must not
     // both fetch. No guard is held across an await.
     mark_fetched();
+    fetch_tables(lcu, None).await
+}
 
+/// Re-read both tables when they come from another client build: a patch can
+/// move an icon file or rename an entry without adding any new id.
+pub async fn refresh_for_version(lcu: &LcuManager, current: &str) {
+    if cached().version != current {
+        fetch_tables(lcu, Some(current)).await;
+    }
+}
+
+/// Fetch both tables from the client and keep the ones that parse. `version`
+/// is recorded only when both did, so a partial fetch is tried again.
+async fn fetch_tables(lcu: &LcuManager, version: Option<&str>) -> GameData {
     let mut fetched_augments = None;
     if let Ok(bytes) = lcu.fetch_asset(AUGMENTS_PATH).await
         && let Ok(body) = serde_json::from_slice::<Value>(&bytes)
@@ -276,8 +302,12 @@ pub async fn ensure(lcu: &LcuManager, augment_ids: &[i64], item_ids: &[i64]) -> 
     if fetched_augments.is_none() && fetched_items.is_none() {
         return cached().clone();
     }
+    let complete = fetched_augments.is_some() && fetched_items.is_some();
     let updated = {
         let mut data = cached();
+        if let Some(version) = version.filter(|_| complete) {
+            data.version = version.to_string();
+        }
         if let Some(augments) = fetched_augments {
             data.augments = augments;
         }

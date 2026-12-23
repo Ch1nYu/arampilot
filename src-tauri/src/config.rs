@@ -1555,6 +1555,14 @@ pub fn sync_windows_auto_start(enabled: bool, explicit_toggle: bool) -> AutoStar
     plan_windows_auto_start(enabled, tauri::is_dev(), explicit_toggle)
 }
 
+/// Unit tests run in a folder of their own: a test that saves must never reach
+/// the real settings in `%APPDATA%`.
+#[cfg(test)]
+fn dirs_fallback() -> PathBuf {
+    std::env::temp_dir().join(format!("arampilot-test-data-{}", std::process::id()))
+}
+
+#[cfg(not(test))]
 fn dirs_fallback() -> PathBuf {
     if let Some(app_data) = std::env::var_os("APPDATA") {
         resolve_data_dir(&PathBuf::from(app_data))

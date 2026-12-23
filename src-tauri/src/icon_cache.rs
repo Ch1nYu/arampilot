@@ -435,6 +435,8 @@ fn remove_thumbs(dir: &Path) {
 /// is unchanged, or the refresh did not fully succeed.
 pub async fn refresh_if_version_changed(lcu: &LcuManager, dir: &Path) -> Option<String> {
     let current = lcu.fetch_build_version().await?;
+    // First, so the augment and item paths below are the ones this build has.
+    crate::game_data::refresh_for_version(lcu, &current).await;
     if !needs_refresh(read_version(dir).as_deref(), &current) {
         return None;
     }
@@ -971,5 +973,58 @@ mod tests {
         left.sort();
         assert_eq!(left, ["champion-1.png", "loadscreen-1.jpg", "version.txt"]);
         std::fs::remove_dir_all(&dir).expect("temp folder removed");
+    }
+
+    /// Item 773111 as patch 16.24 changed it: the old icon file is gone from the client.
+    fn boots(icon: &str) -> crate::game_data::GameData {
+        crate::game_data::GameData {
+            items: [(773111, crate::game_data::ItemEntry { name: "水星之靴".into(), icon: icon.into() })].into(),
+            ..Default::default()
+        }
+    }
+    const OLD_BOOTS: &str = "/lol-game-data/assets/ASSETS/Items/Icons2D/3008_Boots_of_Swiftness.project_jade.png";
+    const NEW_BOOTS: &str = "/lol-game-data/assets/ASSETS/Items/Icons2D/3008_Boots_of_Swiftness.png";
+
+    async fn patched_client() -> LcuManager {
+        let items = serde_json::json!([{ "id": 773111, "name": "水星之靴", "iconPath": NEW_BOOTS }]);
+        let augments = serde_json::json!([{ "id": 1, "nameTRA": "a", "rarity": "kGold", "augmentSmallIconPath": "" }]);
+        crate::lcu::mock_client(vec![
+            ("/system/v1/builds", br#"{"version":"16.24.2"}"#.to_vec()),
+            ("/lol-game-data/assets/v1/champion-summary.json", b"[]".to_vec()),
+            ("/lol-game-data/assets/v1/items.json", items.to_string().into_bytes()),
+            ("/lol-game-data/assets/v1/cherry-augments.json", augments.to_string().into_bytes()),
+            (NEW_BOOTS, png_bytes()),
+        ])
+        .await
+    }
+
+    #[tokio::test]
+    async fn test_refresh_finishes_after_a_patch_moved_an_item_icon() {
+        let _turn = crate::game_data::CACHE_TEST_LOCK.lock().await;
+        let dir = temp_dir("moved-icon");
+        crate::game_data::set_cached(boots(OLD_BOOTS));
+        write_atomic(&dir, "item-773111.png", &png_bytes()).unwrap();
+        write_version(&dir, "16.23.1");
+
+        // A refresh that keeps failing downloads every icon again on each connect.
+        assert_eq!(refresh_if_version_changed(&patched_client().await, &dir).await.as_deref(), Some("16.24.2"));
+        assert_eq!(read_version(&dir).as_deref(), Some("16.24.2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Icons already marked current, table still from an older patch: the state
+    /// 0.7.1 leaves behind.
+    #[tokio::test]
+    async fn test_a_stale_table_is_replaced_even_when_the_icons_are_current() {
+        let _turn = crate::game_data::CACHE_TEST_LOCK.lock().await;
+        let dir = temp_dir("stale-table");
+        crate::game_data::set_cached(boots(OLD_BOOTS));
+        write_version(&dir, "16.24.2");
+
+        let client = patched_client().await;
+        assert_eq!(refresh_if_version_changed(&client, &dir).await, None);
+        assert_eq!(lcu_path(&IconKey::Item(773111)).as_deref(), Some(NEW_BOOTS));
+        assert!(load(&client, &dir, &IconKey::Item(773111)).await.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

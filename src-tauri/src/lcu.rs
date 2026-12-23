@@ -673,7 +673,9 @@ impl LcuManager {
         body: Option<&serde_json::Value>,
     ) -> Option<reqwest::RequestBuilder> {
         let auth = self.auth.read().await.clone()?;
-        let url = format!("https://127.0.0.1:{}{}", auth.port, path);
+        // Unit tests answer from a plain local socket (`mock_client`).
+        let scheme = if cfg!(test) { "http" } else { "https" };
+        let url = format!("{scheme}://127.0.0.1:{}{}", auth.port, path);
         let mut req = self
             .http_client
             .request(method, url)
@@ -1735,6 +1737,46 @@ fn scan_processes_named(sys: &mut System, matches: impl Fn(&str) -> bool) -> Vec
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), false, detail);
     }
     pids
+}
+
+/// A manager connected to a local stand-in for the client: each path in
+/// `routes` answers 200 with its body, everything else 404.
+#[cfg(test)]
+pub(crate) async fn mock_client(routes: Vec<(&str, Vec<u8>)>) -> LcuManager {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let routes: std::collections::HashMap<String, Vec<u8>> =
+        routes.into_iter().map(|(path, body)| (path.to_string(), body)).collect();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut chunk).await {
+                    Ok(n) if n > 0 => request.extend_from_slice(&chunk[..n]),
+                    _ => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&request).into_owned();
+            let path = head.split_whitespace().nth(1).unwrap_or("");
+            let (status, body) = match routes.get(path) {
+                Some(body) => ("200 OK", body.as_slice()),
+                None => ("404 Not Found", b"{}".as_slice()),
+            };
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(reply.as_bytes()).await;
+            let _ = stream.write_all(body).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    let manager = LcuManager::new();
+    *manager.auth.write().await = Some(LcuAuth {
+        port,
+        token: "tok".to_string(),
+        auth_header: "Basic dGVzdA==".to_string(),
+    });
+    manager
 }
 
 #[cfg(test)]
