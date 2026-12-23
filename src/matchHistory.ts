@@ -682,6 +682,8 @@ export function refreshChampionStats() {
   const mine = recordsForAccount(lastRecords, state.activePuuid);
   state.championStats = new Map(aggregateByChampion(mine).map((s) => [s.championId, s]));
   renderChampionStats();
+  // A list narrowed to one champion shows this account's games too.
+  if (champFilter != null) renderMatchList();
   onStatsChanged();
 }
 
