@@ -401,15 +401,25 @@ fn show_main_window(app: &tauri::AppHandle) {
     let _ = main_window.set_focus();
 }
 
-/// Apply one `toggle_*` click: flip the setting, persist it, and mirror it everywhere.
-async fn handle_tray_toggle(
-    app: &tauri::AppHandle,
+/// What one tray click changed.
+struct TrayToggle {
+    label: &'static str,
+    enabled: bool,
+    snapshot: AppConfig,
+    saved: Result<(), SaveError>,
+}
+
+/// Flip the setting behind one `toggle_*` item and persist it; `None` for an unknown id.
+async fn apply_tray_toggle(
     config_lock: &SharedConfig,
+    lcu: &SharedLcu,
+    poller: &Arc<LiveGamePoller>,
     id: &str,
-) {
+) -> Option<TrayToggle> {
     // Read-modify-write under the config write lock, so a UI save landing in
     // between is never overwritten with a stale copy.
     let mut live = config_lock.write().await;
+    let before = live.clone();
     // The switch takes effect in memory even if the file write fails, so the
     // user can always turn automation off for this run.
     let cfg = &mut *live;
@@ -446,7 +456,7 @@ async fn handle_tray_toggle(
             cfg.ff_reminder = !cfg.ff_reminder;
             ("8:00 安全投降提醒", cfg.ff_reminder)
         }
-        _ => return,
+        _ => return None,
     };
 
     // Write the file before releasing the config lock, so two writers can never
@@ -454,6 +464,23 @@ async fn handle_tray_toggle(
     let snapshot = live.clone();
     let saved = ConfigManager::new().save(&snapshot);
     drop(live);
+    apply_reminder_change(&before, &snapshot, lcu, poller, config_lock);
+    Some(TrayToggle { label, enabled, snapshot, saved })
+}
+
+/// Apply one `toggle_*` click and mirror it everywhere.
+async fn handle_tray_toggle(
+    app: &tauri::AppHandle,
+    config_lock: &SharedConfig,
+    id: &str,
+) {
+    let lcu = app.state::<SharedLcu>().inner().clone();
+    let poller = app.state::<Arc<LiveGamePoller>>().inner().clone();
+    let Some(TrayToggle { label, enabled, snapshot, saved }) =
+        apply_tray_toggle(config_lock, &lcu, &poller, id).await
+    else {
+        return;
+    };
     if let Err(err) = saved {
         let _ = app.emit(
             "lcu-log",
@@ -562,11 +589,7 @@ async fn save_app_config(
         sanitized.master_enabled = false;
     }
     let auto_start_changed = live.auto_start != sanitized.auto_start;
-    let reminder_changed = live.master_enabled != sanitized.master_enabled
-        || live.ff_reminder != sanitized.ff_reminder
-        || live.mode_scope != sanitized.mode_scope
-        || live.feature_mode_overrides != sanitized.feature_mode_overrides;
-    *live = sanitized.clone();
+    let before = std::mem::replace(&mut *live, sanitized.clone());
     // Saves fire every few hundred ms while dragging; only touch the Run key
     // when the switch itself flips. Requested under the lock so requests keep
     // the order of the config changes (the request never blocks on reg.exe).
@@ -587,13 +610,13 @@ async fn save_app_config(
         );
     }
     sync_tray_checks(&app, &sanitized);
-    app.state::<Arc<LiveGamePoller>>().set_kill_threshold(sanitized.ff_kill_diff_threshold);
-    if reminder_changed && last_phase().as_deref() == Some("InProgress") {
-        let lcu = app.state::<SharedLcu>().inner().clone();
-        let poller = app.state::<Arc<LiveGamePoller>>().inner().clone();
-        let config = state.inner().clone();
-        spawn(async move { sync_ff_poller(&lcu, &poller, &config).await });
-    }
+    apply_reminder_change(
+        &before,
+        &sanitized,
+        app.state::<SharedLcu>().inner(),
+        app.state::<Arc<LiveGamePoller>>().inner(),
+        state.inner(),
+    );
     saved.map_err(|err| match err {
         SaveError::LoadRefused => SaveConfigError::LoadRefused {
             message: config::LOAD_FAILED_SAVE_REFUSED.to_string(),
@@ -1568,11 +1591,18 @@ async fn restore_config_backup(
     )?;
     let auto_start_changed = live.auto_start != restored.auto_start;
     manager.save(&restored).map_err(|e| e.to_string())?;
-    *live = restored.clone();
+    let before = std::mem::replace(&mut *live, restored.clone());
     if auto_start_changed {
         config::sync_windows_auto_start(restored.auto_start, true);
     }
     drop(live);
+    apply_reminder_change(
+        &before,
+        &restored,
+        app.state::<SharedLcu>().inner(),
+        app.state::<Arc<LiveGamePoller>>().inner(),
+        state.inner(),
+    );
     sync_tray_checks(&app, &restored);
     let _ = app.emit("config-updated", &restored);
     let safety_name = safety
@@ -2578,7 +2608,28 @@ fn ff_game_queue() -> Option<modes::QueueInfo> {
     *FF_GAME_QUEUE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Start or stop the current game's reminder after a save changed its switch
+/// Make the running game follow a config that just replaced `before`: the kill
+/// threshold at once, and the reminder itself when its switch or modes changed.
+/// Every path that swaps the live config calls this (page save, tray, restore).
+fn apply_reminder_change(
+    before: &AppConfig,
+    after: &AppConfig,
+    lcu: &SharedLcu,
+    poller: &Arc<LiveGamePoller>,
+    config: &SharedConfig,
+) {
+    poller.set_kill_threshold(after.ff_kill_diff_threshold);
+    let changed = before.master_enabled != after.master_enabled
+        || before.ff_reminder != after.ff_reminder
+        || before.mode_scope != after.mode_scope
+        || before.feature_mode_overrides != after.feature_mode_overrides;
+    if changed && last_phase().as_deref() == Some("InProgress") {
+        let (lcu, poller, config) = (Arc::clone(lcu), Arc::clone(poller), Arc::clone(config));
+        spawn(async move { sync_ff_poller(&lcu, &poller, &config).await });
+    }
+}
+
+/// Start or stop the current game's reminder after a change to its switch
 /// or modes. Stopping keeps the poller's per-game dedup, so turning a mode
 /// off and on again never repeats an alert this game already had.
 async fn sync_ff_poller(lcu: &SharedLcu, poller: &Arc<LiveGamePoller>, config: &SharedConfig) {
@@ -4666,4 +4717,29 @@ mod tests {
         assert!(validate_trade_chat_text(&"字".repeat(201)).is_err());
     }
 
+    /// The window is usually gone when the tray is used, so nothing else would
+    /// arm (or stop) the reminder for the game that is already running.
+    #[tokio::test]
+    async fn test_tray_reminder_toggle_applies_to_the_running_game() {
+        let session = serde_json::json!({ "gameData": { "queue": { "id": 450, "gameMode": "ARAM", "mapId": 12 } } });
+        let lcu = std::sync::Arc::new(
+            crate::lcu::mock_client(vec![("/lol-gameflow/v1/session", session.to_string().into_bytes())]).await,
+        );
+        let poller = std::sync::Arc::new(crate::livegame::LiveGamePoller::new());
+        let config: super::SharedConfig = std::sync::Arc::new(tokio::sync::RwLock::new(AppConfig::default()));
+        super::set_last_phase(Some("InProgress"));
+
+        for on in [true, false] {
+            let toggled = super::apply_tray_toggle(&config, &lcu, &poller, "toggle_ff").await.unwrap();
+            assert_eq!((toggled.enabled, toggled.saved), (on, Ok(())));
+            for _ in 0..100 {
+                if poller.is_polling() == on {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            assert_eq!(poller.is_polling(), on, "reminder switched to {on} during the game");
+        }
+        super::set_last_phase(None);
+    }
 }
