@@ -465,6 +465,9 @@ impl AppConfig {
             self.theme = "dark".to_string();
         }
         merge_ff_lead(self);
+        // The sound is the reminder's only output and has no switch of its own any
+        // more: a `false` kept from 0.7.1 would mute it with no way to see why.
+        self.ff_play_sound = true;
         // Hand-edited huge or NaN delays would panic `Duration::from_secs_f64`.
         // Keep in step with the data-min / data-max of the matching control in index.html.
         // The ready check lasts 12 s: 11 s leaves one second for the request.
@@ -2683,6 +2686,32 @@ mod tests {
         );
         // The guard itself is unchanged: only the unreadable fallback turns it off.
         assert!(!AppConfig::safe_fallback().master_enabled);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_old_file_with_reminder_sound_off_loads_with_it_on() {
+        // 0.7.1 could mute the sound and keep only the desktop toast. Both
+        // switches are gone, so a kept `false` would silence the reminder.
+        let dir = temp_case("ff_sound_off");
+        let old = r#"{"ff_reminder": true, "ff_play_sound": false, "ff_desktop_notify": true, "ff_time_aram": "09:30"}"#;
+        fs::write(dir.join("config.json"), old).unwrap();
+        let (cfg, failed) = ConfigManager::at(dir.clone()).load_checked();
+        assert!(!failed);
+        assert!(cfg.ff_reminder);
+        assert_eq!(cfg.ff_time_aram, "09:30");
+        assert!(cfg.ff_play_sound, "the reminder has no other output left");
+
+        // Restoring a backup from that version takes the same path.
+        fs::create_dir_all(dir.join("backups")).unwrap();
+        let name = "config-main-20261218-120000-manual.json";
+        fs::write(dir.join("backups").join(name), old).unwrap();
+        assert!(read_config_backup(&dir, name).unwrap().ff_play_sound);
+
+        // The reminder's own switch still decides whether it runs at all.
+        let mut off = parse_config(r#"{"ff_reminder": false, "ff_play_sound": false}"#).unwrap();
+        off.sanitize();
+        assert!(!off.ff_reminder);
         let _ = fs::remove_dir_all(dir);
     }
 
