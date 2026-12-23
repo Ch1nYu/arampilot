@@ -407,6 +407,9 @@ document.getElementById("cfgDefaultSpellPicker")?.addEventListener("click", (e) 
   renderOverviewColumns();
   void (async () => {
     await saveConfigImmediate();
+    // A champion with its own remembered spell keeps it; the default is not for it.
+    const myChamp = state.profileList.find((c) => c.id === overviewMyChampId);
+    if (effectiveSecondarySpell(myChamp) !== id) return;
     if (changedMode === state.liveMode && state.isLcuConnected && state.lastKnownPhase === "ChampSelect") {
       const [spell1Id, spell2Id] = resolveSpellPair(id, primarySpellKeyFromUI());
       const label = `D ${spellName(spell1Id)} ＋ F ${spellName(spell2Id)}（模式預設更新）`;
