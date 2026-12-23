@@ -22,3 +22,10 @@ export function stepUiScalePercent(percent: number, steps: number): number {
   const from = clampUiScalePercent(percent);
   return clampUiScalePercent(from + steps * UI_SCALE_STEP);
 }
+
+/** Text fields keep their own Ctrl+`=` / Ctrl+`-` / Ctrl+`0`; a slider or switch left focused by a click does not. */
+export function isTextEntry(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
+  return el.tagName === "INPUT" && !["range", "checkbox", "radio"].includes((el as HTMLInputElement).type);
+}

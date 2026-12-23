@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clampUiScalePercent,
+  isTextEntry,
   stepUiScalePercent,
   UI_SCALE_DEFAULT,
   UI_SCALE_MAX,
@@ -46,5 +47,16 @@ describe("stepUiScalePercent", () => {
   it("resets to 100%", () => {
     expect(clampUiScalePercent(UI_SCALE_DEFAULT)).toBe(100);
     expect(stepUiScalePercent(80, 2)).toBe(100);
+  });
+});
+
+describe("isTextEntry", () => {
+  const input = (type: string) => ({ tagName: "INPUT", type }) as unknown as HTMLElement;
+
+  it("leaves the zoom keys to text fields only, not to a switch or slider focused by a click", () => {
+    expect(["text", "search", "number"].map((t) => isTextEntry(input(t)))).toEqual([true, true, true]);
+    expect(["checkbox", "radio", "range"].map((t) => isTextEntry(input(t)))).toEqual([false, false, false]);
+    expect(isTextEntry({ tagName: "TEXTAREA" } as HTMLElement)).toBe(true);
+    expect(isTextEntry(null)).toBe(false);
   });
 });

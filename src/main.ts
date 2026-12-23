@@ -12,7 +12,7 @@ import {
 } from "./automationPage";
 import { choiceDialog } from "./dialogs";
 import { classifySaveError, type SaveResult } from "./saveResult";
-import { clampUiScalePercent, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
+import { clampUiScalePercent, isTextEntry, stepUiScalePercent, UI_SCALE_DEFAULT } from "./uiScale";
 import type { AssistPayload } from "./assist";
 import { normalizeSaves } from "./rankingSaves";
 import {
@@ -138,18 +138,17 @@ function renderMaximizeButton(maximized: boolean) {
   btn.title = maximized ? "還原" : "最大化";
   btn.innerHTML = maximized ? RESTORE_ICON : MAXIMIZE_ICON;
 }
-document.getElementById("btnMinimize")?.addEventListener("click", () => {
-  invoke("minimize_window").catch(console.error);
-});
+/** Minimizing and closing both destroy this page (it retreats to the tray): land every edit first. */
+function leavePage(command: "minimize_window" | "close_window") {
+  void settleSaves().finally(() => invoke(command).catch(console.error));
+}
+document.getElementById("btnMinimize")?.addEventListener("click", () => leavePage("minimize_window"));
 document.getElementById("btnMaximize")?.addEventListener("click", () => {
   invoke<boolean>("toggle_maximize_window").then(renderMaximizeButton).catch(console.error);
 });
 // Snapping / Win+Up / double-click maximize without going through the button.
 listen<boolean>("window-maximized", (e) => renderMaximizeButton(e.payload)).catch(console.error);
-document.getElementById("btnClose")?.addEventListener("click", () => {
-  // Closing to the tray destroys this page: land a debounced edit first.
-  void flushPendingSave().finally(() => invoke("close_window").catch(console.error));
-});
+document.getElementById("btnClose")?.addEventListener("click", () => leavePage("close_window"));
 document.getElementById("btnDevStartTest")?.addEventListener("click", () => {
   invoke("dev_start_custom_test")
     .then(() => addLog("sys", "已啟動自訂大亂鬥選角測試", "1 人自訂房已進入選角"))
@@ -519,13 +518,6 @@ function commitUiScale(percent: number) {
 document
   .getElementById("cfgUiScale")
   ?.addEventListener("change", () => commitUiScale(uiScalePercent()));
-
-/** Text fields keep their own Ctrl+`=` / Ctrl+`-` / Ctrl+`0` behaviour. */
-function isTextEntry(el: HTMLElement | null): boolean {
-  if (!el) return false;
-  if (el.isContentEditable || el.tagName === "TEXTAREA") return true;
-  return el.tagName === "INPUT" && (el as HTMLInputElement).type !== "range";
-}
 
 document.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
