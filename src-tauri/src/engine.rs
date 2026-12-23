@@ -551,9 +551,11 @@ pub struct ChampSelectSessionTracker {
     pub bot_set_spells: Option<(i32, i32)>,
     /// True once the player manually changes their summoner spells in the LoL client during this session.
     pub manual_spell_override: bool,
-    /// The bot's previous spell pair: session snapshots queued before the
-    /// latest PATCH landed still carry it, and must not read as a manual change.
-    pub prev_bot_set_spells: Option<(i32, i32)>,
+    /// Spell pairs the client may still report from before the bot's latest PATCH
+    /// (the player's carried-over pair, then earlier bot pairs): queued snapshots
+    /// carry them, and must not read as a manual change. Emptied once the client
+    /// shows the bot's pair, so going back to an old pair after that is manual.
+    pub stale_client_spells: Vec<(i32, i32)>,
     /// How long champ-select events took to handle this session (latency measurements).
     pub event_timing: EventTiming,
     /// An auto bench swap LCU accepted but the session has not shown yet.
@@ -744,7 +746,7 @@ impl ChampSelectSessionTracker {
         self.initial_client_spells = None;
         self.bot_set_spells = None;
         self.manual_spell_override = false;
-        self.prev_bot_set_spells = None;
+        self.stale_client_spells.clear();
         self.event_timing = EventTiming::default();
         self.pending_bench_swap = None;
         self.bench_given_up.clear();
@@ -891,10 +893,10 @@ impl ChampSelectSessionTracker {
         previous
     }
 
-    /// Remember a spell pair the bot just applied (keeping the previous one).
+    /// Remember a spell pair the bot is applying (keeping the one it replaces).
     pub fn record_bot_spells(&mut self, pair: (i32, i32)) {
-        if self.bot_set_spells != Some(pair) {
-            self.prev_bot_set_spells = self.bot_set_spells;
+        if let Some(replaced) = self.initial_client_spells.filter(|&old| old != pair) {
+            self.stale_client_spells.push(replaced);
         }
         self.bot_set_spells = Some(pair);
         self.initial_client_spells = Some(pair);
@@ -909,16 +911,19 @@ impl ChampSelectSessionTracker {
             return false;
         };
         let pair = (s1, s2);
+        if Some(pair) == self.bot_set_spells {
+            // The PATCH landed: later snapshots are newer than it.
+            self.stale_client_spells.clear();
+        } else if self.stale_client_spells.contains(&pair) {
+            return false;
+        }
         match self.initial_client_spells {
             None => {
                 self.initial_client_spells = Some(pair);
                 false
             }
             Some(prev) => {
-                if pair == prev
-                    || Some(pair) == self.bot_set_spells
-                    || Some(pair) == self.prev_bot_set_spells
-                {
+                if pair == prev || Some(pair) == self.bot_set_spells {
                     self.initial_client_spells = Some(pair);
                     false
                 } else {
@@ -1032,6 +1037,51 @@ mod tests {
         // A pair the bot never set is a real manual change.
         assert!(tr.observe_client_spells(Some((4, 7))));
         assert!(tr.manual_spell_override);
+    }
+
+    #[test]
+    fn test_snapshot_from_before_the_first_auto_spells_is_not_manual() {
+        // The client carries Flash + Ghost over from the last game; the bot sets
+        // Flash + Mark. Events queued during that PATCH (or all of them, when it
+        // failed) still show the old pair.
+        let mut tr = ChampSelectSessionTracker::default();
+        assert!(!tr.observe_client_spells(Some((4, 6))));
+        tr.record_bot_spells((4, 32));
+        assert!(!tr.observe_client_spells(Some((4, 6))));
+        assert!(!tr.observe_client_spells(Some((4, 6))));
+        assert!(!tr.manual_spell_override, "auto spells must stay on for the next champion");
+        assert!(!tr.observe_client_spells(Some((4, 32))));
+    }
+
+    #[test]
+    fn test_going_back_to_the_old_spells_after_the_bot_set_landed_is_manual() {
+        let mut tr = ChampSelectSessionTracker::default();
+        tr.observe_client_spells(Some((4, 6)));
+        tr.record_bot_spells((4, 32));
+        // The client shows the bot's pair, so nothing older is still queued.
+        tr.observe_client_spells(Some((4, 32)));
+        assert!(tr.observe_client_spells(Some((4, 6))), "the player put Ghost back");
+        assert!(tr.manual_spell_override);
+
+        // The same after a champion change: back to the previous champion's pair.
+        let mut tr = ChampSelectSessionTracker::default();
+        tr.record_bot_spells((4, 6));
+        tr.observe_client_spells(Some((4, 6)));
+        tr.record_bot_spells((4, 14));
+        tr.observe_client_spells(Some((4, 14)));
+        assert!(tr.observe_client_spells(Some((4, 6))));
+    }
+
+    #[test]
+    fn test_two_quick_auto_spell_changes_ignore_every_older_pair() {
+        let mut tr = ChampSelectSessionTracker::default();
+        tr.observe_client_spells(Some((4, 7)));
+        tr.record_bot_spells((4, 6));
+        tr.record_bot_spells((4, 14));
+        for old in [(4, 7), (4, 6)] {
+            assert!(!tr.observe_client_spells(Some(old)), "{old:?} is a queued snapshot");
+        }
+        assert!(!tr.manual_spell_override);
     }
 
     #[test]
