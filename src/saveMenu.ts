@@ -89,6 +89,8 @@ export function renderSaveButton() {
 /* ---------- 版本紀錄 ---------- */
 
 let historyFor: string | null = null;
+/** Bumped by every open: an older list (or error) arriving late is dropped. */
+let historyRequest = 0;
 
 function historyRow(v: RankingVersionMeta): string {
   const why = versionReasonLabel(v.reason, v.note);
@@ -102,6 +104,7 @@ export async function openHistory() {
   const save = activeSave();
   if (!sheet || !title || !body || !save) return;
   historyFor = save.id;
+  const request = ++historyRequest;
   title.textContent = `版本紀錄 · ${save.name}`;
   body.innerHTML = `<div class="hist now"><div class="hist-t"><div class="t">現在</div><div class="why">自動儲存中</div></div></div>`;
   sheet.hidden = false;
@@ -110,11 +113,12 @@ export async function openHistory() {
   try {
     versions = await invoke<RankingVersionMeta[]>("list_ranking_versions", { saveId: save.id });
   } catch (err) {
+    if (request !== historyRequest || sheet.hidden) return;
     body.insertAdjacentHTML("beforeend", `<div class="hist-empty">讀不到版本紀錄：${escapeHtml(String(err))}</div>`);
     return;
   }
   // Closed or switched to another save while the list loaded.
-  if (sheet.hidden || historyFor !== save.id) return;
+  if (sheet.hidden || historyFor !== save.id || request !== historyRequest) return;
   body.insertAdjacentHTML(
     "beforeend",
     versions.length
