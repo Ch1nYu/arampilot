@@ -526,7 +526,7 @@ fn sanitize_ranking_saves(saves: &mut Vec<RankingSave>) {
     saves.truncate(MAX_RANKING_SAVES);
     for save in saves.iter_mut() {
         let name: String = save.name.trim().chars().take(MAX_RANKING_SAVE_NAME).collect();
-        save.name = name;
+        save.name = name.trim_end().to_string();
         sanitize_profile(&mut save.items);
     }
 }
@@ -694,6 +694,12 @@ impl ConfigManager {
             match fs::read_to_string(&self.config_path) {
                 Ok(c) => {
                     content = Some(c);
+                    break;
+                }
+                // Not UTF-8 text: broken, not locked. Waiting will not help, so
+                // let the parse below fail and move the file aside.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    content = Some(String::new());
                     break;
                 }
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(50 * (attempt + 1))),
@@ -1039,7 +1045,10 @@ fn unique_save_name(name: &str, used: &mut std::collections::HashSet<String>) ->
     }
     let mut n = 2;
     loop {
-        let candidate = format!("{base} ({n})");
+        // Leave room for the number, or saving would cut it off again.
+        let suffix = format!(" ({n})");
+        let short: String = base.chars().take(MAX_RANKING_SAVE_NAME - suffix.len()).collect();
+        let candidate = format!("{}{suffix}", short.trim_end());
         if used.insert(candidate.clone()) {
             return candidate;
         }
@@ -1151,7 +1160,7 @@ pub fn write_config_backup(
     fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
     let path = backups.join(backup_file_name(prefix, stamp, reason));
     fs::write(&path, contents).map_err(|e| e.to_string())?;
-    prune_backups(&backups, prefix, KEEP_CONFIG_BACKUPS);
+    prune_backups(&backups, prefix, KEEP_CONFIG_BACKUPS, &path);
     Ok(path)
 }
 
@@ -1203,15 +1212,16 @@ pub fn write_daily_backup_if_due(
     fs::create_dir_all(&backups).map_err(|e| e.to_string())?;
     let path = backups.join(backup_file_name(DAILY_BACKUP_PREFIX, stamp, "daily"));
     fs::write(&path, contents).map_err(|e| e.to_string())?;
-    prune_backups(&backups, DAILY_BACKUP_PREFIX, KEEP_DAILY_BACKUPS);
+    prune_backups(&backups, DAILY_BACKUP_PREFIX, KEEP_DAILY_BACKUPS, &path);
     Ok(Some(path))
 }
 
-/// Drop the oldest snapshots of `prefix` so at most `keep` remain.
+/// Drop the oldest snapshots of `prefix` so at most `keep` remain. `newest` was
+/// just written and always stays, even when a clock change makes it look old.
 ///
 /// Age is the file's modified time (name as tie-break): stamps can mix the
 /// frontend's local time with the UTC fallback, so name order alone is not age.
-fn prune_backups(dir: &Path, prefix: &str, keep: usize) {
+fn prune_backups(dir: &Path, prefix: &str, keep: usize, newest: &Path) {
     let marker = format!("config-{}-", prefix);
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -1232,6 +1242,7 @@ fn prune_backups(dir: &Path, prefix: &str, keep: usize) {
         return;
     }
     files.sort();
+    files.sort_by_key(|(_, name)| newest.ends_with(name)); // stable: `newest` goes last
     let names: Vec<String> = files.into_iter().map(|(_, name)| name).collect();
     let drop_count = names.len() - keep;
     for name in names.into_iter().take(drop_count) {
@@ -3140,4 +3151,64 @@ mod tests {
         assert_eq!(cfg.active_ranking_save_name(), None, "dangling id");
     }
 
+    #[test]
+    fn test_config_that_is_not_utf8_is_moved_aside_and_saving_works() {
+        let dir = temp_case("not_utf8");
+        let path = dir.join("config.json");
+        // {"theme":"?"} with one Big5 character, as an ANSI editor saves it.
+        let broken: &[u8] = b"{\"theme\":\"\xa5\xbb\"}";
+        fs::write(&path, broken).unwrap();
+        let manager = ConfigManager::at(dir.clone());
+        let (cfg, failed) = manager.load_checked();
+        assert!(!failed, "broken, not locked");
+        assert_eq!(manager.save(&cfg), Ok(()));
+        let aside: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(aside.len(), 1);
+        assert_eq!(fs::read(&aside[0]).unwrap(), broken, "kept byte for byte");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn test_long_save_names_stay_unique_and_stable() {
+        let long = "排".repeat(MAX_RANKING_SAVE_NAME);
+        let mut used = std::collections::HashSet::new();
+        let mut saves: Vec<RankingSave> = (0..12)
+            .map(|i| RankingSave {
+                id: format!("s{i}"),
+                name: unique_save_name(&long, &mut used),
+                items: Vec::new(),
+            })
+            .collect();
+        // Cut right after a space: the name must not change on the next load.
+        saves.push(RankingSave {
+            id: "space".to_string(),
+            name: format!("{} b", "a".repeat(MAX_RANKING_SAVE_NAME - 1)),
+            items: Vec::new(),
+        });
+        sanitize_ranking_saves(&mut saves);
+        let once = saves.clone();
+        sanitize_ranking_saves(&mut saves);
+        assert_eq!(once, saves);
+        let names: std::collections::HashSet<&str> = saves.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names.len(), saves.len(), "{names:?}");
+    }
+
+    #[test]
+    fn test_rotation_keeps_the_backup_it_just_wrote() {
+        let dir = temp_case("rotation_clock");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(8 * 3600);
+        for i in 0..KEEP_CONFIG_BACKUPS {
+            let p = write_config_backup(&dir, "default", &format!("20261224-{i:06}"), "import", "{}").unwrap();
+            fs::File::options().write(true).open(p).unwrap().set_modified(later).unwrap();
+        }
+        let new = write_config_backup(&dir, "default", "20261223-235959", "before-restore", "{}").unwrap();
+        assert!(new.exists(), "the clock went back, but this copy is the newest");
+        assert_eq!(list_config_backups(&dir).len(), KEEP_CONFIG_BACKUPS);
+        let _ = fs::remove_dir_all(dir);
+    }
 }
