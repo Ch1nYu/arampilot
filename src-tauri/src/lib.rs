@@ -1212,6 +1212,14 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
     }
 }
 
+/// Keeps the game being played when the app quits in the middle of it.
+fn save_open_match() {
+    // File first: a backfill logs (which locks MATCHES) while it holds the file.
+    let _guard = MATCH_FILE.lock();
+    let mut matches = MATCHES.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = match_history::save_open_record(&mut matches, &match_history_path(), match_history::KEEP_RECORDS);
+}
+
 /// Appends a finished record and, while the client has not filled its result
 /// and per-game detail yet (its match history lags the end of the game),
 /// retries the backfill.
@@ -2590,8 +2598,11 @@ pub fn run() {
         })
         .run(|_app, event| match event {
             tauri::RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
-            // Nothing the app hid stays hidden behind it.
-            tauri::RunEvent::Exit => minimize::on_exit(),
+            tauri::RunEvent::Exit => {
+                save_open_match();
+                // Nothing the app hid stays hidden behind it.
+                minimize::on_exit();
+            }
             _ => {}
         });
 }

@@ -763,8 +763,27 @@ pub fn write_records(
     crate::config::write_atomic(path, &text).map_err(std::io::Error::other)
 }
 
+/// The record names a game that really started.
+fn reached_game(record: &MatchRecord) -> bool {
+    record.game_id.is_some() && record.result != MatchResult::NotPlayed
+}
+
+/// Folds `later`, another record of the same game, into `record`. What `record`
+/// already knows stays: it saw champ select, and may have its result by now.
+fn merge_same_game(record: &mut MatchRecord, later: &MatchRecord) {
+    let room = MAX_LOG_LINES.saturating_sub(record.log.len());
+    record.log.extend(later.log.iter().take(room).cloned());
+    record.actions = action_tags(&record.log);
+    record.queue_id = record.queue_id.or(later.queue_id);
+    record.champion_id = record.champion_id.or(later.champion_id);
+    record.puuid = record.puuid.take().or_else(|| later.puuid.clone());
+    record.ranking_save = record.ranking_save.take().or_else(|| later.ranking_save.clone());
+}
+
 /// Appends one record; if the file then holds more than `keep` records, it is
-/// rewritten with the last `keep`.
+/// rewritten with the last `keep`. A game already in the file (the client or the
+/// app restarted while it ran) is merged into its record instead, so it is
+/// never counted twice.
 pub fn append_record(
     path: &std::path::Path,
     record: &MatchRecord,
@@ -772,6 +791,17 @@ pub fn append_record(
 ) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
+    }
+    if reached_game(record) {
+        let mut records = read_records(path);
+        if let Some(known) = records
+            .iter_mut()
+            .rev()
+            .find(|known| known.game_id == record.game_id && reached_game(known))
+        {
+            merge_same_game(known, record);
+            return write_records(path, &records, keep);
+        }
     }
     let mut line = serde_json::to_string(record).map_err(std::io::Error::other)?;
     line.push('\n');
@@ -797,6 +827,22 @@ pub fn append_record(
         write_records(path, &records, keep)?;
     }
     Ok(())
+}
+
+/// Saves the open record before the app exits, so a game still running is not
+/// lost: its result is filled once a client is back, and [`append_record`] folds
+/// in the rest when the app reopens during the same game. Only a game that
+/// started and has its id is kept; an unfinished champ select is not a dodge.
+/// True when a record was written.
+pub fn save_open_record(
+    collector: &mut MatchCollector,
+    path: &std::path::Path,
+    keep: usize,
+) -> std::io::Result<bool> {
+    match collector.finish() {
+        Some(record) if reached_game(&record) => append_record(path, &record, keep).map(|()| true),
+        _ => Ok(false),
+    }
 }
 
 #[cfg(test)]
@@ -1811,5 +1857,102 @@ mod tests {
         assert_eq!(games_to_give_up(&records, &listed, "main"), vec![1, 3, 4]);
         assert_eq!(games_to_give_up(&records, &listed, "alt"), vec![2, 3, 4]);
         assert_eq!(games_to_give_up(&records, &listed, ""), vec![3, 4], "account unknown: judge untagged games only");
+    }
+
+    /// One ARAM game as the collector records it, from champ select to its close.
+    fn collected(time: &str, title: Option<&str>, champion: i64, game_id: Option<i64>) -> MatchRecord {
+        let mut collector = MatchCollector::new();
+        collector.start("2026-12-24", time, Some(2400));
+        collector.set_puuid(Some("me".to_string()));
+        collector.set_champion(champion);
+        if let Some(title) = title {
+            collector.record_log(line("act", title));
+        }
+        collector.mark_game_started(game_id);
+        collector.finish().unwrap()
+    }
+
+    #[test]
+    fn test_a_client_restart_mid_game_does_not_split_the_game_in_two() {
+        // The client passes through phase None while it restarts, which closes the
+        // record; Reconnect then opens another one for the same game.
+        let dir = temp_dir("same-game");
+        let path = dir.join("match-history.jsonl");
+        append_record(&path, &collected("20:00:00", Some("已自動帶上召喚師技能"), 25, Some(7)), 200).unwrap();
+        append_record(&path, &collected("20:12:00", Some("已自動換成板凳英雄"), 0, Some(7)), 200).unwrap();
+        append_record(&path, &collected("20:40:00", None, 99, Some(8)), 200).unwrap();
+        let records = read_records(&path);
+        assert_eq!(records.iter().map(|r| r.game_id).collect::<Vec<_>>(), vec![Some(7), Some(8)]);
+        assert_eq!(records[0].time, "20:00:00", "champ select start, not the reconnect");
+        assert_eq!(records[0].champion_id, Some(25));
+        assert_eq!(records[0].log.len(), 2);
+        assert_eq!(records[0].actions, vec!["搶到板凳", "帶技能"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_the_same_game_again_keeps_a_result_already_filled() {
+        let dir = temp_dir("same-game-filled");
+        let path = dir.join("match-history.jsonl");
+        append_record(&path, &sample_record(Some(7), MatchResult::Win), 200).unwrap();
+        append_record(&path, &collected("20:12:00", None, 25, Some(7)), 200).unwrap();
+        let records = read_records(&path);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].result, MatchResult::Win);
+        assert_eq!(records[0].champion_id, Some(25), "a missing field is filled in");
+        assert_eq!(records[0].puuid.as_deref(), Some("me"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_dodges_and_games_without_an_id_are_never_merged() {
+        let dir = temp_dir("no-merge");
+        let path = dir.join("match-history.jsonl");
+        for record in [
+            sample_record(None, MatchResult::NotPlayed),
+            sample_record(None, MatchResult::NotPlayed),
+            sample_record(None, MatchResult::Unknown),
+            sample_record(None, MatchResult::Unknown),
+        ] {
+            append_record(&path, &record, 200).unwrap();
+        }
+        assert_eq!(read_records(&path).len(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_quitting_the_app_mid_game_keeps_the_game() {
+        let dir = temp_dir("exit-mid-game");
+        let path = dir.join("match-history.jsonl");
+        let mut collector = MatchCollector::new();
+        collector.start("2026-12-24", "20:00:00", Some(2400));
+        collector.record_log(line("act", "已自動帶上召喚師技能"));
+        collector.mark_game_started(Some(7));
+        assert!(save_open_record(&mut collector, &path, 200).unwrap());
+        assert!(!collector.is_open());
+        // Reopened in the same game: still one record, with its champ select kept.
+        append_record(&path, &collected("20:12:00", None, 25, Some(7)), 200).unwrap();
+        let records = read_records(&path);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].time, "20:00:00");
+        assert_eq!(records[0].result, MatchResult::Unknown, "filled by the next backfill");
+        assert_eq!(records[0].actions, vec!["帶技能"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_quitting_the_app_outside_a_game_records_nothing() {
+        let dir = temp_dir("exit-champ-select");
+        let path = dir.join("match-history.jsonl");
+        let mut collector = MatchCollector::new();
+        assert!(!save_open_record(&mut collector, &path, 200).unwrap());
+        collector.start("2026-12-24", "20:00:00", Some(2400));
+        assert!(!save_open_record(&mut collector, &path, 200).unwrap());
+        // Started, but the id is unknown: the result could never be filled.
+        collector.start("2026-12-24", "20:05:00", Some(2400));
+        collector.mark_game_started(None);
+        assert!(!save_open_record(&mut collector, &path, 200).unwrap());
+        assert!(read_records(&path).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
