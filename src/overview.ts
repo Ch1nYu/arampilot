@@ -150,6 +150,30 @@ function renderOverviewSpells(myChamp: TierChampion | undefined): string {
   return `<div class="spells" data-ov-spells="1">${flash}${MAIN_SECONDARY_SPELL_IDS.map(pick).join("")}${moreBtn}${extras}</div>`;
 }
 
+/**
+ * The bench champion to suggest, by the same rules as `evaluate_bench`: strictly
+ * better than the one in hand, and the higher ranked one when scores are equal.
+ */
+export function bestBenchId(
+  bench: number[],
+  profile: TierChampion[],
+  scores: Record<number, number | null>,
+  baseScore: number | null,
+  benchDiff: number
+): number | null {
+  if (baseScore == null) return null;
+  let best: { id: number; score: number } | null = null;
+  // Walk in ranking order, so an equal score never replaces an earlier one.
+  for (const c of profile) {
+    const score = scores[c.id];
+    if (!bench.includes(c.id) || score == null) continue;
+    if (c.t === "封印" || c.t === "未分類" || c.f === "nograb") continue;
+    if (score <= baseScore || score - baseScore < benchDiff) continue;
+    if (!best || score > best.score) best = { id: c.id, score };
+  }
+  return best?.id ?? null;
+}
+
 function renderBenchColumn(
   bench: any[],
   profile: TierChampion[],
@@ -167,17 +191,7 @@ function renderBenchColumn(
   // Highest score first; unranked (null score) entries go after the scored ones.
   entries.sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
 
-  const eligible = entries.filter(
-    (e) =>
-      e.champ &&
-      e.champ.t !== "封印" &&
-      e.champ.t !== "未分類" &&
-      e.champ.f !== "nograb" &&
-      e.score != null &&
-      baseScore != null &&
-      e.score - baseScore >= benchDiff
-  );
-  const bestId = eligible.length ? eligible[0].id : null;
+  const bestId = bestBenchId(entries.map((e) => e.id), profile, scores, baseScore, benchDiff);
   // A backend suggestion wins over the locally computed best candidate.
   const suggestedId = assistState.bench?.champId ?? bestId;
 

@@ -117,6 +117,11 @@ pub fn learned_secondary_spell((spell1_id, spell2_id): (i32, i32)) -> Option<i32
     SECONDARY_SPELL_IDS.contains(&other).then_some(other)
 }
 
+/// Place in the ranking: decides between champions whose rounded scores are equal.
+fn ranked_before(profile: &[ChampionProfileItem], a: i32, b: i32) -> bool {
+    profile.iter().map(|c| c.id).find(|&id| id == a || id == b) == Some(a)
+}
+
 /// Calculate 0~100 scores for champions based on tier and relative order within tier
 pub fn calculate_champion_scores(profile: &[ChampionProfileItem]) -> HashMap<i32, i32> {
     let mut scores = HashMap::new();
@@ -403,9 +408,12 @@ impl ChampSelectRuleEngine {
 
             if let Some(&b_score) = scores.get(&bid) {
                 let diff = b_score - my_score;
+                if diff <= 0 {
+                    continue; // An equal score is no gain: the next look would swap back.
+                }
                 if diff >= settings.bench_diff_threshold {
-                    if let Some((_, best_diff, _)) = best_target {
-                        if diff > best_diff {
+                    if let Some((best_id, best_diff, _)) = best_target {
+                        if diff > best_diff || (diff == best_diff && ranked_before(profile, bid, best_id)) {
                             best_target = Some((bid, diff, b_item.name.as_str()));
                         }
                     } else {
@@ -485,8 +493,8 @@ impl ChampSelectRuleEngine {
                     continue;
                 }
 
-                if let Some((_, best_score, _, _)) = best {
-                    if score > best_score {
+                if let Some((best_id, best_score, _, _)) = best {
+                    if score > best_score || (score == best_score && ranked_before(profile, cid, best_id)) {
                         best = Some((cid, score, item.name.as_str(), item.tier.as_str()));
                     }
                 } else {
@@ -1967,5 +1975,51 @@ mod tests {
             }
             other => panic!("Expected skip when >10 cards are passed, got {:?}", other),
         }
+    }
+
+    /// 12 champions in 本命 share the 11 scores 90-100: #6 and #7 both get 95.
+    fn twelve_favourites() -> Vec<ChampionProfileItem> {
+        (1..=12)
+            .map(|id| ChampionProfileItem {
+                id,
+                name: format!("#{id}"),
+                tier: "本命".to_string(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_equal_scores_go_to_the_higher_ranked_champion() {
+        let mut profile = twelve_favourites();
+        let scores = calculate_champion_scores(&profile);
+        assert_eq!(scores[&6], scores[&7]);
+        for offered in [[7, 6], [6, 7]] {
+            let card = ChampSelectRuleEngine::evaluate_cards(&offered, &profile, &ModeSettings::default());
+            assert!(matches!(card, CardDecision::Select { champ_id: 6, .. }), "{card:?}");
+        }
+        profile.push(ChampionProfileItem {
+            id: 99,
+            name: "#99".to_string(),
+            tier: "勉強".to_string(),
+            ..Default::default()
+        });
+        for bench in [[7, 6], [6, 7]] {
+            let swap = ChampSelectRuleEngine::evaluate_bench(99, &bench, &profile, &ModeSettings::default(), 30, None);
+            assert!(matches!(swap, BenchDecision::Swap { target_champ_id: 6, .. }), "{swap:?}");
+        }
+    }
+
+    #[test]
+    fn test_zero_threshold_never_swaps_between_equal_scores() {
+        let settings = ModeSettings { bench_diff_threshold: 0, ..Default::default() };
+        let profile = twelve_favourites();
+        for (mine, bench) in [(6, 7), (7, 6)] {
+            let d = ChampSelectRuleEngine::evaluate_bench(mine, &[bench], &profile, &settings, 30, None);
+            assert!(matches!(d, BenchDecision::Skip { .. }), "{mine} -> {bench}: {d:?}");
+        }
+        // One point better still counts at threshold 0.
+        let d = ChampSelectRuleEngine::evaluate_bench(7, &[5], &profile, &settings, 30, None);
+        assert!(matches!(d, BenchDecision::Swap { target_champ_id: 5, .. }), "{d:?}");
     }
 }
