@@ -132,6 +132,11 @@ export function onRankingStep(focusId: number | undefined) {
 
 /* ---------- Shell ---------- */
 
+/** A view swap can hide the focused button: move the focus to a control that is still shown. */
+function moveHiddenFocus(selector: string) {
+  if (document.activeElement?.closest("[hidden]")) document.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+}
+
 function setTab(next: SortTab) {
   tab = next;
   document.querySelectorAll<HTMLElement>("#sortTabs [data-sort-tab]").forEach((b) => {
@@ -145,6 +150,7 @@ function setTab(next: SortTab) {
   if (ord) ord.hidden = next !== "order";
   if (next === "order") focusOrderTier();
   renderSortView();
+  moveHiddenFocus("#sortTabs .on");
 }
 
 export function openSort(next: SortTab) {
@@ -157,6 +163,7 @@ export function closeSort() {
   if (!open) return;
   open = false;
   setSortMode(false);
+  moveHiddenFocus("#btnSortOpen");
 }
 
 /** Repaint the visible tab; no-op while 整理排序 is closed. */

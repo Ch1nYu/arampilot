@@ -97,9 +97,16 @@ export function renderTiers() {
   const scores = calculateScores(list);
   const byTier = new Map<string, TierChampion[]>(TIER_ORDER.map((t) => [t, []]));
   for (const c of list) (byTier.get(c.t) ?? byTier.get(UNRANKED)!).push(c);
+  const focused = document.activeElement?.closest?.<HTMLElement>("#tiers .chip, #tiers .tier-fold");
   board.innerHTML = EMPTY_HTML + TIER_ORDER.map((t) => tierHtml(t, byTier.get(t)!, scores)).join("");
   refreshEmptyState();
   applySearch();
+  if (focused) {
+    // Every chip was replaced: keep the focus on the same champion, or on the 未分類 header that folds it away.
+    const chip = board.querySelector<HTMLElement>(`.chip[data-id="${focused.dataset.id}"]`);
+    const target = chip && !chip.closest(".folded") ? chip : board.querySelector<HTMLElement>(".tier-fold");
+    target?.focus({ preventScroll: true });
+  }
 }
 
 function refreshEmptyState() {

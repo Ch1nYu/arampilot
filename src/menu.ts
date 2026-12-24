@@ -51,6 +51,8 @@ interface OpenMenu {
 
 let current: OpenMenu | null = null;
 let globalListeners = false;
+/** The key that chose a row, until it is pressed again: while held it repeats on the opener. */
+let chosenWith: string | null = null;
 
 /** Pure placement: keep the menu inside the viewport with an 8px margin. */
 export function menuPosition(
@@ -132,9 +134,9 @@ function entryFor(row: Element | null): MenuItem | null {
   return e && isItem(e) ? e : null;
 }
 
-function choose(item: MenuItem) {
+function choose(item: MenuItem, restoreFocus = false) {
   if (item.disabled) return;
-  if (!item.keepOpen) closeMenu(false);
+  if (!item.keepOpen) closeMenu(restoreFocus);
   item.onSelect?.();
 }
 
@@ -183,7 +185,10 @@ function onMenuKey(e: KeyboardEvent) {
     const item = entryFor(document.activeElement);
     if (item) {
       e.preventDefault();
-      choose(item);
+      // Still held from opening the menu: choosing takes a new press.
+      if (e.repeat) return;
+      chosenWith = e.key;
+      choose(item, true);
     }
   } else if (e.key === "Escape") {
     e.preventDefault();
@@ -206,6 +211,13 @@ function ensureGlobalListeners() {
   document.querySelector(".content")?.addEventListener("scroll", () => closeMenu(false), { passive: true });
   window.addEventListener("blur", () => closeMenu(false));
   window.addEventListener("resize", () => closeMenu(false));
+  // The focus is back on the opener, and a held Enter or Space would press it again.
+  document.addEventListener("keydown", (e) => {
+    if (e.repeat && e.key === chosenWith) {
+      e.preventDefault();
+      e.stopPropagation();
+    } else chosenWith = null;
+  }, true);
   // Escape closes the menu even when focus has left it.
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && current && !e.defaultPrevented) {
