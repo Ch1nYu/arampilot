@@ -463,6 +463,7 @@ pub(crate) async fn run_auto_bench_swap(
                 emit_champ_select_state(&app, &tr);
                 emit_lcu_assist(
                     &app,
+                    &mut tr,
                     serde_json::json!({ "kind": "clear", "target": "bench" }),
                 );
             }

@@ -1,3 +1,5 @@
+import type { AssistPayload } from "./assist";
+
 export interface ChampionItem {
   id: number;
   name: string;
@@ -38,6 +40,8 @@ export interface ChampSelectUiState {
   trade_verdict: string | null;
   allied_puuids: string[];
   allied_summoner_ids: number[];
+  /** Suggestions still on offer: each `lcu-assist` event is sent only once. */
+  assists: AssistPayload[];
 }
 
 export interface TierChampion {

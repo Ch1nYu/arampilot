@@ -1,6 +1,6 @@
 use crate::config::{ChampionProfileItem, ModeSettings};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TradeDecision {
@@ -508,6 +508,56 @@ impl ChampSelectRuleEngine {
     }
 }
 
+/// The `lcu-assist` suggestions currently on offer, as last sent. Each one is
+/// emitted once, so a window opened later in champ select reads them from here.
+#[derive(Debug, Default)]
+pub struct ActiveAssists {
+    card: Option<serde_json::Value>,
+    bench: Option<serde_json::Value>,
+    trades: BTreeMap<i64, serde_json::Value>,
+    chat: Option<serde_json::Value>,
+}
+
+impl ActiveAssists {
+    /// Follow one emitted payload: a suggestion replaces its kind, `clear` drops it.
+    pub fn note(&mut self, payload: &serde_json::Value) {
+        let text = |key: &str| payload.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        match text("kind") {
+            "card" => self.card = Some(payload.clone()),
+            "bench" => self.bench = Some(payload.clone()),
+            "chat" => self.chat = Some(payload.clone()),
+            "trade" => {
+                if let Some(id) = payload.get("trade_id").and_then(|v| v.as_i64()) {
+                    self.trades.insert(id, payload.clone());
+                }
+            }
+            "clear" => match text("target") {
+                "card" => self.card = None,
+                "bench" => self.bench = None,
+                "chat" => self.chat = None,
+                "trade" => self.trades.clear(),
+                "all" => *self = Self::default(),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// The request on this trade slot ended: its verdict must not mark the next one.
+    pub fn drop_trade(&mut self, trade_id: i64) {
+        self.trades.remove(&trade_id);
+    }
+
+    pub fn payloads(&self) -> Vec<serde_json::Value> {
+        [&self.card, &self.bench, &self.chat]
+            .into_iter()
+            .flatten()
+            .chain(self.trades.values())
+            .cloned()
+            .collect()
+    }
+}
+
 /// State tracker for active champ select session
 #[derive(Default)]
 pub struct ChampSelectSessionTracker {
@@ -568,6 +618,8 @@ pub struct ChampSelectSessionTracker {
     /// (2026-12-20: a friend's Yuumi offer landed as a bench swap to Malphite).
     /// Strangers' requests and our own do not hold it (owner, 2026-12-21).
     pub trade_pending: bool,
+    /// Suggestions the overview should be showing right now.
+    pub assists: ActiveAssists,
 }
 
 /// Who owns the bench in this champ select: at most one swap job at a time.
@@ -751,6 +803,7 @@ impl ChampSelectSessionTracker {
         self.pending_bench_swap = None;
         self.bench_given_up.clear();
         self.trade_pending = false;
+        self.assists = ActiveAssists::default();
     }
 
     fn next_bench_token(&mut self) -> u64 {

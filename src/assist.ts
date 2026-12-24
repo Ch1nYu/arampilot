@@ -91,6 +91,11 @@ export function applyAssist(state: AssistState, payload: AssistPayload): AssistS
   }
 }
 
+/** The state a backend snapshot describes; suggestions it no longer lists are gone. */
+export function assistFromSnapshot(payloads: AssistPayload[]): AssistState {
+  return payloads.reduce(applyAssist, emptyAssist());
+}
+
 /** Drop one kind of suggestion, or everything for `all`. */
 function clearAssist(state: AssistState, target: AssistClearTarget): AssistState {
   if (target === "all") return emptyAssist();

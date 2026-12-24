@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAssist, cardPickDone, emptyAssist, type AssistState, type AssistPayload } from "./assist";
+import { applyAssist, assistFromSnapshot, cardPickDone, emptyAssist, type AssistState, type AssistPayload } from "./assist";
 
 const cardPayload: AssistPayload = {
   kind: "card",
@@ -185,6 +185,16 @@ describe("applyAssist immutability", () => {
     for (const payload of payloads) {
       expect(applyAssist(before, payload)).not.toBe(before);
     }
+  });
+});
+
+describe("assistFromSnapshot", () => {
+  it("rebuilds every suggestion a window opened mid champ select missed", () => {
+    expect(assistFromSnapshot([cardPayload, benchPayload, chatPayload, tradePayload])).toEqual(fullState());
+  });
+
+  it("is empty when the backend has nothing on offer", () => {
+    expect(assistFromSnapshot([])).toEqual(emptyAssist());
   });
 });
 

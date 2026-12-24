@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { applyAssist, cardPickDone, emptyAssist, type AssistPayload, type AssistState } from "./assist";
+import { applyAssist, assistFromSnapshot, cardPickDone, emptyAssist, type AssistPayload, type AssistState } from "./assist";
 import { checkboxValue } from "./formControls";
 import { escapeHtml, img, thumb } from "./html";
 import { addLog } from "./logs";
@@ -36,6 +36,7 @@ const EMPTY_UI_STATE: ChampSelectUiState = {
   trade_verdict: null,
   allied_puuids: [],
   allied_summoner_ids: [],
+  assists: [],
 };
 const TRADE_VERDICT_DEFAULT = "條件外或組排好友設為手動時，由你手動決定";
 
@@ -50,6 +51,7 @@ let ovTrayDismissBound = false;
 /** Adopt backend champ select verdicts; main.ts hands them over on `lcu-champ-select-state`. */
 export function setChampUiState(next: Partial<ChampSelectUiState>) {
   champUiState = { ...EMPTY_UI_STATE, ...next };
+  if (next.assists) assistState = assistFromSnapshot(next.assists);
 }
 
 /** Fold one `lcu-assist` suggestion into the assist state. */
@@ -516,6 +518,7 @@ export function initOverview(d: OverviewDeps) {
     if (target.closest("[data-skip-chat]")) {
       assistState = applyAssist(assistState, { kind: "clear", target: "chat" });
       renderOverviewColumns();
+      invoke("skip_trade_chat").catch((err) => console.warn("Could not skip the chat suggestion:", err));
       return;
     }
     const btn = target.closest("[data-send-chat]") as HTMLElement | null;

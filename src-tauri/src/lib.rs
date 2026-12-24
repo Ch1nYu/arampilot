@@ -127,6 +127,8 @@ pub struct ChampSelectUiState {
     pub trade_verdict: Option<String>,
     pub allied_puuids: Vec<String>,
     pub allied_summoner_ids: Vec<i64>,
+    /// `lcu-assist` payloads still on offer, for a window that missed the events.
+    pub assists: Vec<serde_json::Value>,
 }
 
 /// Snapshot the tracker as the serializable overview state.
@@ -138,6 +140,7 @@ fn champ_select_ui_state(tr: &ChampSelectSessionTracker) -> ChampSelectUiState {
         trade_verdict: tr.last_trade_verdict.clone(),
         allied_puuids: tr.allied_puuids.iter().cloned().collect(),
         allied_summoner_ids: tr.allied_summoner_ids.iter().copied().collect(),
+        assists: tr.assists.payloads(),
     }
 }
 
@@ -148,15 +151,21 @@ fn emit_champ_select_state(app_handle: &tauri::AppHandle, tr: &ChampSelectSessio
 
 /// Emit one assist suggestion. The frontend shows it with a one-click button;
 /// the backend only acts on it by itself when the matching opt-in automation
-/// (e.g. `auto_bench_execute`) is enabled.
-fn emit_lcu_assist(app_handle: &tauri::AppHandle, payload: serde_json::Value) {
+/// (e.g. `auto_bench_execute`) is enabled. The tracker keeps what is on offer.
+fn emit_lcu_assist(
+    app_handle: &tauri::AppHandle,
+    tr: &mut ChampSelectSessionTracker,
+    payload: serde_json::Value,
+) {
+    tr.assists.note(&payload);
     let _ = app_handle.emit("lcu-assist", payload);
 }
 
 /// Every suggestion belongs to one champ select session: drop them all when it ends.
-fn emit_assist_clear_all(app_handle: &tauri::AppHandle) {
+fn emit_assist_clear_all(app_handle: &tauri::AppHandle, tr: &mut ChampSelectSessionTracker) {
     emit_lcu_assist(
         app_handle,
+        tr,
         serde_json::json!({ "kind": "clear", "target": "all" }),
     );
 }
@@ -167,7 +176,7 @@ async fn reset_champ_select_tracker(app_handle: &tauri::AppHandle, tracker_lock:
     emit_event_timing_summary(app_handle, &tr);
     tr.reset();
     emit_champ_select_state(app_handle, &tr);
-    emit_assist_clear_all(app_handle);
+    emit_assist_clear_all(app_handle, &mut tr);
 }
 
 /// Log how long this session's champ-select events took, once, before the tracker resets.
@@ -877,21 +886,25 @@ async fn pick_champion_card(
     if result.is_err() && tr.manual_bench_hold == Some(champion_id) {
         tr.manual_bench_hold = previous_hold;
     }
-    emit_champ_select_state(&app, &tr);
-    drop(tr);
     if result.is_ok() {
-        emit_lcu_assist(
-            &app,
-            serde_json::json!({ "kind": "clear", "target": "bench" }),
-        );
+        for target in ["card", "bench"] {
+            emit_lcu_assist(
+                &app,
+                &mut tr,
+                serde_json::json!({ "kind": "clear", "target": target }),
+            );
+        }
     }
+    emit_champ_select_state(&app, &tr);
     result
 }
 
 /// Send the suggested champ select chat message the player clicked on.
 #[tauri::command]
 async fn send_trade_chat(
+    app: tauri::AppHandle,
     state: State<'_, SharedLcu>,
+    tracker: State<'_, SharedTracker>,
     chat_id: String,
     text: String,
 ) -> Result<(), String> {
@@ -899,7 +912,28 @@ async fn send_trade_chat(
         return Err("無效的聊天室 ID".to_string());
     }
     validate_trade_chat_text(&text)?;
-    state.send_chat_message(&chat_id, &text).await
+    state.send_chat_message(&chat_id, &text).await?;
+    clear_chat_suggestion(&app, &tracker).await;
+    Ok(())
+}
+
+/// The player skipped the suggested chat message: do not offer it again.
+#[tauri::command]
+async fn skip_trade_chat(
+    app: tauri::AppHandle,
+    tracker: State<'_, SharedTracker>,
+) -> Result<(), String> {
+    clear_chat_suggestion(&app, &tracker).await;
+    Ok(())
+}
+
+async fn clear_chat_suggestion(app: &tauri::AppHandle, tracker: &SharedTracker) {
+    let mut tr = tracker.lock().await;
+    emit_lcu_assist(
+        app,
+        &mut tr,
+        serde_json::json!({ "kind": "clear", "target": "chat" }),
+    );
 }
 
 #[tauri::command]
@@ -2565,6 +2599,7 @@ pub fn run() {
             accept_trade_request,
             decline_trade_request,
             send_trade_chat,
+            skip_trade_chat,
             dev_start_custom_test,
             dev_quit_champ_select,
             minimize_window,
@@ -3574,7 +3609,7 @@ async fn handle_champ_select_event(
         emit_event_timing_summary(app_handle, &tr);
         tr.reset();
         emit_champ_select_state(app_handle, &tr);
-        emit_assist_clear_all(app_handle);
+        emit_assist_clear_all(app_handle, &mut tr);
         return;
     }
 
@@ -3847,6 +3882,7 @@ async fn handle_champ_select_event(
                     // the frontend send it back through `pick_champion_card`.
                     emit_lcu_assist(
                         app_handle,
+                        &mut tr,
                         serde_json::json!({
                             "kind": "card",
                             "champ_id": champ_id,
@@ -3936,6 +3972,11 @@ async fn handle_champ_select_event(
                             }
                             match lcu_auto.select_champion_card(action_id, champ_id).await {
                                 Ok(()) => {
+                                    emit_lcu_assist(
+                                        &app_auto,
+                                        &mut *tracker_auto.lock().await,
+                                        serde_json::json!({ "kind": "clear", "target": "card" }),
+                                    );
                                     let _ = app_auto.emit(
                                         "lcu-log",
                                         serde_json::json!({
@@ -4049,6 +4090,7 @@ async fn handle_champ_select_event(
             if tr.bench_suggest_target.take().is_some() {
                 emit_lcu_assist(
                     app_handle,
+                    &mut tr,
                     serde_json::json!({ "kind": "clear", "target": "bench" }),
                 );
             }
@@ -4093,6 +4135,7 @@ async fn handle_champ_select_event(
                 tr.last_bench_skip_log_key = None;
                 emit_lcu_assist(
                     app_handle,
+                    &mut tr,
                     serde_json::json!({
                         "kind": "bench",
                         "champ_id": target_champ_id,
@@ -4213,6 +4256,7 @@ async fn handle_champ_select_event(
             if !is_incoming {
                 // If a previous trade on this slot resolved or was cancelled, allow future requests from the same cell.
                 tr.processed_trade_ids.remove(&trade_id);
+                tr.assists.drop_trade(trade_id);
             }
 
             if is_incoming && !tr.processed_trade_ids.contains(&trade_id) {
@@ -4260,6 +4304,7 @@ async fn handle_champ_select_event(
                             }
                             emit_lcu_assist(
                                 app_handle,
+                                &mut tr,
                                 serde_json::json!({
                                     "kind": "trade",
                                     "trade_id": trade_id,
@@ -4284,6 +4329,7 @@ async fn handle_champ_select_event(
                             // Assist mode: only suggest; `decline_trade_request` sends it.
                             emit_lcu_assist(
                                 app_handle,
+                                &mut tr,
                                 serde_json::json!({
                                     "kind": "trade",
                                     "trade_id": trade_id,
@@ -4377,11 +4423,12 @@ async fn handle_champ_select_event(
             if !chat_id.is_empty() {
                 let delay = std::time::Duration::from_secs_f64(config.chat_delay_sec);
                 if delay.is_zero() {
-                    publish_chat_suggestion(app_handle, chat_id, &formatted);
+                    publish_chat_suggestion(app_handle, &mut tr, chat_id, &formatted);
                 } else {
                     let app = app_handle.clone();
                     let lcu = Arc::clone(lcu);
                     let config_lock = Arc::clone(config_lock);
+                    let tracker_lock = Arc::clone(tracker_lock);
                     let chat_id = chat_id.to_owned();
                     spawn(async move {
                         tokio::time::sleep(delay).await;
@@ -4393,7 +4440,11 @@ async fn handle_champ_select_event(
                             cfg.master_enabled && cfg.auto_chat_on_swap
                         };
                         if enabled && current_chat == Some(chat_id.as_str()) && still_holds_champion {
-                            publish_chat_suggestion(&app, &chat_id, &formatted);
+                            let mut tr = tracker_lock.lock().await;
+                            // The session may have ended while we waited for the lock.
+                            if tr.my_champ_id == new_id {
+                                publish_chat_suggestion(&app, &mut tr, &chat_id, &formatted);
+                            }
                         }
                     });
                 }
@@ -4405,8 +4456,13 @@ async fn handle_champ_select_event(
     emit_champ_select_state(app_handle, &tr);
 }
 
-fn publish_chat_suggestion(app: &tauri::AppHandle, chat_id: &str, formatted: &str) {
-    emit_lcu_assist(app, serde_json::json!({
+fn publish_chat_suggestion(
+    app: &tauri::AppHandle,
+    tr: &mut ChampSelectSessionTracker,
+    chat_id: &str,
+    formatted: &str,
+) {
+    emit_lcu_assist(app, tr, serde_json::json!({
         "kind": "chat", "chat_id": chat_id, "text": formatted
     }));
     let _ = app.emit("lcu-log", serde_json::json!({
@@ -4417,12 +4473,37 @@ fn publish_chat_suggestion(app: &tauri::AppHandle, chat_id: &str, formatted: &st
 #[cfg(test)]
 mod tests {
     use super::{
-        SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
+        champ_select_ui_state, ChampSelectSessionTracker, SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
         phase_elapsed_ms, remaining_phase_secs,
         validate_trade_chat_text, resync_plan, ResyncPlan, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
     };
     use crate::config;
     use serde_json::json;
+
+    #[test]
+    fn test_ui_state_carries_suggestions_until_they_are_cleared() {
+        let card = json!({ "kind": "card", "champ_id": 22, "action_id": 7, "reason": "r" });
+        let chat = json!({ "kind": "chat", "chat_id": "c1", "text": "thanks" });
+        let trade = json!({ "kind": "trade", "trade_id": 9, "verdict": "accept", "reason": "r" });
+        let mut tr = ChampSelectSessionTracker::default();
+        for payload in [&card, &chat, &trade] {
+            tr.assists.note(payload);
+        }
+        assert_eq!(champ_select_ui_state(&tr).assists, vec![card.clone(), chat.clone(), trade]);
+
+        // A newer suggestion replaces its own kind only.
+        let card2 = json!({ "kind": "card", "champ_id": 1, "action_id": 7, "reason": "r" });
+        tr.assists.note(&card2);
+        tr.assists.drop_trade(9);
+        assert_eq!(champ_select_ui_state(&tr).assists, vec![card2.clone(), chat]);
+
+        tr.assists.note(&json!({ "kind": "clear", "target": "chat" }));
+        assert_eq!(champ_select_ui_state(&tr).assists, vec![card2]);
+
+        // The next champ select starts without them.
+        tr.reset();
+        assert!(champ_select_ui_state(&tr).assists.is_empty());
+    }
 
     #[test]
     fn test_diagnostics_masks_names_but_not_bare_tags() {
