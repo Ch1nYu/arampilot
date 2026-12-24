@@ -2906,6 +2906,7 @@ async fn try_auto_honor(
         return;
     }
     let leftover = postgame::leftover_votes(&ballot, wanted.len());
+    let ballot_before = ballot.clone();
 
     // Right after the game the honor server can still be unreachable
     // (2026-11-19: every POST answered 200 "failed_to_contact_honor_server"
@@ -2915,7 +2916,7 @@ async fn try_auto_honor(
     let mut ballot = ballot;
     let mut replies: Vec<String> = Vec::new();
     let mut attempt = 1;
-    let (recorded, outcome) = loop {
+    let (recorded, outcome, votes_text) = loop {
         let pending = postgame::honor_targets(&ballot, &party, own.as_deref());
         for (summoner_id, puuid) in pending.iter().filter(|t| wanted.contains(t)) {
             {
@@ -2931,6 +2932,7 @@ async fn try_auto_honor(
         }
         let after = lcu.fetch_honor_ballot().await;
         let recorded = after.as_ref().map(|b| postgame::honored_count(b, &wanted));
+        let votes_text = postgame::votes_text(&ballot_before, after.as_ref());
         let outcome = postgame::honor_outcome(
             recorded,
             wanted.len(),
@@ -2944,7 +2946,7 @@ async fn try_auto_honor(
                 tokio::time::sleep(std::time::Duration::from_millis(postgame::HONOR_RETRY_MS))
                     .await;
             }
-            (outcome, _) => break (recorded, outcome),
+            (outcome, _) => break (recorded, outcome, votes_text),
         }
     };
     {
@@ -2970,10 +2972,11 @@ async fn try_auto_honor(
             "kind": kind,
             "title": title,
             "reason": format!(
-                "按讚 {} 位組排隊友，試了 {} 次；LCU 已按名單 {}；{}回應：{}",
+                "按讚 {} 位組排隊友，試了 {} 次；LCU 已按名單 {}；{}；{}回應：{}",
                 wanted.len(),
                 attempt,
                 recorded_text,
+                votes_text,
                 if outcome == postgame::HonorOutcome::Done && leftover > 0 {
                     format!("還有 {} 票，留 3 秒讓你手動按；", leftover)
                 } else {

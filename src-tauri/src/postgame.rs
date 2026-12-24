@@ -28,7 +28,7 @@ pub fn lobby_snapshot(lobby: &serde_json::Value) -> LobbySnapshot {
         .get("gameConfig")
         .and_then(|v| v.get("queueId"))
         .and_then(|v| v.as_i64())
-        .map(|q| q as i32);
+        .and_then(|q| i32::try_from(q).ok());
     let members_array = lobby.get("members").and_then(|v| v.as_array());
     let members = members_array.map(|a| a.len()).unwrap_or(0);
     let all_ready = members_array
@@ -157,6 +157,17 @@ pub fn leftover_votes(ballot_before: &serde_json::Value, honored_now: usize) -> 
         .and_then(|v| v.as_array())
         .map_or(0, Vec::len);
     votes.saturating_sub((already + honored_now) as u64)
+}
+
+/// `votePool.votes` before and after honoring, for the log. Nobody has seen yet
+/// whether the client lowers it as votes are spent, and [`honor_targets`] and
+/// [`leftover_votes`] assume different answers; this line settles it.
+pub fn votes_text(before: &serde_json::Value, after: Option<&serde_json::Value>) -> String {
+    let votes = |b: Option<&serde_json::Value>| {
+        b.and_then(|b| b.get("votePool")?.get("votes")?.as_u64())
+            .map_or("?".to_string(), |v| v.to_string())
+    };
+    format!("票數 {}→{}", votes(Some(before)), votes(after))
 }
 
 /// How long the honor screen stays after the party honors when votes are
@@ -720,5 +731,20 @@ mod tests {
         let (party, own) = lobby_party_puuids(&serde_json::json!({}));
         assert!(party.is_empty());
         assert_eq!(own, None);
+    }
+
+    #[test]
+    fn test_queue_id_out_of_range_reads_as_unknown() {
+        let lobby = |id: i64| serde_json::json!({ "gameConfig": { "queueId": id } });
+        assert_eq!(lobby_snapshot(&lobby(450)).queue_id, Some(450));
+        assert_eq!(lobby_snapshot(&lobby((1 << 32) + 450)).queue_id, None);
+    }
+
+    #[test]
+    fn test_votes_text_shows_the_pool_before_and_after() {
+        let ballot = |votes: u64| ballot_payload(votes, &[(1, "p1")], &[]);
+        assert_eq!(votes_text(&ballot(2), Some(&ballot(1))), "票數 2→1");
+        assert_eq!(votes_text(&ballot(2), None), "票數 2→?");
+        assert_eq!(votes_text(&serde_json::json!({}), None), "票數 ?→?");
     }
 }
