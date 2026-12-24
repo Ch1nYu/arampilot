@@ -2,7 +2,7 @@
 // into 整理排序. Every ranking change goes through rankingStore.editRanking.
 
 import { invoke } from "@tauri-apps/api/core";
-import { matchesChampion } from "./championSearch";
+import { matchesChampion, searchKey } from "./championSearch";
 import { escapeHtml, thumb } from "./html";
 import { isImeKey } from "./keyboard";
 import { addLog } from "./logs";
@@ -155,7 +155,7 @@ export function dragTierIds(list: TierChampion[], tier: string): number[] {
 
 /** Ids matching the query in board order (tier by tier, as drawn); none for an empty query. */
 export function searchHits(list: TierChampion[], query: string): number[] {
-  if (!query.trim()) return [];
+  if (!searchKey(query)) return [];
   return TIER_ORDER.flatMap((t) => list.filter((c) => boardTier(c) === t && matchesChampion(query, c.id, c.n)).map((c) => c.id));
 }
 
@@ -182,7 +182,7 @@ function applySearch(newQuery = false) {
   const kept = newQuery ? -1 : hitIds.indexOf(current);
   hitPos = kept >= 0 ? kept : hitIds.length ? 0 : -1;
   const hits = new Set(hitIds);
-  board.classList.toggle("searching", q.trim() !== "");
+  board.classList.toggle("searching", searchKey(q) !== "");
   board.querySelectorAll<HTMLElement>(".chip").forEach((chip) => {
     chip.classList.toggle("hit", hits.has(Number(chip.dataset.id)));
   });
@@ -202,7 +202,7 @@ function markCurrentHit(board: HTMLElement) {
   if (id !== undefined) board.querySelector(`.chip[data-id="${id}"]`)?.classList.add("hit-cur");
   const count = document.getElementById("searchCount");
   if (count) {
-    const q = searchQuery().trim();
+    const q = searchKey(searchQuery());
     count.textContent = !q ? "" : hitIds.length ? `${hitPos + 1}/${hitIds.length}` : "沒有";
   }
 }

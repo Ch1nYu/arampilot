@@ -95,6 +95,7 @@ describe("search locates instead of filtering", () => {
     expect(searchHits(LOVED, "李")).toEqual([64]);
     expect(searchHits(LOVED, "ashe")).toEqual([22]);
     expect(searchHits(LOVED, "  ")).toEqual([]);
+    expect(searchHits(LOVED, "~ '")).toEqual([]);
   });
 
   it("walks the matches like Ctrl+F, wrapping at both ends", () => {
