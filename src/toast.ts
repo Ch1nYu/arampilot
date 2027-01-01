@@ -13,6 +13,8 @@ const FADE_OUT_MS = 160;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let fadeTimer: ReturnType<typeof setTimeout> | undefined;
 let action: (() => void) | null = null;
+/** How long the current note stays. */
+let stay = NOTE_MS;
 let wired = false;
 
 function hide() {
@@ -30,7 +32,7 @@ function hide() {
 
 function arm() {
   clearTimeout(timer);
-  timer = setTimeout(hide, action ? ACTION_MS : NOTE_MS);
+  timer = setTimeout(hide, stay);
 }
 
 function wire(el: HTMLElement) {
@@ -49,7 +51,7 @@ function wire(el: HTMLElement) {
   });
 }
 
-function show(text: string, button: { label: string; run: () => void } | null, saved: boolean) {
+function show(text: string, button: { label: string; run: () => void } | null, saved: boolean, ms?: number) {
   const el = document.getElementById("toast");
   const label = document.getElementById("toastText");
   const btn = document.getElementById("toastAction");
@@ -58,9 +60,12 @@ function show(text: string, button: { label: string; run: () => void } | null, s
   clearTimeout(fadeTimer);
   label.textContent = text;
   el.classList.toggle("saved", saved);
+  // A longer note may wrap instead of being cut.
+  el.classList.toggle("long", ms != null);
   btn.hidden = !button;
   btn.textContent = button?.label ?? "";
   action = button?.run ?? null;
+  stay = ms ?? (action ? ACTION_MS : NOTE_MS);
   if (el.hidden) {
     // Start from the faded state so the entrance plays.
     el.hidden = false;
@@ -70,9 +75,9 @@ function show(text: string, button: { label: string; run: () => void } | null, s
   arm();
 }
 
-/** What just happened, with an optional 復原 / 重做 button. */
-export function showToast(text: string, button: { label: string; run: () => void } | null = null) {
-  show(text, button, false);
+/** What just happened, with an optional 復原 / 重做 button; `ms` keeps a note that takes longer to read, or is still running. */
+export function showToast(text: string, button: { label: string; run: () => void } | null = null, ms?: number) {
+  show(text, button, false, ms);
 }
 
 /**

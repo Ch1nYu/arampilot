@@ -7,7 +7,11 @@ export const PHASE_LABELS: Record<string, string> = {
   Matchmaking: "配對中",
   ReadyCheck: "接受對戰",
   ChampSelect: "選角",
+  GameStart: "進入遊戲",
   InProgress: "遊戲中",
+  Reconnect: "重新連線",
+  WaitingForStats: "整理數據中",
+  PreEndOfGame: "結算中",
   EndOfGame: "結算",
 };
 

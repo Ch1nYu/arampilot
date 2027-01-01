@@ -463,111 +463,273 @@ a.go:hover { text-decoration: underline; }
 :is(.input, input[type=range]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 
-/* ---------- Overview (prototype 14): frameless sections stacked top to bottom.
-   Which sections exist and in which order lives in src/overviewLayout.ts. ---------- */
-#p-overview .page-head { justify-content: flex-start; }
-.ov { display: flex; flex-direction: column; gap: 20px; }
-.psteps { display: flex; gap: 6px; }
-.pstep { flex: 1; height: 4px; border-radius: 2px; background: var(--line-strong); transition: background .25s; }
-.pstep.done { background: var(--ok); }
-.pstep.now { background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent); }
-.plabels { display: flex; gap: 6px; margin-top: 8px; }
-.plabels span { flex: 1; font-size: 12px; color: var(--dim); }
-.plabels span.now { color: var(--text); font-weight: 600; }
-
-/* Ready check / card / trade / chat banners: a tinted strip with no frame, hidden when empty. */
-.alert {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: color-mix(in oklch, var(--accent) 10%, var(--surface));
-  animation: alertIn .2s ease-out;
+/* ---------- Overview: the main area follows the game phase ----------
+   Sizes come from docs/design-scale.md. Every rule is scoped to #p-overview or to .ov-float, the player menu and
+   dialogs that hang on body; colors are the theme tokens above. Which sections exist and in which order lives in
+   src/overviewLayout.ts. */
+#p-overview, .ov-float {
+  --fs-1: 12px; --fs-2: 13px; --fs-3: 14px; --fs-4: 16px; --fs-6: 26px;
+  --lh-1: 16px; --lh-2: 20px; --lh-3: 20px; --lh-4: 24px; --lh-6: 32px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+  --r-1: 4px; --r-2: 6px; --r-3: 10px; --r-4: 16px;
+  --dur-1: .12s; --dur-2: .18s; --ease: cubic-bezier(.2, .8, .2, 1);
+  --card-pad: var(--sp-4);
+  /* Dark uses the three colours the 紀錄 page frames augments with. */
+  --rarity-prismatic: #B98BF0; --rarity-gold: #D9B45A; --rarity-silver: #A9B1BA;
+  font-variant-numeric: tabular-nums;
 }
-@keyframes alertIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-.alert img, .alert .ph { width: 36px; height: 36px; border-radius: 8px; flex: none; }
-.alert img { object-fit: cover; display: block; }
-.alert .tx { flex: 1; min-width: 0; font-size: 13px; }
-.alert .tx b { font-weight: 600; }
-.alert .btns { margin-left: auto; display: flex; gap: 8px; flex: none; }
-.alert .btn { font-size: 13px; padding: 7px 16px; border-radius: 7px; }
-/* Ready check details, the champ select countdown on the phase line, and the open-client
-   button if the layout mounts it in the header (clientPanel.ts). */
-#cpReady .cp-detail { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The same hues, dark enough to read as group titles on a light card (≥ 4.5:1). */
+[data-theme="light"] #p-overview { --rarity-prismatic: oklch(.50 .19 300); --rarity-gold: oklch(.51 .105 80); --rarity-silver: oklch(.48 .018 260); }
+/* One opaque color on the scroller keeps ClearType when it gets its own layer (150% DPI). */
+.content:has(> #p-overview.on) { background: var(--ground); padding-bottom: 12px; }
+#p-overview .page-head { justify-content: flex-start; margin-bottom: var(--sp-3); }
+#p-overview .phase-now { gap: var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); }
+#p-overview .phase-now i { width: 6px; height: 6px; box-shadow: none; }
+/* The champ select countdown on the phase line, and the open-client button if the layout mounts it (clientPanel.ts). */
 .phase-now .cp-left { margin-left: -3px; font-variant-numeric: tabular-nums; }
 #p-overview .page-head .cp-open { margin-left: auto; }
 
-/* 手上 on the left, 板凳 on the right. */
-.ov-cols { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 28px; align-items: start; }
-.cap { display: block; font-size: 12px; color: var(--dim); }
-.ov-me .me { display: flex; gap: 14px; align-items: center; }
-.ov-me .avatar { width: 72px; height: 72px; border-radius: 16px; overflow: hidden; flex: none; background: var(--raised); }
-.ov-me .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ov-me .avatar .ph { width: 100%; height: 100%; font-size: 24px; }
-.ov-me .me-t { display: grid; gap: 2px; min-width: 0; }
-.ov-me .nm { font-size: 18px; font-weight: 600; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ov-me .nm.idle { font-size: 14px; font-weight: 500; color: var(--muted); }
-.tierline { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.spells { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
-.spell { display: flex; align-items: center; gap: 7px; background: var(--raised); border: 1px solid var(--ctl-line-soft); border-radius: 8px; padding: 6px 12px 6px 6px; font: inherit; font-size: 13px; color: inherit; }
-button.spell { cursor: pointer; transition: border-color .15s, color .15s; }
-button.spell:not(.on):not(.more) { padding: 6px; justify-content: center; }
-button.spell:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
-.spell.on { border-color: var(--accent); color: var(--accent-text, var(--accent)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-.spell.more { padding: 6px 12px; color: var(--muted); font-size: 14px; line-height: 26px; }
-.spell.more.on { padding: 6px 12px 6px 6px; line-height: normal; }
-.spell img, .spell .ph { width: 26px; height: 26px; border-radius: 6px; }
-.spell .key { font-size: 12px; color: var(--text); border: 1px solid var(--line-strong); padding: 2px 6px; border-radius: 4px; }
-.hero-tag { padding-top: 14px; }
-.hero-tag .tag { display: inline-block; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--ok); color: var(--ok); }
+#p-overview .ov { display: flex; flex-direction: column; gap: var(--sp-4); }
+#p-overview .psteps, #p-overview .plabels { display: flex; gap: var(--sp-1); }
+#p-overview .pstep { flex: 1; height: 4px; border-radius: var(--radius-pill); background: var(--line-strong); transition: background var(--dur-2) var(--ease); }
+#p-overview .pstep.done { background: var(--ok); }
+#p-overview .pstep.now { background: var(--accent); }
+#p-overview .plabels { margin-top: var(--sp-2); }
+#p-overview .plabels span { flex: 1; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--dim); text-align: center; }
+#p-overview .plabels span.now { color: var(--text); font-weight: 600; }
 
-.ov-bench .cap { margin-bottom: 6px; }
-.bench-list { display: flex; flex-direction: column; }
-/* Fixed columns, so tier, score, gap to 手上 and the action line up from row to row. */
-.brow {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 64px 30px 36px 64px;
-  align-items: center; gap: 10px;
-  min-height: 40px; padding: 0 8px;
-  border-radius: 8px;
-  font-size: 13px;
+/* Ready check / card / trade / chat banners, hidden when empty; 8px apart when several show. */
+#p-overview .alert {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-2) var(--card-pad);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--surface));
+  /* Square on the marked side: a 2px stripe cannot follow a corner cleanly. */
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-3) var(--r-3) 0;
+  animation: alertIn var(--dur-2) var(--ease);
 }
-.brow img, .brow .ph { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
-.brow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.brow .sc { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
-.brow .delta { text-align: right; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
-.brow .act { justify-self: end; }
-.brow.hot { background: var(--surface); }
-.brow.hot .delta { color: var(--accent-text, var(--accent)); font-weight: 600; }
-.brow .grab { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill); border: 1px solid var(--ctl-line); background: transparent; color: var(--muted); cursor: pointer; white-space: nowrap; transition: border-color .15s, color .15s; }
-.brow .grab:hover { border-color: var(--accent); color: var(--accent-text, var(--accent)); }
-.brow .grab.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
-.brow .grab.primary:hover { color: var(--accent-ink); }
-.brow .grabbing { font-size: 12px; color: var(--accent-text, var(--accent)); white-space: nowrap; }
-.brow .ban { font-size: 12px; color: var(--dim); }
-.bench-cap { padding: 8px 8px 0; font-size: 12px; color: var(--muted); }
-.ov-empty { font-size: 12px; color: var(--muted); padding: 8px; }
+#p-overview .alert:not([hidden]) ~ .alert { margin-top: calc(-1 * var(--sp-2)); }
+/* Same 8px under a ready check, so the latest game still fits a 700px window. */
+#p-overview .alert:not([hidden]) ~ .ov-panel { margin-top: calc(-1 * var(--sp-2)); }
+@keyframes alertIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+#p-overview .alert img, #p-overview .alert .ph { width: 32px; height: 32px; border-radius: var(--r-2); flex: none; }
+#p-overview .alert img { object-fit: cover; display: block; }
+#p-overview .alert .tx { flex: 1; min-width: 0; font-size: var(--fs-3); line-height: var(--lh-3); }
+#p-overview .alert .tx b { font-weight: 600; }
+#p-overview .alert .reason { margin-top: 0; font-size: var(--fs-1); line-height: var(--lh-1); }
+#p-overview .alert .btns { flex: none; margin-left: auto; display: flex; gap: var(--sp-2); }
+#p-overview .alert .btn { min-width: 72px; height: 32px; padding: 0 var(--sp-4); border-radius: var(--r-2); }
+#p-overview .cp-detail { color: var(--muted); }
 
-/* Last log line on the overview: the whole row opens 紀錄 → 執行紀錄. */
-.log-line {
-  display: flex; align-items: center; gap: 12px;
-  width: 100%;
-  padding: 10px 16px;
-  border: 0;
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: inherit;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background .12s ease;
+/* Champ select: my champion on the left, the bench on the right. */
+#p-overview .ov-cols { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--sp-4); }
+#p-overview .card { display: flex; flex-direction: column; margin-bottom: 0; padding: var(--card-pad); border-radius: var(--r-3); }
+#p-overview .card h3 { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: var(--sp-3); font-size: var(--fs-3); line-height: var(--lh-3); font-weight: 600; }
+#p-overview .card h3 .sub { margin-top: 0; font-size: var(--fs-1); font-weight: 400; color: var(--dim); }
+
+#p-overview .hero { display: flex; gap: var(--sp-4); align-items: center; }
+#p-overview .hero .avatar { width: 80px; height: 80px; border-radius: var(--r-4); overflow: hidden; flex: none; background: var(--raised); }
+#p-overview .hero .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#p-overview .hero .ph { width: 100%; height: 100%; font-size: var(--fs-6); }
+#p-overview .hero-t { min-width: 0; }
+#p-overview .hero .nm { display: block; font-size: var(--fs-6); line-height: var(--lh-6); font-weight: 700; }
+#p-overview .hero .nm.idle { font-size: var(--fs-4); line-height: var(--lh-4); font-weight: 400; color: var(--muted); }
+#p-overview .hero :is(.meta, .tierline) { margin-top: var(--sp-1); font-size: var(--fs-2); line-height: var(--lh-2); color: var(--muted); }
+#p-overview .tierline { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); white-space: nowrap; }
+
+#p-overview .spells { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-4); }
+#p-overview .spell { display: flex; align-items: center; justify-content: center; gap: var(--sp-2); min-width: 40px; height: 40px; padding: 5px; font: inherit; font-size: var(--fs-2); line-height: var(--lh-2); color: var(--muted); background: var(--raised); border: 1px solid var(--ctl-line-soft); border-radius: var(--r-3); }
+#p-overview button.spell { cursor: pointer; transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
+#p-overview button.spell:hover { border-color: var(--accent); color: var(--accent-text); }
+#p-overview .spell.on { border-color: var(--accent); color: var(--accent-text); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+#p-overview .spell img, #p-overview .spell .ph { width: 28px; height: 28px; border-radius: var(--r-1); }
+#p-overview .spell .key { min-width: 12px; margin-right: var(--sp-2); font-weight: 600; color: var(--text); text-align: center; }
+
+#p-overview .hero-tag { margin-top: var(--sp-4); }
+#p-overview .hero-tag .tag { display: inline-block; padding: 3px var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); color: var(--ok); }
+
+/* Rows bleed by their own padding so icons and buttons line up with the card title. Fixed columns keep
+   tier, score, gap to my champion and the action aligned from row to row. */
+#p-overview .ov-bench { container: ov-bench / inline-size; }
+#p-overview .bench-list { display: flex; flex-direction: column; gap: 2px; margin-inline: calc(-1 * var(--sp-2)); }
+#p-overview .brow { display: grid; grid-template-columns: 28px minmax(0, 1fr) 64px 28px 32px 64px; align-items: center; column-gap: var(--sp-2); min-height: 40px; padding-inline: var(--sp-2); border-radius: var(--r-3); font-size: var(--fs-2); line-height: var(--lh-2); }
+#p-overview .brow img, #p-overview .brow .ph { width: 28px; height: 28px; border-radius: var(--r-2); object-fit: cover; }
+#p-overview .brow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#p-overview .brow .sc { color: var(--dim); text-align: right; }
+#p-overview .brow .delta { color: var(--muted); text-align: right; }
+#p-overview .brow.hot { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border-radius: 0 var(--r-3) var(--r-3) 0; box-shadow: inset 2px 0 0 var(--accent); }
+#p-overview .brow.hot .nm { font-weight: 600; }
+#p-overview .brow.hot .sc { color: var(--muted); }
+#p-overview .brow.hot .delta { color: var(--accent-text); font-weight: 600; }
+#p-overview .brow .act { display: grid; }
+#p-overview .brow .grab { height: 28px; padding: 0; font: inherit; font-size: var(--fs-1); line-height: var(--lh-1); border-radius: var(--r-2); border: 1px solid var(--ctl-line); background: transparent; color: var(--muted); cursor: pointer; transition: border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
+#p-overview .brow .grab:hover { border-color: var(--accent); color: var(--accent-text); }
+#p-overview .brow .grab.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+#p-overview .brow :is(.grabbing, .ban) { font-size: var(--fs-1); line-height: var(--lh-1); text-align: center; white-space: nowrap; color: var(--dim); }
+#p-overview .brow .grabbing { color: var(--accent-text); }
+/* Two columns read top to bottom, left first; overview.ts sets .two and --rows from six champions up.
+   The tier keeps its dot and gives its name's room to the champion's. */
+@container ov-bench (min-width: 480px) {
+  #p-overview .bench-list.two { display: grid; grid-auto-flow: column; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(var(--rows), auto); column-gap: var(--sp-4); }
+  #p-overview .two .brow { grid-template-columns: 28px minmax(0, 1fr) 8px 26px 28px 64px; }
+  #p-overview .two .tierline .tn { display: none; }
 }
-.log-line:hover { background: var(--hover); }
-.log-line .t { flex: none; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--dim); }
-.log-line .x { flex: none; white-space: nowrap; color: var(--text); }
-.log-line .r { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.log-line .go { flex: none; width: 14px; height: 14px; color: var(--dim); transform: rotate(-90deg); }
-.log-line:hover .go { color: var(--text); }
+#p-overview .bench-cap { margin-top: auto; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+#p-overview .bench-list + .bench-cap::before { content: ""; display: block; margin: var(--sp-2) 0; border-top: 1px solid var(--line); }
+#p-overview .ov-empty { padding: 0 var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+
+/* Outside champ select: latest game, running game or offline note (overviewPanel.ts). */
+#p-overview .ov-panel { container: ov-panel / inline-size; display: grid; gap: var(--sp-3); }
+#p-overview .ov-cap { margin-top: var(--sp-3); font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+#p-overview .ov-live dl { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-1) var(--sp-4); font-size: var(--fs-3); line-height: var(--lh-3); }
+#p-overview .ov-live dt { color: var(--muted); }
+
+/* In game: my champion on the left, the augment and item reference on the right (mayhemGuide.ts). */
+#p-overview .ov-ingame { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: var(--sp-4); }
+#p-overview .ov-ingame .ov-live dl { margin-top: var(--sp-4); }
+#p-overview .ov-guide { container: ov-guide / inline-size; }
+#p-overview .ov-augs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); }
+#p-overview .ov-guide h4 { margin-bottom: var(--sp-1); font-size: var(--fs-1); line-height: var(--lh-1); font-weight: 600; color: var(--muted); }
+#p-overview .ov-augs section { --rarity: var(--rarity-silver); }
+#p-overview .ov-augs .r-prismatic { --rarity: var(--rarity-prismatic); }
+#p-overview .ov-augs .r-gold { --rarity: var(--rarity-gold); }
+#p-overview .ov-augs h4 { padding-bottom: var(--sp-1); color: var(--rarity); border-bottom: 2px solid var(--rarity); }
+#p-overview .ov-guide :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
+#p-overview .ov-guide li { display: flex; align-items: center; gap: var(--sp-2); min-height: 40px; font-size: var(--fs-2); line-height: var(--lh-2); }
+#p-overview .ov-guide li .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#p-overview .ov-guide .pick { flex: none; color: var(--muted); text-align: right; }
+#p-overview .ov-guide :is(.aug, .item) { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: var(--r-2); object-fit: cover; background: var(--ground); }
+/* Augment icons are white line art: a dark tile under them in both themes. */
+#p-overview .ov-guide .aug { border: 1px solid var(--rarity); background: var(--aug-bg); }
+#p-overview .ov-core { margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+#p-overview .ov-core ul { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
+#p-overview .ov-note { font-size: var(--fs-2); line-height: var(--lh-2); color: var(--muted); }
+#p-overview .ov-guide-ft { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-3); margin-top: auto; padding-top: var(--sp-3); font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+#p-overview .ov-source { margin-left: auto; padding: var(--sp-1) 0; font: inherit; color: var(--accent-text); background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+#p-overview .ov-source:hover { color: var(--text); }
+/* Too narrow for both: stack them, with the champion card laid out sideways to save height. */
+@container ov-panel (max-width: 800px) {
+  #p-overview .ov-ingame { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  #p-overview .ov-ingame .ov-live { flex-flow: row wrap; align-items: center; gap: var(--sp-3) var(--sp-5); }
+  #p-overview .ov-ingame .ov-live h3 { width: 100%; margin-bottom: 0; }
+  #p-overview .ov-ingame .ov-live dl { margin-top: 0; }
+}
+@container ov-guide (max-width: 480px) {
+  #p-overview .ov-augs { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+}
+
+#p-overview .ov-offline { flex-flow: row wrap; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-3); font-size: var(--fs-3); line-height: var(--lh-3); }
+#p-overview .ov-offline b { font-weight: 600; }
+#p-overview .ov-offline span { color: var(--muted); }
+
+/* The latest game: the 紀錄 page's own detail block (.mdetail) in one card; only what differs is here. */
+#p-overview .ov-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; margin-bottom: calc(-1 * var(--sp-1)); }
+#p-overview .ov-head h3 { font-size: var(--fs-3); line-height: var(--lh-3); font-weight: 600; }
+#p-overview .ov-head .sub { margin: 0 0 0 var(--sp-3); font-size: var(--fs-1); font-weight: 400; color: var(--dim); }
+#p-overview .ov-match { padding: var(--sp-3) var(--card-pad); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-3); }
+#p-overview .ov-match .me-card { position: relative; padding: 0 0 var(--sp-3); }
+#p-overview .ov-match .me-line { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+#p-overview .ov-teams:not(.both, .no-me) .team + .team { display: none; }
+#p-overview .ov-teams .prow[data-player] { cursor: context-menu; }
+#p-overview .ov-teams .prow[data-player]:hover { background: var(--hover); }
+#p-overview .ov-teams .prow:focus-visible { outline-offset: -2px; }
+#p-overview .ov-teams .prow.me .riot-tag { color: var(--muted); }
+/* Wide enough: my picks move beside the KDA, so my whole team shows without scrolling. */
+@container match-card (min-width: 700px) {
+  #p-overview .ov-match .me-icons { position: absolute; top: 0; right: 0; margin: 0; }
+}
+
+/* Smallest windows: room for a two-digit KDA. */
+@container match-card (max-width: 560px) { #p-overview .ov-teams { --pcols: 28px minmax(56px, 1fr) 66px 62px 46px var(--build-w); } }
+@container match-card (max-width: 440px) { #p-overview .ov-teams { --pcols: 28px minmax(0, 1fr) 66px 54px var(--build-w); } }
+
+/* Latest log entry sits on the page itself, aligned with the card text; the whole row opens 紀錄 → 執行紀錄. */
+#p-overview .log-line { display: flex; align-items: center; gap: var(--sp-3); width: 100%; margin-top: var(--sp-1); padding: var(--sp-1) calc(var(--card-pad) + 1px); font: inherit; font-size: var(--fs-1); line-height: var(--lh-2); text-align: left; color: inherit; background: none; border: 0; border-radius: var(--r-2); cursor: pointer; transition: background var(--dur-1) var(--ease); }
+#p-overview .log-line:hover { background: var(--hover); }
+#p-overview .log-line .t { flex: none; color: var(--dim); }
+#p-overview .log-line .t:empty { display: none; }
+#p-overview .log-line .x { flex: none; white-space: nowrap; color: var(--text); }
+#p-overview .log-line .t:empty + .x { color: var(--muted); }
+#p-overview .log-line .r { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#p-overview .log-line .go { flex: none; width: 14px; height: 14px; color: var(--dim); transform: rotate(-90deg); }
+#p-overview .log-line:hover .go { color: var(--text); }
+
+/* Player menu and dialogs. Solid fill, with the shadow on ::before, keeps ClearType on their text. */
+.ov-float { position: fixed; z-index: 1002; isolation: isolate; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-3); color: var(--text); font-size: var(--fs-2); line-height: var(--lh-2); }
+.ov-float::before { content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; box-shadow: var(--shadow); pointer-events: none; }
+.ov-menu { min-width: 208px; max-width: 320px; padding: var(--sp-1); }
+.ov-menu:focus { outline: none; }
+.ov-menu-hd { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-1); padding: var(--sp-1) var(--sp-2) var(--sp-2); border-bottom: 1px solid var(--line-strong); }
+.ov-menu-hd img, .ov-menu-hd .ph { width: 32px; height: 32px; border-radius: var(--r-2); object-fit: cover; flex: none; }
+.ov-menu-hd span { min-width: 0; }
+.ov-menu-hd :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-menu-hd b { font-weight: 600; }
+.ov-menu-hd small { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+.ov-menu button { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); width: 100%; height: 32px; padding: 0 var(--sp-2); font: inherit; text-align: left; color: var(--text); background: none; border: 0; border-radius: var(--r-2); cursor: pointer; }
+.ov-menu button:hover, .ov-menu button:focus-visible { background: var(--hover); }
+.ov-menu button:focus-visible { outline-offset: -2px; }
+.ov-menu button small { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+.ov-menu button[aria-disabled=true] { color: var(--dim); cursor: default; }
+.ov-menu button[aria-disabled=true]:hover { background: none; }
+.ov-menu-sep { margin: var(--sp-1) var(--sp-2); border-top: 1px solid var(--line-strong); }
+
+/* Block and report dialogs (playerDialogs.ts). The dimmed page is a separate layer; the box itself is solid,
+   centred without a transform, and only its middle part scrolls, so text stays sharp and the shadow whole. */
+.ov-scrim { position: fixed; inset: 0; z-index: 1000; background: var(--scrim); }
+.ov-dialog { inset: 0; margin: auto; display: flex; flex-direction: column; width: min(560px, calc(100vw - 32px)); height: fit-content; max-height: calc(100vh - 32px); background: var(--surface); }
+.ov-dialog:focus { outline: none; }
+.ov-dlg-hd { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-4) var(--sp-3); }
+.ov-dlg-hd img, .ov-dlg-hd .ph { width: 40px; height: 40px; flex: none; border-radius: var(--r-2); object-fit: cover; }
+.ov-dlg-hd span { min-width: 0; }
+.ov-dlg-hd b { display: block; font-size: var(--fs-4); line-height: var(--lh-4); font-weight: 600; }
+.ov-dlg-hd small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+.ov-dlg-sub { display: flex; justify-content: space-between; gap: var(--sp-3); padding: 0 var(--sp-4) var(--sp-2); color: var(--muted); }
+/* The lines mark where scrolled content goes under; the gutter is taken out of the right padding, so the
+   columns line up with the header whether or not there is a scrollbar. */
+.ov-dlg-bd { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--sp-3) calc(var(--sp-4) - 8px) var(--sp-3) var(--sp-4); background: var(--surface); border: solid var(--line-strong); border-width: 1px 0; }
+.ov-dlg-bd::-webkit-scrollbar { width: 8px; }
+.ov-dlg-bd::-webkit-scrollbar-thumb { background: var(--dim); border: 1px solid var(--surface); border-radius: 4px; }
+.ov-dlg-bd p { margin: 0; font-size: var(--fs-3); line-height: var(--lh-3); }
+.ov-dlg-bd .soft { margin-top: var(--sp-1); font-size: var(--fs-2); line-height: var(--lh-2); color: var(--muted); }
+.ov-dlg-bd fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.ov-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-2); }
+.ov-cat { display: flex; align-items: flex-start; gap: var(--sp-2); padding: 7px 11px; background: var(--raised); border: 1px solid var(--ctl-line); border-radius: var(--r-3); cursor: pointer; }
+.ov-cat:hover { border-color: var(--accent); }
+.ov-cat input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.ov-cat span { min-width: 0; }
+.ov-cat b { display: block; font-weight: 600; }
+.ov-cat small { display: block; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+.ov-cat:has(input:checked) { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); border-color: var(--accent); }
+.ov-cat:has(input:disabled) { cursor: default; background: var(--surface); border-color: var(--line); }
+.ov-cat:has(input:disabled) :is(b, small) { color: var(--dim); }
+.ov-cat:has(input:checked:disabled) { border-color: var(--ctl-line); }
+.ov-comment { display: block; margin-top: var(--sp-3); }
+.ov-comment span { display: block; margin-bottom: var(--sp-1); color: var(--muted); }
+.ov-comment textarea { display: block; width: 100%; min-height: 72px; padding: var(--sp-2) var(--sp-3); font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--ctl-line); border-radius: var(--r-2); resize: vertical; }
+.ov-comment textarea::placeholder { color: var(--dim); }
+.ov-comment textarea:disabled { color: var(--dim); }
+.ov-dlg-ft { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); }
+.ov-dlg-ft .ov-dlg-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+.ov-dlg-ft .ov-dlg-msg.bad { color: var(--danger); }
+.ov-dlg-ft .btn { min-width: 72px; height: 32px; padding: 0 var(--sp-4); border-radius: var(--r-2); }
+.ov-dlg-ft .btn.danger { color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.ov-dlg-ft .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+@media (max-width: 560px) { .ov-cats { grid-template-columns: minmax(0, 1fr); } }
+
+@media (max-width: 760px) {
+  #p-overview { --card-pad: var(--sp-3); }
+  #p-overview .ov-cols { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+}
+@media (prefers-contrast: more) {
+  /* No var(--line-strong) / var(--dim) on the right: both are redefined here and would resolve to the new value. */
+  #p-overview, .ov-float { --line: color-mix(in srgb, var(--muted) 60%, var(--ground)); --line-strong: var(--muted); --ctl-line: var(--muted); --ctl-line-soft: var(--muted); --ctl-edge: inset 0 0 0 1px var(--muted); --dim: var(--muted); }
+  #p-overview .spell.on, #p-overview .brow.hot { box-shadow: inset 0 0 0 2px var(--accent); }
+  /* Outside the row: an inset frame would disappear behind the portrait on its left edge. */
+  #p-overview .ov-teams .prow.me { position: relative; box-shadow: 0 0 0 2px var(--accent); }
+  /* Upcoming steps and bar tracks must stay apart from what is drawn on them. */
+  #p-overview .pstep:not(.done, .now), #p-overview .ov-match :is(.trk, .bar) { background: color-mix(in srgb, var(--muted) 45%, var(--ground)); }
+}
 
 /* summoner spell pickers (settings page) */
 .spell-picker { position: relative; display: flex; align-items: center; gap: 6px; flex: none; }
@@ -770,6 +932,7 @@ body.chip-dragging .chip:hover { background: var(--surface); }
 .toast[data-edge="top"] { --toast-shift: -4px; top: 52px; bottom: auto; }
 .toast.show { opacity: 1; transform: none; pointer-events: auto; transition-duration: .12s; transition-timing-function: ease-out; }
 .toast > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast.long > span { padding-block: 8px; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
 .toast .ok { display: none; flex: none; width: 14px; height: 14px; color: var(--ok); }
 .toast.saved .ok { display: block; }
 .toast button { flex: none; height: 28px; margin-right: -8px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
@@ -965,7 +1128,6 @@ body.chip-dragging .chip:hover { background: var(--surface); }
   .nav { padding: 8px 10px; gap: 8px; }
   .content { padding: 14px 14px 20px; }
   .card { padding: 14px; }
-  .ov-cols { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .set-row { flex-wrap: wrap; }
   .seg { height: auto; min-height: 30px; flex-wrap: wrap; }
   .seg button { min-height: 24px; padding: 3px 9px; }

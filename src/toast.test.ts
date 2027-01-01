@@ -109,4 +109,15 @@ describe("toast", () => {
     vi.advanceTimersByTime(toast.NOTE_MS);
     expect(shown()).toBe(false);
   });
+
+  it("keeps a note up for as long as it asks, and a new note goes back to the usual time", () => {
+    toast.showToast("正在邀請…", null, 20_000);
+    expect(els.toast.classList.contains("long")).toBe(true);
+    vi.advanceTimersByTime(19_999);
+    expect(shown()).toBe(true);
+    toast.showToast("已複製");
+    expect(els.toast.classList.contains("long")).toBe(false);
+    vi.advanceTimersByTime(toast.NOTE_MS + 1);
+    expect(els.toast.classList.contains("show")).toBe(false);
+  });
 });

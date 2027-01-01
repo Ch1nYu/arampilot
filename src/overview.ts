@@ -3,6 +3,7 @@ import { applyAssist, assistFromSnapshot, cardPickDone, emptyAssist, type Assist
 import { checkboxValue } from "./formControls";
 import { escapeHtml, img, thumb } from "./html";
 import { addLog } from "./logs";
+import { currentView, initOverviewPanel, renderOverviewPanel } from "./overviewPanel";
 import { signedDiff } from "./queues";
 import {
   DEFAULT_SECONDARY_SPELL_ID,
@@ -24,6 +25,9 @@ export interface OverviewDeps {
   renderDefaultSpellPicker: () => void;
   renderSpellOverrideCount: () => void;
   saveConfigImmediate: () => Promise<boolean>;
+  openLogPage: () => void;
+  /** What the surrender reminder will do in the running game. */
+  ffReminderText: () => string;
 }
 let deps: OverviewDeps;
 
@@ -108,19 +112,20 @@ function renderMyChampColumn(myChampId: number, myChamp: TierChampion | undefine
       : `<b class="nm">${escapeHtml(name)}</b>${myChamp ? tierLine(tier, myScore) : ""}`;
 
   setHtml(el, `
-    <div class="me">
+    <h3>我的英雄</h3>
+    <div class="hero">
       <span class="avatar">${avatar}</span>
-      <div class="me-t"><span class="cap">手上</span>${line}</div>
+      <div class="hero-t">${line}</div>
     </div>
     ${myChampId > 0 ? renderOverviewSpells(myChamp) : ""}
     ${tag ? `<div class="hero-tag">${tag}</div>` : ""}`);
 }
 
-/** ● 本命 · 97: the tier dot and name, then the score when there is one. */
-export function tierLine(tier: string, score: number | null, withScore = true): string {
+/** ● 本命 · 97: the tier dot and name, then the score when there is one. The two-column bench shows only the dot. */
+export function tierLine(tier: string, score: number | null): string {
   const cls = TIER_CLASS[tier];
   const dot = `<i class="tdot${cls ? ` ${cls}` : ""}"></i>`;
-  return `<span class="tierline">${dot}${escapeHtml(tier)}${withScore && score != null ? ` · ${score}` : ""}</span>`;
+  return `<span class="tierline" title="${escapeHtml(tier)}">${dot}<span class="tn">${escapeHtml(tier)}${score != null ? ` · ${score}` : ""}</span></span>`;
 }
 
 /**
@@ -174,6 +179,14 @@ export function bestBenchId(
   return best?.id ?? null;
 }
 
+/** From this many champions the bench may use two columns, when it is wide enough (see styles.css). */
+const BENCH_TWO_COLUMN_MIN = 6;
+
+/** Rows per column in the two-column bench: the left column fills first. 0 keeps a single column. */
+export function benchColumnRows(count: number): number {
+  return count >= BENCH_TWO_COLUMN_MIN ? Math.ceil(count / 2) : 0;
+}
+
 function renderBenchColumn(
   bench: any[],
   profile: TierChampion[],
@@ -217,8 +230,7 @@ function renderBenchColumn(
       const diffTitle = diff != null ? ` title="比手上${diff >= 0 ? "高" : "低"} ${Math.abs(diff)} 分"` : "";
       return `<div class="brow${suggested ? " hot" : ""}">${thumb(e.id, name)}<span class="nm">${escapeHtml(name)}</span>${tierLine(
         tier,
-        null,
-        false
+        null
       )}<span class="sc">${e.score ?? ""}</span><span class="delta"${diffTitle}>${signedDiff(diff)}</span><span class="act">${action}</span></div>`;
     })
     .join("");
@@ -236,9 +248,10 @@ function renderBenchColumn(
         ? `建議換上 ${escapeHtml(suggestedName)}${suggestedReason ? `・${escapeHtml(suggestedReason)}` : ""}`
         : `沒有建議換的英雄（${benchDiff} 分）`;
 
+  const columnRows = benchColumnRows(entries.length);
   setHtml(el, `
-    <div class="cap">板凳</div>
-    <div class="bench-list">${rows || `<div class="ov-empty">${overviewMyChampId > 0 ? "板凳上還沒有英雄" : "進選角後顯示板凳英雄"}</div>`}</div>
+    <h3>板凳<span class="sub">依權重排序</span></h3>
+    <div class="bench-list${columnRows ? " two" : ""}"${columnRows ? ` style="--rows:${columnRows}"` : ""}>${rows || `<div class="ov-empty">${overviewMyChampId > 0 ? "板凳上還沒有英雄" : "進選角後顯示板凳英雄"}</div>`}</div>
     ${caption ? `<div class="bench-cap">${caption}</div>` : ""}`);
 }
 
@@ -263,8 +276,8 @@ function renderTradeColumn(
     : undefined;
   const offeredId = Number(member?.championId) || 0;
 
-  if (!trade || offeredId <= 0) {
-    // No pending request: the banner takes zero space.
+  if (!trade || offeredId <= 0 || currentView() !== "select") {
+    // No pending request, or champ select is over: the banner takes zero space.
     el.hidden = true;
     setHtml(el, "");
     return;
@@ -308,9 +321,10 @@ function renderTradeColumn(
  * Both stay in the DOM (hidden when empty) so their click handlers are bound once.
  */
 function renderAssistBanners() {
+  const selecting = currentView() === "select";
   const cardEl = document.getElementById("cardSuggest");
   if (cardEl) {
-    const card = assistState.card;
+    const card = selecting ? assistState.card : null;
     if (!card || card.champId <= 0 || cardPickDone(lastChampSelectData, card.actionId)) {
       cardEl.hidden = true;
       setHtml(cardEl, "");
@@ -330,7 +344,7 @@ function renderAssistBanners() {
 
   const chatEl = document.getElementById("chatSuggest");
   if (chatEl) {
-    const chat = assistState.chat;
+    const chat = selecting ? assistState.chat : null;
     if (!chat || !chat.text) {
       chatEl.hidden = true;
       setHtml(chatEl, "");
@@ -373,6 +387,7 @@ export function renderOverviewColumns() {
   renderBenchColumn(bench, profile, scores, baseScore, benchDiff);
   renderTradeColumn(data, profile, scores, myChampId, baseScore, tradeDiff);
   renderAssistBanners();
+  renderOverviewPanel();
 }
 
 /** Remember the secondary spell for the held champion and push it to LCU right away. */
@@ -434,7 +449,8 @@ export function resetOverviewMiniCards() {
 }
 
 export function handleChampSelectLiveUI(data: any) {
-  if (!data) return;
+  // A last session update can trail the phase change; it must not come back as the next bench.
+  if (!data || currentView() === "ingame") return;
   lastChampSelectData = data;
   renderOverviewColumns();
 }
@@ -442,6 +458,7 @@ export function handleChampSelectLiveUI(data: any) {
 /** Bind the overview click handlers once; main.ts calls this where the section used to start. */
 export function initOverview(d: OverviewDeps) {
   deps = d;
+  initOverviewPanel(d);
 
   document.getElementById("miniBench")?.addEventListener("click", (e) => {
     const btn = (e.target as HTMLElement).closest("[data-swap-bench]") as HTMLElement | null;

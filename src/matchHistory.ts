@@ -59,6 +59,11 @@ export interface PlayerStats {
   items: number[];
   augments: AugmentPick[];
   spells: number[];
+  /** Ids for the overview's player menu; details saved before version 3 have none of the four. */
+  puuid?: string;
+  summonerId?: number;
+  gameName?: string;
+  tagLine?: string;
 }
 
 /** Everything the client still knows about one game; old records have no `detail`. */
@@ -205,6 +210,12 @@ export function teamCompare(detail: GameDetail, key: CompareKey): TeamCompare {
   };
 }
 
+/** My champion damage rank among everyone in the game; ties share the better rank, 0 without me. */
+export function gameDamageRank(detail: GameDetail): number {
+  const me = detail.players.find((p) => p.isMe);
+  return me ? 1 + detail.players.filter((p) => p.damageToChampions > me.damageToChampions).length : 0;
+}
+
 /* ---------- expanded game detail ---------- */
 
 /** Shared augment icons; each view controls their size in CSS. */
@@ -223,6 +234,9 @@ function augmentIconsHtml(augments: AugmentPick[]): string {
 const MAX_AUGMENTS = 6;
 const ITEM_SLOTS = 7;
 
+/** Augment columns the team tables of one game need (`--augs` in styles.css). */
+export const augmentColumns = (players: PlayerStats[]) => Math.min(MAX_AUGMENTS, Math.max(...players.map((p) => p.augments.length)));
+
 type ItemNames = Readonly<Record<number, string>>;
 
 function itemIconsHtml(items: number[], names: ItemNames): string {
@@ -238,6 +252,7 @@ function playerRowHtml(
   maxDamage: number,
   nameOf: (id: number) => string,
   itemNames: ItemNames,
+  attrs = "",
 ): string {
   const bar = maxDamage > 0 ? Math.round((p.damageToChampions / maxDamage) * 100) : 0;
   const champName = nameOf(p.championId);
@@ -249,7 +264,7 @@ function playerRowHtml(
   const items = itemIconsHtml(p.items, itemNames);
   const emptySlots = `<span class="item-empty" aria-hidden="true"></span>`.repeat(Math.max(0, ITEM_SLOTS - p.items.length));
   const cls = p.isMe ? "prow me" : "prow";
-  return `<div class="${cls}">
+  return `<div class="${cls}"${attrs}>
     <span class="champ-cell"><img class="champ-ic" src="${escapeHtml(THUMB(p.championId))}" data-n="${escapeHtml(champName)}" alt="" loading="lazy" decoding="async"><span class="lv-badge" aria-label="等級 ${p.level}">${p.level}</span></span>
     <span class="nm" title="${escapeHtml(name)}">${displayName}</span>
     <span class="num kda">${p.kills}/${p.deaths}/${p.assists}</span>
@@ -261,25 +276,26 @@ function playerRowHtml(
 
 /**
  * One team table. Its title row doubles as the column header and uses the player rows' grid, so both
- * tables (and every number in them) share one set of columns.
+ * tables (and every number in them) share one set of columns. `rowAttrs` adds attributes to each player row.
  */
-function teamBlockHtml(
+export function teamBlockHtml(
   title: string,
   players: PlayerStats[],
   maxDamage: number,
   nameOf: (id: number) => string,
   itemNames: ItemNames,
+  rowAttrs: (p: PlayerStats) => string = () => "",
 ): string {
   const kills = players.reduce((sum, p) => sum + p.kills, 0);
   const gold = players.reduce((sum, p) => sum + p.gold, 0);
   const win = players.some((p) => p.win);
-  const rows = players.map((p) => playerRowHtml(p, maxDamage, nameOf, itemNames)).join("");
+  const rows = players.map((p) => playerRowHtml(p, maxDamage, nameOf, itemNames, rowAttrs(p))).join("");
   const head = `<div class="prow team-hd"><span class="tt"><b>${escapeHtml(title)}</b> <span class="res ${win ? "win" : "loss"}">${win ? "勝" : "敗"}</span> · ${kills} 殺 · ${formatK(gold)} 金</span><span class="num kda">KDA</span><span class="num dmg">傷害</span><span class="num taken">承受</span><span class="num gold">金錢</span><span class="build">海克斯・裝備</span></div>`;
   return `<div class="team">${head}${rows}</div>`;
 }
 
 /** isMe's team first (我方/敵方); without isMe the lower team id first (藍方/紅方). */
-function teamBlocks(players: PlayerStats[]): { title: string; players: PlayerStats[] }[] {
+export function teamBlocks(players: PlayerStats[]): { title: string; players: PlayerStats[] }[] {
   const ids = [...new Set(players.map((p) => p.teamId))].sort((a, b) => a - b);
   const ofTeam = (id: number) => players.filter((p) => p.teamId === id);
   const me = players.find((p) => p.isMe);
@@ -305,12 +321,17 @@ function compareRowHtml(detail: GameDetail, key: CompareKey, label: string, size
   return `<div class="me-cmp"><span class="k">${label}</span><span class="trk" title="${escapeHtml(avgTip)}"><i class="fill" style="width:${pct(c.mine)}%"></i><i class="avg" style="left:${pct(c.avg)}%" title="${escapeHtml(avgTip)}"></i></span><span class="v">${escapeHtml(formatK(c.mine))}</span><span class="rk" title="隊上第 ${c.rank} 名，共 ${size} 人">${c.rank} / ${size}</span></div>`;
 }
 
-/** Personal block above the tables: a narrow art strip, the big KDA, the highlight, the bars and my picks. */
-function personalCardHtml(
+/**
+ * Personal block above the tables: a narrow art strip, the big KDA, the highlight, the bars and my picks.
+ * `extra` is for the overview, which has no row above the block to say what game it is.
+ */
+export function personalCardHtml(
   detail: GameDetail,
   me: PlayerStats,
   nameOf: (id: number) => string,
   itemNames: ItemNames,
+  /** `line` is markup, `note` is plain text beside the KDA. */
+  extra: { line?: string; note?: string } = {},
 ): string {
   const team = teamOf(detail, me);
   const res = me.win ? "win" : "loss";
@@ -325,7 +346,7 @@ function personalCardHtml(
     .filter(Boolean)
     .join(`<span class="me-icon-sep" aria-hidden="true"></span>`);
   const rows = compareRows.map((c) => compareRowHtml(detail, c.key, c.label, team.length)).join("");
-  return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt="" decoding="async"><div class="me-body"><div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span></div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div>${iconGroups ? `<div class="me-icons">${iconGroups}</div>` : ""}</div></div>`;
+  return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt="" decoding="async"><div class="me-body">${extra.line ? `<div class="me-line">${extra.line}</div>` : ""}<div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span>${extra.note ? `<span>${escapeHtml(extra.note)}</span>` : ""}</div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div>${iconGroups ? `<div class="me-icons">${iconGroups}</div>` : ""}</div></div>`;
 }
 
 /**
@@ -359,11 +380,10 @@ export function matchDetailHtml(r: MatchRecord, nameOf: (id: number) => string, 
   const me = players.find((p) => p.isMe);
   const card = me ? personalCardHtml(detail, me, nameOf, itemNames) : "";
   const maxDamage = Math.max(...players.map((p) => p.damageToChampions));
-  const augCount = Math.min(MAX_AUGMENTS, Math.max(...players.map((p) => p.augments.length)));
   const teams = teamBlocks(players)
     .map((t) => teamBlockHtml(t.title, t.players, maxDamage, nameOf, itemNames))
     .join("");
-  return `<div class="mdetail">${card}<div class="teams" style="--augs:${augCount}">${teams}</div>${matchFootHtml(r, detail.durationSec, true)}<div class="log mlog" hidden>${log}</div></div>`;
+  return `<div class="mdetail">${card}<div class="teams" style="--augs:${augmentColumns(players)}">${teams}</div>${matchFootHtml(r, detail.durationSec, true)}<div class="log mlog" hidden>${log}</div></div>`;
 }
 
 /**
@@ -396,7 +416,7 @@ export function matchRowHtml(r: MatchRecord, nameOf: (id: number) => string): st
 /* ---------- 紀錄 page wiring ---------- */
 
 /** Profile name first, then the builtin list, then the raw id. */
-function championName(id: number): string {
+export function championName(id: number): string {
   const profile = state.profileList.find((p) => p.id === id);
   if (profile?.n) return profile.n;
   const builtin = BUILTIN_CHAMPIONS.find((c) => c.id === id);
@@ -479,12 +499,25 @@ let matchesReloadRequested = false;
 let champFilter: number | null = null;
 let statSort: { key: StatSortKey; desc: boolean } = { key: "games", desc: true };
 let onStatsChanged: () => void = () => {};
+let onMatchesChanged: () => void = () => {};
+let loadFailed = false;
 
 /** Games the list shows at first; 顯示更早的 adds this many more. */
 const MATCH_PAGE = 20;
 let matchLimit = MATCH_PAGE;
 /** Open games build their detail only while the 紀錄 page is on screen; leaving it drops them. */
 let logPageShown = false;
+
+/** The records the page holds (oldest first, every account) and whether they have been read yet. */
+export function loadedMatches(): { status: "loading" | "ready" | "error"; records: MatchRecord[]; itemNames: ItemNames } {
+  const status = recordsSnapshot !== undefined ? "ready" : loadFailed ? "error" : "loading";
+  return { status, records: lastRecords, itemNames: lastItemNames };
+}
+
+/** `changed` runs when the loaded records or item names change, a load fails, or another account logs in. */
+export function watchMatches(changed: () => void) {
+  onMatchesChanged = changed;
+}
 
 interface MatchCard {
   element: HTMLDetailsElement;
@@ -685,6 +718,40 @@ export function refreshChampionStats() {
   // A list narrowed to one champion shows this account's games too.
   if (champFilter != null) renderMatchList();
   onStatsChanged();
+  onMatchesChanged();
+}
+
+/** Open one game on the 對戰 view and scroll to it; the 紀錄 page itself must already be showing. */
+export function revealMatch(gameId: number) {
+  champFilter = null;
+  // The game may sit further back than the first page of the list.
+  const at = lastRecords.findIndex((r) => r.gameId === gameId);
+  setLogView("matches");
+  renderMatchList();
+  if (at < 0) return;
+  if (lastRecords.length - at > matchLimit) {
+    matchLimit = lastRecords.length - at;
+    renderMatchList();
+  }
+  const card = [...matchCards.values()].find((c) => c.record.gameId === gameId);
+  if (!card) return;
+  touchedCards.add(card.element);
+  setCardOpen(card.element, true);
+  card.element.scrollIntoView({ block: "start" });
+  card.element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+}
+
+/** The records changed while nothing on screen shows them; they are read when something does. */
+let matchesStale = false;
+
+/** Whether the page on screen shows game records: 紀錄, or the overview's latest game. */
+function recordsOnScreen(): boolean {
+  return !document.hidden && ["p-log", "p-overview"].some((id) => document.getElementById(id)?.classList.contains("on"));
+}
+
+/** Read the records again if they changed off screen; the overview calls this before it relies on the newest one. */
+export function refreshStaleMatches() {
+  if (matchesStale) void loadMatches();
 }
 
 async function loadMatches() {
@@ -693,6 +760,7 @@ async function loadMatches() {
     return;
   }
   matchesLoading = true;
+  matchesStale = false;
   try {
     const [records, itemNames] = await Promise.all([
       invoke<MatchRecord[]>("get_match_history"),
@@ -708,12 +776,16 @@ async function loadMatches() {
       itemNamesSnapshot = nextItemNames;
       renderMatchList();
       if (recordsChanged) refreshChampionStats();
+      else onMatchesChanged();
     }
   } catch (err) {
     const box = document.getElementById("matchList");
     if (box && recordsSnapshot === undefined) {
       renderMatchListHeading(box, `<div class="card-desc">讀不到對戰紀錄：${escapeHtml(String(err))}</div>`);
     }
+    loadFailed = true;
+    matchesStale = true; // the next page that shows records tries again
+    onMatchesChanged();
   } finally {
     matchesLoading = false;
     if (matchesReloadRequested) {
@@ -843,6 +915,7 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
         logPageShown = false;
         releaseMatchDetails();
       }
+      if (trigger.dataset.go === "overview") refreshStaleMatches();
       return;
     }
     logPageShown = true;
@@ -857,10 +930,15 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
   });
 
   // A record lands at EndOfGame and its detail ~10 s later, while the player
-  // heads back to the lobby: reload only when the page is on screen. Opening
-  // the page loads anyway (the nav handler above).
+  // heads back to the lobby: reload only when a page that shows records is on
+  // screen. Otherwise opening one (the nav handler above) or bringing the
+  // window back loads them.
   listen("match-history-updated", () => {
-    if (document.getElementById("p-log")?.classList.contains("on")) void loadMatches();
+    if (recordsOnScreen()) void loadMatches();
+    else matchesStale = true;
   }).catch(() => {});
+  document.addEventListener("visibilitychange", () => {
+    if (recordsOnScreen()) refreshStaleMatches();
+  });
   void loadMatches();
 }

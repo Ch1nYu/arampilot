@@ -3,17 +3,17 @@ import { escapeHtml } from "./html";
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-interface FocusableTarget {
+export interface FocusableTarget {
   focus: () => void;
   isConnected?: boolean;
 }
 
-function capturePreviousFocus(): FocusableTarget | null {
+export function capturePreviousFocus(): FocusableTarget | null {
   const active = document.activeElement as unknown as FocusableTarget | null;
   return active && typeof active.focus === "function" ? active : null;
 }
 
-function restorePreviousFocus(prev: FocusableTarget | null) {
+export function restorePreviousFocus(prev: FocusableTarget | null) {
   if (!prev || prev.isConnected === false) return;
   prev.focus();
 }
@@ -24,7 +24,7 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
-function trapTabKey(e: KeyboardEvent, box: HTMLElement | null) {
+export function trapTabKey(e: KeyboardEvent, box: HTMLElement | null) {
   if (!box) return;
   const focusables = getFocusableElements(box);
   e.preventDefault();

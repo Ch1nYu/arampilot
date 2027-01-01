@@ -1,5 +1,5 @@
 // 總覽 as a list of small sections. Each section is a bare element with a fixed id that its owner
-// module fills in (overview.ts, clientPanel.ts, main.ts, logs.ts). This file only says which
+// module fills in (overview.ts, overviewPanel.ts, clientPanel.ts, main.ts, logs.ts). This file only says which
 // sections exist and in which order: to rearrange the overview, edit OVERVIEW_BODY or OVERVIEW_HEAD.
 
 export interface OverviewSection {
@@ -38,9 +38,11 @@ export const OVERVIEW_SECTIONS = {
   trade: { id: "tradeAlert", className: "alert", hidden: true },
   chat: { id: "chatSuggest", className: "alert", hidden: true },
   /** 手上: the champion in hand, its spells and hold tag (overview.ts). */
-  hand: { id: "miniMyChamp", className: "ov-me" },
+  hand: { id: "miniMyChamp", className: "card ov-me" },
   /** 板凳, each row with its tier dot and score (overview.ts). */
-  bench: { id: "miniBench", className: "ov-bench" },
+  bench: { id: "miniBench", className: "card ov-bench" },
+  /** Outside champ select: the latest game, the running game or the offline note (overviewPanel.ts). */
+  panel: { id: "ovPanel", className: "ov-panel", hidden: true },
   /** The newest log line; the whole row opens 紀錄 → 執行紀錄 (logs.ts fills the spans). */
   lastLog: {
     id: "ovLastLog",
@@ -60,11 +62,23 @@ export const OVERVIEW_SECTIONS = {
 } satisfies Record<string, OverviewSection>;
 
 export type SectionName = keyof typeof OVERVIEW_SECTIONS;
-/** One section, or several side by side. */
-export type OverviewRow = SectionName | { cols: SectionName[] };
+/** One section, or several side by side; `id` lets an owner show and hide the whole row. */
+export type OverviewRow = SectionName | { id?: string; cols: SectionName[] };
 
-/** The overview below its header, top to bottom. The one place that decides the order. */
-export const OVERVIEW_BODY: OverviewRow[] = ["track", "readyCheck", "card", "trade", "chat", { cols: ["hand", "bench"] }, "lastLog"];
+/**
+ * The overview below its header, top to bottom. The one place that decides the order.
+ * overviewPanel.ts shows either the champ select row or the panel, by game phase.
+ */
+export const OVERVIEW_BODY: OverviewRow[] = [
+  "track",
+  "readyCheck",
+  "card",
+  "trade",
+  "chat",
+  { id: "ovSelect", cols: ["hand", "bench"] },
+  "panel",
+  "lastLog",
+];
 
 /** Controls at the end of the header, after the phase line. Add "openClient" to bring that button back. */
 export const OVERVIEW_HEAD: SectionName[] = [];
@@ -83,7 +97,7 @@ export function sectionHtml(name: SectionName): string {
 
 export function overviewBodyHtml(rows: OverviewRow[] = OVERVIEW_BODY): string {
   return rows
-    .map((row) => (typeof row === "string" ? sectionHtml(row) : `<div class="ov-cols">${row.cols.map(sectionHtml).join("")}</div>`))
+    .map((row) => (typeof row === "string" ? sectionHtml(row) : `<div class="ov-cols"${row.id ? ` id="${row.id}"` : ""}>${row.cols.map(sectionHtml).join("")}</div>`))
     .join("");
 }
 

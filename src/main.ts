@@ -39,6 +39,7 @@ import {
   applyAssistPayload, effectiveSecondarySpell, handleChampSelectLiveUI, initOverview, lastChampSelectData,
   overviewMyChampId, renderOverviewColumns, resetOverviewMiniCards, setChampUiState,
 } from "./overview";
+import { noteGamePhase } from "./overviewPanel";
 import { state } from "./state";
 import { initConfigTransfer } from "./configTransfer";
 import { currentAccent, initTheme, onThemeChange, setAccent, setThemePref, themePref, toggleTheme } from "./theme";
@@ -1165,6 +1166,7 @@ async function loadChampionsFromLcu() {
 function handleLcuEvent(event: LcuEvent) {
   if (event.uri === "/lol-gameflow/v1/gameflow-phase") {
     const phase = String(event.data);
+    phaseEvents += 1;
     void updateGameflowPhase(phase);
   } else if (event.uri === "/lol-champ-select/v1/session") {
     handleChampSelectLiveUI(event.data);
@@ -1196,24 +1198,42 @@ initOverview({
   renderDefaultSpellPicker,
   renderSpellOverrideCount,
   saveConfigImmediate,
+  // The nav item, not go(): matchHistory.ts listens to the click to know the page is showing.
+  openLogPage: () => document.querySelector<HTMLElement>('.nav[data-go="log"]')?.click(),
+  ffReminderText,
 });
 void initClientPanel();
+
+/** Mirrors `modes::ff_reminder_allowed`: master switch, own switch, then the mode row. */
+function ffReminderText(): string {
+  if (!checkboxValue("cfgMasterEnabled", true)) return "總開關已關閉";
+  if (!checkboxValue("cfgAutoFf", false)) return "未開啟";
+  const label = queueModeLabel(currentQueueId);
+  const mode = label === "Mayhem" ? "mayhem" : label === "ARAM" ? "aram" : "";
+  if (!mode || !rowModes(modeScopeFromUI(), "ff_reminder").includes(mode)) return "這個模式沒有啟用";
+  const time = mode === "mayhem" && modeValuesSplit ? storedFfTimeMayhem : formatClock(stepperValue("cfgFfTime", 480));
+  const killGate = ffKillThresholdFromUI();
+  return killGate ? `${time} 提醒（落後 ${killGate} 殺以上）` : `${time} 提醒`;
+}
+
+/** Counts phase events, so a poll answer that was asked for before one cannot undo it. */
+let phaseEvents = 0;
 
 /** Sync the phase (and queue label); `withSession` also pulls the champ select state, for a fresh connection. */
 async function syncLivePhaseAndSession(withSession: boolean) {
   try {
+    const asked = phaseEvents;
     const phase = await invoke<string | null>("get_gameflow_phase");
-    await updateGameflowPhase(phase || "None");
-    if (withSession && phase === "ChampSelect") {
+    if (asked === phaseEvents) await updateGameflowPhase(phase || "None");
+    if (withSession && state.lastKnownPhase === "ChampSelect") {
       // Reconnecting mid-champ-select: adopt the backend verdicts before rendering.
       try {
-        const state = await invoke<ChampSelectUiState>("get_champ_select_ui_state");
-        setChampUiState(state);
+        setChampUiState(await invoke<ChampSelectUiState>("get_champ_select_ui_state"));
       } catch (e) {
         console.warn("Could not load champ select ui state:", e);
       }
       const session = await invoke<any>("get_champ_select_session");
-      if (session) handleChampSelectLiveUI(session);
+      if (session && state.lastKnownPhase === "ChampSelect") handleChampSelectLiveUI(session);
     }
   } catch (e) {
     console.warn("Could not sync initial gameflow phase:", e);
@@ -1248,6 +1268,11 @@ function clearOverviewSteps() {
 async function updateGameflowPhase(phase: string) {
   const phaseChanged = phase !== state.lastKnownPhase;
   state.lastKnownPhase = phase;
+  // Switch the main area and drop the champ select banners at once; the queue lookup below can take a while.
+  if (phaseChanged) {
+    if (phase === "ChampSelect") renderOverviewColumns();
+    else resetOverviewMiniCards();
+  }
 
   // The queue id can change between phases, so resolve it before labelling the phase.
   await refreshCurrentQueueId();
@@ -1269,9 +1294,9 @@ async function updateGameflowPhase(phase: string) {
     : IN_GAME_PHASES.includes(phase) ? "InProgress" : phase;
   const currentIdx = POST_GAME_PHASES.includes(phase) ? overviewStepOrder.length : overviewStepOrder.indexOf(normalizedPhase);
   renderOverviewSteps(currentIdx);
+  noteGamePhase(phase, currentQueueId);
 
   if (phaseChanged) {
-    if (phase !== "ChampSelect") resetOverviewMiniCards();
     addLog("sys", `遊戲流程階段變更：${phase}`, "Gameflow Phase");
   }
 }

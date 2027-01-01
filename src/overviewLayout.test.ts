@@ -10,9 +10,9 @@ describe("overview layout", () => {
   it("stacks the sections in the order OVERVIEW_BODY gives", () => {
     const html = overviewBodyHtml();
     const order = [...html.matchAll(/data-section="(\w+)"/g)].map((m) => m[1]);
-    expect(order).toEqual(["track", "readyCheck", "card", "trade", "chat", "hand", "bench", "lastLog"]);
+    expect(order).toEqual(["track", "readyCheck", "card", "trade", "chat", "hand", "bench", "panel", "lastLog"]);
     // 手上 and 板凳 sit side by side.
-    expect(html).toMatch(/<div class="ov-cols"><div id="miniMyChamp"[^>]*><\/div><div id="miniBench"/);
+    expect(html).toMatch(/<div class="ov-cols" id="ovSelect"><div id="miniMyChamp"[^>]*><\/div><div id="miniBench"/);
   });
 
   it("follows a different order without touching the sections", () => {
@@ -34,7 +34,7 @@ describe("overview layout", () => {
   });
 
   it("starts the banners hidden and the columns shown", () => {
-    for (const name of ["readyCheck", "card", "trade", "chat"] as const) {
+    for (const name of ["readyCheck", "card", "trade", "chat", "panel"] as const) {
       expect(sectionHtml(name)).toMatch(/ hidden>/);
     }
     for (const name of ["track", "hand", "bench", "lastLog"] as const) {
