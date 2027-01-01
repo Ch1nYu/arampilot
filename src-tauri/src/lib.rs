@@ -18,6 +18,7 @@ mod health;
 mod match_history;
 mod minimize;
 mod ranking_versions;
+pub mod social;
 mod sound;
 pub mod modes;
 
@@ -542,6 +543,65 @@ async fn get_current_queue_id(state: State<'_, SharedLcu>) -> Result<Option<i32>
 #[tauri::command]
 async fn get_gameflow_phase(state: State<'_, SharedLcu>) -> Result<Option<String>, String> {
     Ok(state.fetch_gameflow_phase().await)
+}
+
+/// The running game as the overview shows it.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct CurrentMatch {
+    /// 0 when neither champ select nor the client named the own champion.
+    champion_id: u32,
+    queue_id: Option<i32>,
+    game_id: Option<u64>,
+}
+
+/// Merge the collected record with the gameflow session; the record wins, the
+/// session fills what is missing (app started mid-game, or a mode the match
+/// history does not collect).
+fn build_current_match(
+    record: Option<&match_history::MatchRecord>,
+    session: Option<&serde_json::Value>,
+    own_puuid: Option<&str>,
+) -> CurrentMatch {
+    let champion_id = record
+        .and_then(|r| r.champion_id)
+        .and_then(|id| u32::try_from(id).ok())
+        .filter(|id| *id > 0)
+        .or_else(|| Some(session_own_champion(session?, own_puuid?)))
+        .unwrap_or(0);
+    CurrentMatch {
+        champion_id,
+        queue_id: record
+            .and_then(|r| r.queue_id)
+            .or_else(|| lcu::resolve_queue_id_from_session_or_lobby(session, None)),
+        game_id: record
+            .and_then(|r| r.game_id)
+            .or_else(|| session.and_then(session_game_id))
+            .and_then(|id| u64::try_from(id).ok()),
+    }
+}
+
+/// Read-only: champion, queue and game id of the running game, `None` outside
+/// one. Lives in the backend so it survives the window being destroyed in the tray.
+#[tauri::command]
+async fn get_current_match(state: State<'_, SharedLcu>) -> Result<Option<CurrentMatch>, String> {
+    let phase = state.fetch_gameflow_phase().await;
+    if phase.as_deref().map(match_step) != Some(MatchStep::Started) {
+        return Ok(None);
+    }
+    let record = MATCHES.lock().ok().and_then(|m| m.current().cloned());
+    let complete = record
+        .as_ref()
+        .is_some_and(|r| r.champion_id.is_some() && r.queue_id.is_some() && r.game_id.is_some());
+    if complete {
+        return Ok(Some(build_current_match(record.as_ref(), None, None)));
+    }
+    let session = state.fetch_gameflow_session().await;
+    let puuid = match record.as_ref().and_then(|r| r.puuid.clone()) {
+        Some(puuid) => Some(puuid),
+        None => own_puuid(&state).await,
+    };
+    Ok(Some(build_current_match(record.as_ref(), session.as_ref(), puuid.as_deref())))
 }
 
 #[tauri::command]
@@ -1129,6 +1189,26 @@ fn session_game_id(session: &serde_json::Value) -> Option<i64> {
         .filter(|id| *id > 0)
 }
 
+/// The own champion in a gameflow session, matched by puuid; 0 when not found.
+fn session_own_champion(session: &serde_json::Value, own_puuid: &str) -> u32 {
+    if own_puuid.is_empty() {
+        return 0;
+    }
+    ["playerChampionSelections", "teamOne", "teamTwo"]
+        .iter()
+        .filter_map(|list| session.get("gameData")?.get(list)?.as_array())
+        .flatten()
+        .filter(|p| p.get("puuid").and_then(|v| v.as_str()) == Some(own_puuid))
+        .filter_map(|p| u32::try_from(p.get("championId")?.as_i64()?).ok())
+        .find(|id| *id > 0)
+        .unwrap_or(0)
+}
+
+async fn own_puuid(lcu: &SharedLcu) -> Option<String> {
+    let summoner = lcu.fetch_current_summoner().await?;
+    Some(summoner.get("puuid")?.as_str()?.to_owned())
+}
+
 /// After the event stream comes back, queues the phase the client is in `now`
 /// (and its champ select session) for the normal handlers when `last`, the phase
 /// handled before the drop, differs. True when something was queued.
@@ -1184,8 +1264,12 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
     let open = MATCHES.lock().map(|m| m.is_open()).unwrap_or(false);
     let step = match_step(phase);
     if open {
+        // Only when no session event reached the record: the tracker stops
+        // following the pick once the master switch is off.
         let champ = tracker.lock().await.my_champ_id;
-        if let Ok(mut m) = MATCHES.lock() {
+        if let Ok(mut m) = MATCHES.lock()
+            && m.current().is_some_and(|r| r.champion_id.is_none())
+        {
             m.set_champion(i64::from(champ));
         }
     }
@@ -1196,9 +1280,7 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
                 MATCHES.lock().ok().and_then(|mut m| m.finish())
             } else {
                 let (date, time) = local_date_time();
-                let puuid = lcu.fetch_current_summoner().await.and_then(|summoner| {
-                    Some(summoner.get("puuid")?.as_str()?.to_string())
-                });
+                let puuid = own_puuid(lcu).await;
                 let save = active_ranking_save_name(app).await;
                 MATCHES.lock().ok().and_then(|mut m| {
                     let previous = m.start(&date, &time, queue_id);
@@ -1214,14 +1296,18 @@ async fn track_match_phase(app: &tauri::AppHandle, lcu: &SharedLcu, tracker: &Sh
             if !open {
                 let queue = lcu::resolve_queue_id_from_session_or_lobby(session.as_ref(), None);
                 if !(is_aram_queue(queue) || is_mayhem_queue(queue)) { return; }
-                let puuid = lcu.fetch_current_summoner().await
-                    .and_then(|s| Some(s.get("puuid")?.as_str()?.to_owned()));
+                let puuid = own_puuid(lcu).await;
                 let save = active_ranking_save_name(app).await;
+                let champ = match (&session, &puuid) {
+                    (Some(session), Some(puuid)) => session_own_champion(session, puuid),
+                    _ => 0,
+                };
                 if let Ok(mut m) = MATCHES.lock() {
                     let (date, time) = local_date_time();
                     m.start(&date, &time, queue);
                     m.set_puuid(puuid);
                     m.set_ranking_save(save);
+                    m.set_champion(i64::from(champ));
                 }
             }
             if let Ok(mut m) = MATCHES.lock() {
@@ -1524,6 +1610,148 @@ fn get_match_item_names() -> std::collections::HashMap<i64, String> {
         .collect()
 }
 
+/// Names for the overview's in-game reference; ids the client does not know are left out.
+#[derive(serde::Serialize, Debug, PartialEq)]
+struct GuideNames {
+    augments: std::collections::HashMap<i64, String>,
+    items: std::collections::HashMap<i64, String>,
+}
+
+fn guide_names(data: &game_data::GameData, augment_ids: &[i64], item_ids: &[i64]) -> GuideNames {
+    let known = |id: &i64, name: Option<&String>| name.filter(|n| !n.is_empty()).map(|n| (*id, n.clone()));
+    GuideNames {
+        augments: augment_ids
+            .iter()
+            .filter_map(|id| known(id, data.augments.get(id).map(|a| &a.name)))
+            .collect(),
+        items: item_ids
+            .iter()
+            .filter_map(|id| known(id, data.items.get(id).map(|i| &i.name)))
+            .collect(),
+    }
+}
+
+/// Read-only: names from `game-data.json`, re-read from the client's own tables
+/// when an id is new. The client's language decides the language.
+#[tauri::command]
+async fn get_guide_names(
+    lcu: State<'_, SharedLcu>,
+    augment_ids: Vec<i64>,
+    item_ids: Vec<i64>,
+) -> Result<GuideNames, String> {
+    let data = game_data::ensure(&lcu, &augment_ids, &item_ids).await;
+    Ok(guide_names(&data, &augment_ids, &item_ids))
+}
+
+/// Where the in-game reference data comes from. Fixed here, so the page cannot
+/// ask the backend to open anything else.
+const GUIDE_SOURCE_URL: &str = "https://arammeta.com/?ref=arampilot";
+
+/// Open the data source in the default browser. `explorer` is not used here: it
+/// may open a folder instead when the URL has a query string.
+#[tauri::command]
+fn open_guide_source() -> Result<(), String> {
+    std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", GUIDE_SOURCE_URL])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("無法開啟瀏覽器：{e}"))
+}
+
+/// One player action at a time: a second click waits, and its own checks then
+/// see what the first one did.
+static SOCIAL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// `(game id, puuid)` reported since the app started. The client's own list is
+/// checked too, but its ids are undocumented.
+static REPORTED: std::sync::Mutex<Vec<(i64, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Log that an action was tried and how the client answered; never who it was about.
+fn log_social(app: &tauri::AppHandle, action: &str, result: &social::SocialResult) {
+    let (kind, title) = match result {
+        r if r.already_done => ("skip", format!("{action}：先前已完成，沒有再送")),
+        r if r.ok => ("act", format!("{action}：已送出")),
+        _ => ("err", format!("{action}：失敗")),
+    };
+    let reason = match (result.status, result.code.as_str()) {
+        (0, code) => code.to_string(),
+        (status, "") => format!("HTTP {status}"),
+        (status, code) => format!("HTTP {status}，{code}"),
+    };
+    let _ = app.emit("lcu-log", serde_json::json!({ "kind": kind, "title": title, "reason": reason }));
+}
+
+#[tauri::command]
+async fn send_friend_request(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+    player: social::PlayerRef,
+) -> Result<social::SocialResult, String> {
+    let _one = SOCIAL_LOCK.lock().await;
+    let result = social::send_friend_request(lcu.as_ref(), &player).await;
+    log_social(&app, "加好友", &result);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn invite_to_lobby(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+    player: social::PlayerRef,
+) -> Result<social::SocialResult, String> {
+    let _one = SOCIAL_LOCK.lock().await;
+    let result = social::invite_to_lobby(lcu.as_ref(), &player).await;
+    log_social(&app, "邀請進組隊房", &result);
+    Ok(result)
+}
+
+#[tauri::command]
+async fn block_player(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+    player: social::PlayerRef,
+) -> Result<social::SocialResult, String> {
+    let _one = SOCIAL_LOCK.lock().await;
+    let result = social::block_player(lcu.as_ref(), &player).await;
+    log_social(&app, "封鎖玩家", &result);
+    Ok(result)
+}
+
+/// Read-only: ids already reported in this game.
+#[tauri::command]
+async fn get_reported_players(
+    lcu: State<'_, SharedLcu>,
+    game_id: i64,
+) -> Result<Vec<String>, social::SocialResult> {
+    let mut players = social::reported_players(lcu.as_ref(), game_id).await?;
+    if let Ok(sent) = REPORTED.lock() {
+        players.extend(sent.iter().filter(|(game, _)| *game == game_id).map(|(_, puuid)| puuid.clone()));
+    }
+    Ok(players)
+}
+
+#[tauri::command]
+async fn report_match_player(
+    app: tauri::AppHandle,
+    lcu: State<'_, SharedLcu>,
+    game_id: i64,
+    offender_puuid: String,
+    categories: Vec<String>,
+    comment: String,
+) -> Result<social::SocialResult, String> {
+    let _one = SOCIAL_LOCK.lock().await;
+    let key = (game_id, offender_puuid);
+    let result = if REPORTED.lock().is_ok_and(|sent| sent.contains(&key)) {
+        social::SocialResult::already("本場已檢舉過此玩家")
+    } else {
+        social::report_match_player(lcu.as_ref(), game_id, &key.1, &categories, &comment).await
+    };
+    if result.ok && !result.already_done && let Ok(mut sent) = REPORTED.lock() {
+        sent.push(key);
+    }
+    log_social(&app, "檢舉玩家", &result);
+    Ok(result)
+}
+
 /// Connection state for the settings page's 連線狀態 card.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1716,6 +1944,10 @@ fn collect_diagnostics_secrets(
         }
         for player in record.detail.iter().flat_map(|d| &d.players) {
             secrets.extend(name_secrets(&player.name));
+            secrets.push(player.puuid.clone());
+            if player.summoner_id > 0 {
+                secrets.push(player.summoner_id.to_string());
+            }
         }
     }
     for name in health::log_names(log) {
@@ -1801,7 +2033,7 @@ async fn export_diagnostics(
     // Our own text: written as is, so no name match can touch it.
     std::fs::write(
         dir.join("README.txt"),
-        "ARAMPilot 診斷資料\r\n\r\n回報問題時可以把這個資料夾壓縮後附上。\r\n以下已遮罩成 [已遮罩]：執行紀錄裡記過的帳號名稱（含其他帳號與舊紀錄）、自動接受過邀請的好友、對戰紀錄裡的玩家名稱、所有「名稱#標籤」格式的文字、puuid 與 UUID；LoL 用戶端開著時另外遮好友清單上的名稱。\r\n不帶 #標籤 的名稱只有出現在上面這些來源時才會被遮；送出前仍可自己打開檢查。\r\n",
+        "ARAMPilot 診斷資料\r\n\r\n回報問題時可以把這個資料夾壓縮後附上。\r\n以下已遮罩成 [已遮罩]：執行紀錄裡記過的帳號名稱（含其他帳號與舊紀錄）、自動接受過邀請的好友、對戰紀錄裡的玩家名稱、所有「名稱#標籤」格式的文字、對戰紀錄裡玩家的召喚師 ID、puuid 與 UUID；LoL 用戶端開著時另外遮好友清單上的名稱。\r\n不帶 #標籤 的名稱只有出現在上面這些來源時才會被遮；送出前仍可自己打開檢查。\r\n",
     )
     .map_err(|e| e.to_string())?;
 
@@ -2584,6 +2816,7 @@ pub fn run() {
             get_champion_mastery,
             get_current_queue_id,
             get_gameflow_phase,
+            get_current_match,
             get_champ_select_session,
             get_champ_select_ui_state,
             get_friend_directory,
@@ -2610,6 +2843,13 @@ pub fn run() {
             read_exec_log_tail,
             get_match_history,
             get_match_item_names,
+            get_guide_names,
+            open_guide_source,
+            send_friend_request,
+            invite_to_lobby,
+            block_player,
+            get_reported_players,
+            report_match_player,
             get_connection_health,
             export_diagnostics,
             open_data_folder,
@@ -3616,6 +3856,12 @@ async fn handle_champ_select_event(
         return;
     }
 
+    // Recorded before the master switch: remembering the own champion is
+    // read-only, and the overview needs it in game with automation off.
+    if let Ok(mut matches) = MATCHES.lock() {
+        matches.set_select_champion(i64::from(session_my_champ_id(&event.data)));
+    }
+
     let config = config_lock.read().await.clone();
     if !config.master_enabled {
         return;
@@ -4478,9 +4724,11 @@ mod tests {
     use super::{
         champ_select_ui_state, ChampSelectSessionTracker, SaveConfigError, append_line_rotating, lcu_log_fields, local_date_time, match_step, session_game_id, write_exec_log, MatchStep, champ_select_phase, is_card_pick_still_pending,
         phase_elapsed_ms, remaining_phase_secs,
+        build_current_match, guide_names, session_my_champ_id, session_own_champion, CurrentMatch,
         validate_trade_chat_text, resync_plan, ResyncPlan, name_secrets, is_redactable, data_folder, collect_diagnostics_secrets, AppConfig,
     };
     use crate::config;
+    use crate::match_history::MatchCollector;
     use serde_json::json;
 
     #[test]
@@ -4525,6 +4773,7 @@ mod tests {
             team_id: 100, win: true, is_me, name: name.to_string(), champion_id: 1, level: 18,
             kills: 0, deaths: 0, assists: 0, damage_to_champions: 0, damage_taken: 0, healing: 0,
             cc_sec: 0, gold: 0, items: vec![], augments: vec![], spells: vec![],
+            puuid: String::new(), summoner_id: 0, game_name: String::new(), tag_line: String::new(),
         };
         // Only the main account has a detailed game; the alt account never got one.
         let records = vec![MatchRecord {
@@ -4553,6 +4802,29 @@ mod tests {
         }
         assert!(out.contains("ARAMPilot ARAM #3 場"), "ordinary text stays: {out}");
         assert!(out.contains("/lol-lobby/v2/received-invitations/{id}/accept"));
+    }
+
+    #[test]
+    fn test_diagnostics_masks_player_ids_from_match_details() {
+        use crate::match_history::{MatchRecord, MatchResult, parse_game_detail};
+        let game = json!({
+            "gameDuration": 1,
+            "participants": [{"participantId": 1}, {"participantId": 2}],
+            "participantIdentities": [
+                {"participantId": 1, "player": {"puuid": "short-puuid-1", "summonerId": 2987654321i64, "gameName": "路人", "tagLine": "TW2"}},
+                {"participantId": 2, "player": {"puuid": "", "summonerId": 1001}},
+            ],
+        });
+        let records = vec![MatchRecord {
+            game_id: Some(1), date: "2026-11-30".into(), time: "20:00:00".into(), queue_id: Some(450),
+            champion_id: None, puuid: None, result: MatchResult::Win, actions: vec![], log: vec![],
+            detail: parse_game_detail(&game, "", &Default::default()), ranking_save: None,
+        }];
+        let secrets = collect_diagnostics_secrets(&AppConfig::default(), None, None, &records, "");
+        let (out, _) = crate::health::redact("a short-puuid-1 b 2987654321 c 1001 d", &secrets);
+        assert!(!out.contains("short-puuid-1") && !out.contains("2987654321"), "{out}");
+        assert!(out.contains("c 1001 d"), "short numbers stay readable: {out}");
+        assert!(secrets.iter().all(|s| !s.is_empty()));
     }
 
     #[test]
@@ -4651,6 +4923,92 @@ mod tests {
         assert_eq!(session_game_id(&serde_json::json!({"gameData": {"gameId": 123}})), Some(123));
         assert_eq!(session_game_id(&serde_json::json!({"gameData": {"gameId": 0}})), None);
         assert_eq!(session_game_id(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn test_session_own_champion_matches_puuid_in_any_list() {
+        let teams = json!({"gameData": {
+            "teamOne": [{"puuid": "a", "championId": 103}],
+            "teamTwo": [{"puuid": "b", "championId": 64}, {"puuid": "me", "championId": 222}],
+        }});
+        assert_eq!(session_own_champion(&teams, "me"), 222);
+        let selections = json!({"gameData": {
+            "playerChampionSelections": [{"puuid": "a", "championId": 1}, {"puuid": "me", "championId": 99}],
+            "teamOne": [], "teamTwo": [],
+        }});
+        assert_eq!(session_own_champion(&selections, "me"), 99);
+        // A list that does not know the champion yet must not hide one that does.
+        let partial = json!({"gameData": {
+            "playerChampionSelections": [{"puuid": "me", "championId": 0}],
+            "teamOne": [{"puuid": "me", "championId": 99}],
+        }});
+        assert_eq!(session_own_champion(&partial, "me"), 99);
+    }
+
+    #[test]
+    fn test_session_own_champion_is_zero_when_unknown() {
+        let hidden = json!({"gameData": {"teamOne": [{"puuid": "", "championId": 5}, {"championId": 6}], "teamTwo": null}});
+        for puuid in ["me", ""] {
+            assert_eq!(session_own_champion(&hidden, puuid), 0);
+            assert_eq!(session_own_champion(&json!({}), puuid), 0);
+        }
+        assert_eq!(session_own_champion(&json!({"gameData": {"teamOne": [{"puuid": "me", "championId": -1}]}}), "me"), 0);
+    }
+
+    #[test]
+    fn test_current_match_prefers_the_record_and_fills_gaps_from_the_session() {
+        let session = json!({"gameData": {
+            "gameId": 42, "queue": {"id": 2400, "gameMode": "KIWI"}, "teamOne": [{"puuid": "me", "championId": 222}],
+        }});
+        // Started mid-game: nothing recorded.
+        let from_session = CurrentMatch { champion_id: 222, queue_id: Some(2400), game_id: Some(42) };
+        assert_eq!(build_current_match(None, Some(&session), Some("me")), from_session);
+
+        let mut matches = MatchCollector::new();
+        matches.start("2026-12-31", "20:00:00", Some(2400));
+        assert_eq!(build_current_match(matches.current(), Some(&session), Some("me")), from_session);
+        matches.set_select_champion(99);
+        matches.mark_game_started(Some(7));
+        let recorded = build_current_match(matches.current(), Some(&session), Some("me"));
+        assert_eq!(recorded, CurrentMatch { champion_id: 99, queue_id: Some(2400), game_id: Some(7) });
+        assert_eq!(
+            serde_json::to_value(recorded).unwrap(),
+            json!({"championId": 99, "queueId": 2400, "gameId": 7})
+        );
+
+        assert_eq!(
+            build_current_match(None, None, None),
+            CurrentMatch { champion_id: 0, queue_id: None, game_id: None }
+        );
+    }
+
+    #[test]
+    fn test_own_champion_is_recorded_before_the_master_switch() {
+        // The handler needs a running app, so pin the order in its source.
+        let source = include_str!("lib.rs");
+        let handler = &source[source.find("async fn handle_champ_select_event(").unwrap()..];
+        let record = handler.find("set_select_champion(").unwrap();
+        assert!(record < handler.find("master_enabled").unwrap());
+
+        let session = json!({"localPlayerCellId": 1, "myTeam": [{"cellId": 0, "championId": 5}, {"cellId": 1, "championId": 222}]});
+        let mut matches = MatchCollector::new();
+        matches.start("2026-12-31", "20:00:00", Some(2400));
+        matches.set_select_champion(i64::from(session_my_champ_id(&session)));
+        assert_eq!(matches.current().unwrap().champion_id, Some(222));
+    }
+
+    #[test]
+    fn test_guide_names_skip_unknown_and_blank_entries() {
+        let data = crate::game_data::GameData {
+            augments: crate::game_data::parse_augments(&json!([
+                {"id": 1048, "nameTRA": "寶石手套", "rarity": "kPrismatic"}, {"id": 3176, "nameTRA": "   "}
+            ])),
+            items: crate::game_data::parse_items(&json!([{"id": 3031, "name": "無盡之刃"}])),
+            version: String::new(),
+        };
+        let names = guide_names(&data, &[1048, 3176, 9], &[3031, 1]);
+        assert_eq!(names.augments, [(1048, "寶石手套".to_string())].into());
+        assert_eq!(names.items, [(3031, "無盡之刃".to_string())].into());
     }
 
     #[test]

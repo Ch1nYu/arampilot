@@ -114,11 +114,22 @@ pub struct PlayerStats {
     pub augments: Vec<AugmentPick>,
     /// `spell1Id`, `spell2Id`.
     pub spells: Vec<i64>,
+    /// `participantIdentities[].player` ids and name parts, for the overview's
+    /// player menu; empty or 0 in details saved before version 3.
+    #[serde(default)]
+    pub puuid: String,
+    #[serde(default)]
+    pub summoner_id: i64,
+    #[serde(default)]
+    pub game_name: String,
+    #[serde(default)]
+    pub tag_line: String,
 }
 
 /// Bumped when [`GameDetail`] gains fields, so records parsed before are re-fetched
 /// while the client still lists the game. 2: `ccSec`.
-pub const DETAIL_VERSION: u32 = 2;
+/// 3: `puuid`, `summonerId`, `gameName`, `tagLine`.
+pub const DETAIL_VERSION: u32 = 3;
 
 /// Everything the detail view needs from one game.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -273,6 +284,20 @@ impl MatchCollector {
         if let Some(record) = self.current.as_mut() {
             record.champion_id = Some(champion_id);
         }
+    }
+
+    /// The champion held in champ select, from every session event. Ignored once
+    /// the game started, so the next champ select cannot rename a record that is
+    /// still open.
+    pub fn set_select_champion(&mut self, champion_id: i64) {
+        if !self.played {
+            self.set_champion(champion_id);
+        }
+    }
+
+    /// The open record, while a champ select or game is being collected.
+    pub fn current(&self) -> Option<&MatchRecord> {
+        self.current.as_ref()
     }
 
     /// Closes and returns the open record: `Unknown` if `mark_game_started` was
@@ -599,10 +624,14 @@ pub fn parse_game_detail(
             .and_then(|id| id.as_i64())
             .and_then(|id| identities.get(&id))
             .copied();
-        let puuid = player
-            .and_then(|player| player.get("puuid"))
-            .and_then(|puuid| puuid.as_str())
-            .unwrap_or("");
+        let player_text = |key: &str| {
+            player
+                .and_then(|player| player.get(key))
+                .and_then(|value| value.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let puuid = player_text("puuid");
         players.push(PlayerStats {
             team_id: int_at(Some(participant), "teamId"),
             win: stats
@@ -641,6 +670,10 @@ pub fn parse_game_detail(
                 int_at(Some(participant), "spell1Id"),
                 int_at(Some(participant), "spell2Id"),
             ],
+            puuid,
+            summoner_id: int_at(player, "summonerId"),
+            game_name: player_text("gameName"),
+            tag_line: player_text("tagLine"),
         });
     }
     Some(GameDetail {
@@ -960,6 +993,21 @@ mod tests {
             { "gameId": 464551152, "queueId": 450,
               "participants": [ { "championId": 99, "stats": { "win": false } } ] },
         ] } })
+    }
+
+    #[test]
+    fn test_select_champion_follows_swaps_and_freezes_at_game_start() {
+        let mut collector = MatchCollector::new();
+        collector.set_select_champion(99);
+        assert!(collector.current().is_none(), "nothing is recorded while no record is open");
+        collector.start("2026-12-31", "20:00:00", Some(2400));
+        for id in [99, 222, 0] {
+            collector.set_select_champion(id);
+        }
+        assert_eq!(collector.current().unwrap().champion_id, Some(222));
+        collector.mark_game_started(Some(7));
+        collector.set_select_champion(103);
+        assert_eq!(collector.current().unwrap().champion_id, Some(222));
     }
 
     #[test]
@@ -1310,6 +1358,9 @@ mod tests {
         let first = &detail.players[0];
         assert!(!first.is_me);
         assert_eq!(first.name, "玩家1#TW2");
+        assert_eq!((first.puuid.as_str(), first.summoner_id), ("puuid-1", 1001));
+        assert_eq!((first.game_name.as_str(), first.tag_line.as_str()), ("玩家1", "TW2"));
+        assert!(detail.players.iter().all(|p| !p.puuid.is_empty() && p.summoner_id > 0));
         assert_eq!(first.champion_id, 64);
         assert_eq!(first.team_id, 100);
         assert!(!first.win);
@@ -1595,6 +1646,23 @@ mod tests {
         assert!(apply_details(&mut records, vec![(466486599, fixture_detail("puuid-6"))]));
         assert_eq!(records[0].detail.as_ref().unwrap().version, DETAIL_VERSION);
         assert!(!needs_detail(&records[0]));
+    }
+
+    #[test]
+    fn test_version_2_detail_still_parses_and_is_fetched_again() {
+        let mut record = sample_record(Some(1), MatchResult::Win);
+        record.detail = Some(fixture_detail("puuid-6"));
+        let mut line = serde_json::to_value(&record).unwrap();
+        line["detail"]["version"] = json!(2);
+        for player in line["detail"]["players"].as_array_mut().unwrap() {
+            for key in ["puuid", "summonerId", "gameName", "tagLine"] {
+                assert!(player.as_object_mut().unwrap().remove(key).is_some(), "{key} is written");
+            }
+        }
+        let old: MatchRecord = serde_json::from_value(line).unwrap();
+        let first = &old.detail.as_ref().unwrap().players[0];
+        assert_eq!((first.name.as_str(), first.puuid.as_str(), first.summoner_id), ("玩家1#TW2", "", 0));
+        assert!(needs_detail(&old));
     }
 
     #[test]

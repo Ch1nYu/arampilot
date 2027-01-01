@@ -964,6 +964,23 @@ impl LcuManager {
         Ok((status, format_http_reply(status.as_u16(), &body)))
     }
 
+    /// One request for `social.rs`, with the client's status and body kept as they
+    /// are. Transport errors are not passed on: their text holds the URL, and
+    /// some of those paths contain a puuid.
+    async fn social_call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<crate::social::Reply, crate::social::CallError> {
+        use crate::social::{CallError, Reply};
+        let req = self.request(method, path, body).await.ok_or(CallError::NotConnected)?;
+        let res = req.send().await.map_err(|_| CallError::NoResponse)?;
+        let status = res.status().as_u16();
+        let text = res.text().await.unwrap_or_default();
+        Ok(Reply { status, body: serde_json::from_str(&text).unwrap_or_default() })
+    }
+
     /// Set our summoner spells (`spell1Id` = D, `spell2Id` = F) during champion select.
     pub async fn set_summoner_spells(&self, spell1_id: i32, spell2_id: i32) -> Result<(), String> {
         let path = "/lol-champ-select/v1/session/my-selection";
@@ -1679,6 +1696,20 @@ pub fn parse_lockfile_for_pids(content: &str, league_pids: &[u32]) -> Option<Lcu
         token: token.to_string(),
         auth_header,
     })
+}
+
+impl crate::social::ClientApi for LcuManager {
+    async fn get(&self, path: &str) -> Result<crate::social::Reply, crate::social::CallError> {
+        self.social_call(reqwest::Method::GET, path, None).await
+    }
+
+    async fn post(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<crate::social::Reply, crate::social::CallError> {
+        self.social_call(reqwest::Method::POST, path, Some(body)).await
+    }
 }
 
 /// `HTTP 204, 回應：(空)`; long bodies are cut so one reply stays one log line.
