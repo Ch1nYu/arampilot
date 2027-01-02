@@ -552,32 +552,14 @@ describe("the personal card", () => {
 });
 
 describe("matchCardOpen", () => {
-  const card = (over: Partial<Parameters<typeof matchCardOpen>[0]> = {}) => ({
-    isNewest: false,
-    fresh: false,
-    wasOpen: false,
-    wasNewest: false,
-    touched: false,
-    ...over,
+  it("starts every card of a fresh list folded, the newest included", () => {
+    expect(matchCardOpen({ fresh: true, wasOpen: false })).toBe(false);
+    expect(matchCardOpen({ fresh: true, wasOpen: true })).toBe(false);
   });
 
-  it("opens only the newest card of a fresh list", () => {
-    expect(matchCardOpen(card({ fresh: true, isNewest: true }))).toBe(true);
-    expect(matchCardOpen(card({ fresh: true, wasOpen: true }))).toBe(false);
-  });
-
-  it("opens a newer game and folds the card it replaces", () => {
-    expect(matchCardOpen(card({ fresh: true, isNewest: true }))).toBe(true);
-    expect(matchCardOpen(card({ wasNewest: true, wasOpen: true }))).toBe(false);
-  });
-
-  it("keeps the replaced card open when the user opened it again", () => {
-    expect(matchCardOpen(card({ wasNewest: true, wasOpen: true, touched: true }))).toBe(true);
-  });
-
-  it("keeps what the user chose on an unchanged refresh", () => {
-    expect(matchCardOpen(card({ wasOpen: true, touched: true }))).toBe(true);
-    expect(matchCardOpen(card({ isNewest: true, wasNewest: true, wasOpen: false, touched: true }))).toBe(false);
+  it("keeps what the user chose on a refresh", () => {
+    expect(matchCardOpen({ fresh: false, wasOpen: true })).toBe(true);
+    expect(matchCardOpen({ fresh: false, wasOpen: false })).toBe(false);
   });
 });
 

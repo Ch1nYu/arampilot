@@ -1,21 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { recordChampion, recordsForAccount, winRate } from "./championStats";
-import { escapeHtml, img } from "./html";
+import { escapeHtml, img, thumb } from "./html";
 import {
   augmentColumns,
   championName,
+  damageShare,
   formatDuration,
   formatMatchTime,
-  gameDamageRank,
   loadedMatches,
-  personalCardHtml,
+  personalHighlight,
   refreshStaleMatches,
   revealMatch,
   teamBlockHtml,
   teamBlocks,
+  teamOf,
   watchMatches,
   type GameDetail,
   type MatchRecord,
+  type PlayerStats,
 } from "./matchHistory";
 import { GUIDE_QUEUE_ID, guideCardHtml, guideUnavailableHtml, hasAllNames, loadGuideNames, type GuideNames } from "./mayhemGuide";
 import { closePlayerMenu, initPlayerMenu, playerRowAttrs } from "./playerMenu";
@@ -159,11 +161,22 @@ function noteCardHtml(title: string, avatar: string, line: string, note: string)
   }</div></div></div>`;
 }
 
+/** My game in one row above the table: who I played and how it went. The full card is on the 紀錄 page. */
+function myResultHtml(r: MatchRecord, detail: GameDetail, me: PlayerStats): string {
+  const name = championName(me.championId);
+  const meta = [queueModeLabel(r.queueId), formatMatchTime(r.date, r.time), formatDuration(detail.durationSec)];
+  const highlight = personalHighlight(detail);
+  return `<div class="ov-sum"><div class="who">${thumb(me.championId, name)}<div><div class="nm"><b>${escapeHtml(name)}</b><span class="res ${
+    me.win ? "win" : "loss"
+  }">${me.win ? "勝" : "敗"}</span></div><div class="meta">${escapeHtml(meta.join(" · "))}</div></div></div><div class="kda"><b>${me.kills} / ${me.deaths} / ${
+    me.assists
+  }</b><span>傷害佔 ${damageShare(me, teamOf(detail, me))}%</span></div>${highlight ? `<div class="hl">${escapeHtml(highlight)}</div>` : ""}</div>`;
+}
+
 function summaryHtml(r: MatchRecord, detail: GameDetail, title: string): string {
   const { itemNames } = loadedMatches();
   const players = detail.players;
   const me = players.find((p) => p.isMe);
-  const rank = gameDamageRank(detail);
   const maxDamage = Math.max(...players.map((p) => p.damageToChampions));
   const teams = teamBlocks(players)
     .map((t) =>
@@ -187,20 +200,15 @@ function summaryHtml(r: MatchRecord, detail: GameDetail, title: string): string 
   const toggle = me
     ? `<span class="seg" role="group" aria-label="顯示的隊伍"><button type="button" data-teams="mine">我方</button><button type="button" data-teams="both">雙方</button></span>`
     : "";
-  const card = me
-    ? personalCardHtml(detail, me, championName, itemNames, {
-        line: [
-          `<span class="res ${me.win ? "win" : "loss"}">${me.win ? "勝" : "敗"}</span>`,
-          queueModeLabel(r.queueId),
-          formatDuration(detail.durationSec),
-          escapeHtml(championName(me.championId)),
-        ].join(" · "),
-        note: `傷害全場第 ${rank} / ${players.length}`,
-      })
-    : "";
-  return `<div class="ov-head"><h3>${title}<span class="sub">${escapeHtml(
-    formatMatchTime(r.date, r.time),
-  )}</span></h3>${toggle}</div><div class="mdetail still ov-match">${card}<div class="teams ov-teams${me ? "" : " no-me"}" style="--augs:${augmentColumns(players)}">${teams}</div></div>`;
+  // Without me there is no row of mine to carry the time.
+  const when = me ? "" : `<span class="sub">${escapeHtml(formatMatchTime(r.date, r.time))}</span>`;
+  const more =
+    r.gameId == null
+      ? ""
+      : `<button type="button" class="ov-more" data-view-match="${r.gameId}">查看完整紀錄<svg class="ic" aria-hidden="true"><use href="#i-chev"></use></svg></button>`;
+  return `<div class="ov-head"><h3>${title}${when}</h3>${more}${toggle}</div><div class="mdetail still ov-match">${
+    me ? myResultHtml(r, detail, me) : ""
+  }<div class="teams ov-teams${me ? "" : " no-me"}" style="--augs:${augmentColumns(players)}">${teams}</div></div>`;
 }
 
 function latestMatchHtml(title: string): string {
@@ -312,21 +320,24 @@ export function initOverviewPanel(deps: { openLogPage: () => void; ffReminderTex
   watchMatches(renderOverviewPanel);
   const panel = document.getElementById("ovPanel");
   if (!panel) return;
+  const viewMatch = (gameId: number) => {
+    deps.openLogPage();
+    revealMatch(gameId);
+  };
   panel.addEventListener("click", (e) => {
     if ((e.target as HTMLElement).closest("[data-guide-source]")) {
       invoke("open_guide_source").catch(() => showToast("無法開啟瀏覽器"));
       return;
     }
+    const more = (e.target as HTMLElement).closest<HTMLElement>("[data-view-match]");
+    if (more) return viewMatch(Number(more.dataset.viewMatch));
     const btn = (e.target as HTMLElement).closest<HTMLElement>("[data-teams]");
     if (!btn) return;
     showBoth = btn.dataset.teams === "both";
     applyTeams(panel);
   });
   initPlayerMenu(panel, {
-    viewMatch: (gameId) => {
-      deps.openLogPage();
-      revealMatch(gameId);
-    },
+    viewMatch,
     client: () => ({ connected: state.isLcuConnected, phase: state.lastKnownPhase }),
   });
 }

@@ -159,7 +159,7 @@ const ccSec = (p: PlayerStats) => p.ccSec ?? 0;
 const goldEfficiency = (p: PlayerStats) => p.damageToChampions / Math.max(p.gold, 1);
 
 /** My share of the team's champion damage, in whole percent. */
-function damageShare(me: PlayerStats, team: PlayerStats[]): number {
+export function damageShare(me: PlayerStats, team: PlayerStats[]): number {
   const total = team.reduce((sum, p) => sum + p.damageToChampions, 0);
   return total > 0 ? Math.round((100 * me.damageToChampions) / total) : 0;
 }
@@ -208,12 +208,6 @@ export function teamCompare(detail: GameDetail, key: CompareKey): TeamCompare {
     max: Math.max(...team.map((p) => p[key])),
     rank: 1 + team.filter((p) => p[key] > mine).length,
   };
-}
-
-/** My champion damage rank among everyone in the game; ties share the better rank, 0 without me. */
-export function gameDamageRank(detail: GameDetail): number {
-  const me = detail.players.find((p) => p.isMe);
-  return me ? 1 + detail.players.filter((p) => p.damageToChampions > me.damageToChampions).length : 0;
 }
 
 /* ---------- expanded game detail ---------- */
@@ -321,18 +315,8 @@ function compareRowHtml(detail: GameDetail, key: CompareKey, label: string, size
   return `<div class="me-cmp"><span class="k">${label}</span><span class="trk" title="${escapeHtml(avgTip)}"><i class="fill" style="width:${pct(c.mine)}%"></i><i class="avg" style="left:${pct(c.avg)}%" title="${escapeHtml(avgTip)}"></i></span><span class="v">${escapeHtml(formatK(c.mine))}</span><span class="rk" title="隊上第 ${c.rank} 名，共 ${size} 人">${c.rank} / ${size}</span></div>`;
 }
 
-/**
- * Personal block above the tables: a narrow art strip, the big KDA, the highlight, the bars and my picks.
- * `extra` is for the overview, which has no row above the block to say what game it is.
- */
-export function personalCardHtml(
-  detail: GameDetail,
-  me: PlayerStats,
-  nameOf: (id: number) => string,
-  itemNames: ItemNames,
-  /** `line` is markup, `note` is plain text beside the KDA. */
-  extra: { line?: string; note?: string } = {},
-): string {
+/** Personal block above the tables: a narrow art strip, the big KDA, the highlight, the bars and my picks. */
+function personalCardHtml(detail: GameDetail, me: PlayerStats, nameOf: (id: number) => string, itemNames: ItemNames): string {
   const team = teamOf(detail, me);
   const res = me.win ? "win" : "loss";
   const highlight = personalHighlight(detail);
@@ -346,7 +330,7 @@ export function personalCardHtml(
     .filter(Boolean)
     .join(`<span class="me-icon-sep" aria-hidden="true"></span>`);
   const rows = compareRows.map((c) => compareRowHtml(detail, c.key, c.label, team.length)).join("");
-  return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt="" decoding="async"><div class="me-body">${extra.line ? `<div class="me-line">${extra.line}</div>` : ""}<div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span>${extra.note ? `<span>${escapeHtml(extra.note)}</span>` : ""}</div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div>${iconGroups ? `<div class="me-icons">${iconGroups}</div>` : ""}</div></div>`;
+  return `<div class="me-card ${res}"><img class="me-art" src="${escapeHtml(loadScreenUrl(me.championId))}" data-n="${escapeHtml(champName)}" alt="" decoding="async"><div class="me-body"><div class="me-kda"><b>${me.kills} / ${me.deaths} / ${me.assists}</b><span>傷害佔 ${damageShare(me, team)}%</span></div>${highlight ? `<div class="me-hl">${escapeHtml(highlight)}</div>` : ""}<div class="me-cmps">${rows}</div>${iconGroups ? `<div class="me-icons">${iconGroups}</div>` : ""}</div></div>`;
 }
 
 /**
@@ -534,28 +518,8 @@ let renderedChampFilter: number | null = null;
 let matchListHeadingHtml = "";
 let matchListHeading: Element[] = [];
 let moreButton: HTMLButtonElement | null = null;
-/** Card of the newest game shown, the one opened on its own. */
-let newestCard: HTMLDetailsElement | null = null;
-/** Cards the user opened or folded during this visit of the page; a new game leaves them alone. */
-let touchedCards = new WeakSet<HTMLDetailsElement>();
-
-/**
- * Whether a match card is open after a refresh. A new card (or a fresh list) opens only if it is the newest;
- * when a newer game arrives, the card that was newest folds back unless the user toggled it; every other
- * card keeps the user's choice.
- */
-export function matchCardOpen(card: {
-  isNewest: boolean;
-  fresh: boolean;
-  wasOpen: boolean;
-  wasNewest: boolean;
-  touched: boolean;
-}): boolean {
-  if (card.fresh) return card.isNewest;
-  if (card.isNewest && !card.wasNewest) return true;
-  if (card.wasNewest && !card.isNewest && !card.touched) return false;
-  return card.wasOpen;
-}
+/** Whether a match card is open after a refresh: a fresh list starts folded, and every card on it keeps the user's choice. */
+export const matchCardOpen = (card: { fresh: boolean; wasOpen: boolean }): boolean => !card.fresh && card.wasOpen;
 
 /** Shows or hides the app's log under an open game, keeping its button's state in step. */
 function setMatchLogOpen(detail: Element, open: boolean) {
@@ -597,14 +561,13 @@ function setCardOpen(element: HTMLDetailsElement, open: boolean) {
   if (card) syncCardBody(card);
 }
 
-/** Back to the default: the first page of games with only the newest open. Runs whenever the 紀錄 page opens. */
-function foldToNewest() {
-  touchedCards = new WeakSet();
+/** Back to the default: the first page of games, all folded. Runs whenever the 紀錄 page opens. */
+function foldAll() {
   if (matchLimit !== MATCH_PAGE) {
     matchLimit = MATCH_PAGE;
     renderMatchList();
   }
-  for (const { element } of matchCards.values()) setCardOpen(element, element === newestCard);
+  for (const { element } of matchCards.values()) setCardOpen(element, false);
 }
 
 /** Leaving the 紀錄 page: every built detail goes, so its tables and icons stop holding memory. */
@@ -638,8 +601,7 @@ function renderMatchList() {
   // Retain the details nodes so a refresh cannot restart an unchanged card's animation or reset its disclosure state.
   const nextCards = new Map<string, MatchCard>();
   const occurrences = new Map<string, number>();
-  let nextNewest: HTMLDetailsElement | null = null;
-  for (const [index, record] of shown.entries()) {
+  for (const record of shown) {
     const identity = JSON.stringify([record.date, record.time, record.gameId]);
     const occurrence = occurrences.get(identity) ?? 0;
     occurrences.set(identity, occurrence + 1);
@@ -647,15 +609,7 @@ function renderMatchList() {
     const current = matchCards.get(key);
     const element = current?.element ?? document.createElement("details");
     if (!current) element.className = "match";
-    const isNewest = index === shown.length - 1;
-    if (isNewest) nextNewest = element;
-    const open = matchCardOpen({
-      isNewest,
-      fresh: !current || renderedChampFilter !== champFilter,
-      wasOpen: element.open,
-      wasNewest: element === newestCard,
-      touched: touchedCards.has(element),
-    });
+    const open = matchCardOpen({ fresh: !current || renderedChampFilter !== champFilter, wasOpen: element.open });
     if (element.open !== open) element.open = open;
 
     const recordSnapshot = recordSnapshotOf(record, current);
@@ -690,7 +644,6 @@ function renderMatchList() {
     moreButton?.remove();
   }
   matchCards = nextCards;
-  newestCard = nextNewest;
   renderedChampFilter = champFilter;
 }
 
@@ -735,7 +688,6 @@ export function revealMatch(gameId: number) {
   }
   const card = [...matchCards.values()].find((c) => c.record.gameId === gameId);
   if (!card) return;
-  touchedCards.add(card.element);
   setCardOpen(card.element, true);
   card.element.scrollIntoView({ block: "start" });
   card.element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
@@ -891,7 +843,6 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
     const card = summary?.parentElement;
     if (card instanceof HTMLDetailsElement && card.classList.contains("match")) {
       e.preventDefault();
-      touchedCards.add(card);
       setCardOpen(card, !card.open);
     }
   });
@@ -919,7 +870,7 @@ export function initMatchHistory(statsChanged: () => void = () => {}) {
       return;
     }
     logPageShown = true;
-    foldToNewest();
+    foldAll();
     const requested = trigger.dataset.logView;
     if (requested === "exec" || requested === "matches" || requested === "champs") {
       setLogView(requested);

@@ -99,7 +99,24 @@ class El {
   remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
   get isConnected(): boolean { return this === doc.body || !!this.parent?.isConnected; }
   contains(el: El | null): boolean { return !!el && (el === this || this.contains(el.parent)); }
+  /* What the 對戰 list needs: a template is its own fragment, and inserting one inserts its children. */
+  get content(): El { return this; }
+  get firstElementChild(): El | null { return this.children[0] ?? null; }
+  get nextElementSibling(): El | null { return this.parent?.children[this.parent.children.indexOf(this) + 1] ?? null; }
+  get parentElement(): El | null { return this.parent; }
+  insertBefore(el: El, ref: El | null) {
+    const added = el.tag === "template" ? el.children : [el];
+    added.forEach((c) => { c.remove(); });
+    const at = ref ? this.children.indexOf(ref) : this.children.length;
+    this.children.splice(at, 0, ...added);
+    added.forEach((c) => (c.parent = this));
+  }
+  prepend(el: El) { this.insertBefore(el, this.children[0] ?? null); }
+  replaceWith(el: El) { this.parent!.insertBefore(el, this); this.remove(); }
+  scrollIntoView() { scrolledTo = this; }
   matches(sel: string): boolean {
+    const tag = /^(?::scope > )?([a-z]\w*)/.exec(sel)?.[1];
+    if (tag && tag !== this.tag) return false;
     return [...sel.matchAll(/\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]/g)].every(([, cls, attr, value]) =>
       cls ? this.classList.contains(cls) : attr in this.attrs && (value === undefined || this.attrs[attr] === value));
   }
@@ -119,6 +136,7 @@ class El {
   }
 }
 
+let scrolledTo: El | null = null;
 const doc = { root: new El("#document"), body: new El("body"), activeElement: null as El | null };
 const byId = new Map<string, El>();
 const win = new El("window");
@@ -203,7 +221,7 @@ beforeEach(async () => {
   doc.body = new El("body");
   doc.activeElement = null;
   win.listeners.clear();
-  for (const id of ["ovSelect", "ovPanel", "miniMyChamp", "miniBench", "p-overview", "toast", "toastText", "toastAction", ...BANNERS]) {
+  for (const id of ["ovSelect", "ovPanel", "miniMyChamp", "miniBench", "p-overview", "matchList", "toast", "toastText", "toastAction", ...BANNERS]) {
     const el = new El("div");
     byId.set(id, el);
     doc.body.append(el);
@@ -211,6 +229,8 @@ beforeEach(async () => {
   byId.get("p-overview")!.className = "page on";
   byId.get("toast")!.hidden = true;
   vi.stubGlobal("Element", El);
+  vi.stubGlobal("HTMLDetailsElement", El);
+  scrolledTo = null;
   vi.stubGlobal("window", Object.assign(win, { innerWidth: 1160, innerHeight: 700 }));
   vi.stubGlobal("navigator", { clipboard: { writeText: copied } });
   vi.stubGlobal("document", {
@@ -521,6 +541,82 @@ it("keeps the 雙方 choice when newer data redraws the tables", async () => {
   expect(panel().querySelector(".ov-teams")!.classList.contains("both")).toBe(true);
   await records(game(1), game(6));
   expect(panel().querySelector(".ov-teams")!.classList.contains("both")).toBe(true);
+});
+
+describe("the latest game in one row", () => {
+  const row = () => panel().querySelector(".ov-sum")!;
+  beforeEach(() => phase("Lobby"));
+
+  it("says who I played, how it went, and when", () => {
+    expect(row().querySelector(".res")!.textContent).toBe("勝");
+    expect(row().querySelector(".kda")!.textContent).toBe("1 / 2 / 3傷害佔 33%");
+    expect(row().querySelector(".meta")!.textContent).toBe("Mayhem · 12/29 20:02 · 15:00");
+    expect(panel().querySelector(".me-card")).toBeNull();
+  });
+
+  it("adds the highlight only when one holds", async () => {
+    const ahead = game(4);
+    expect(row().querySelector(".hl")!.textContent).toContain("全隊");
+    const mate = ahead.detail!.players[1];
+    Object.assign(mate, { damageTaken: 9, healing: 9, assists: 9, damageToChampions: 250 });
+    await records(ahead);
+    expect(row().querySelector(".hl")).toBeNull();
+  });
+
+  it("shows both teams and the time, without a row of mine, when I am not in the game", async () => {
+    const other = game(5);
+    other.detail!.players[0].isMe = false;
+    await records(other);
+    expect(row()).toBeNull();
+    expect(panel().querySelector(".ov-head")!.textContent).toContain("12/29 20:05");
+    expect(panel().querySelector(".no-me")).toBeTruthy();
+  });
+});
+
+describe("games on the 紀錄 page", () => {
+  const cards = () => byId.get("matchList")!.querySelectorAll(".match");
+  const opened = () => cards().filter((c) => c.open);
+  const nav = (page: string) => { const b = new El("button"); b.attrs["data-go"] = page; b.fire("click"); };
+  beforeEach(() => phase("Lobby"));
+
+  it("are all folded on arrival, after a refresh, and on every later visit", async () => {
+    nav("log");
+    await flush();
+    expect(cards()).toHaveLength(3);
+    expect(opened()).toEqual([]);
+    cards()[1].querySelector(".mrow")!.fire("click");
+    expect(opened()).toEqual([cards()[1]]);
+    expect(cards()[1].querySelector(".me-card")).toBeTruthy();
+    await records(...history.records, game(9)); // a newer game lands folded and leaves the open one alone
+    expect(opened()).toEqual([cards()[2]]);
+    nav("overview");
+    nav("log");
+    expect(opened()).toEqual([]);
+  });
+
+  it.each([
+    ["the link", () => panel().querySelector("[data-view-match]")!.fire("click")],
+    ["the player menu", () => {
+      rowOf("隊友2#0921").fire("contextmenu", { button: 2, clientX: 300, clientY: 300 });
+      menu()!.querySelector('[data-menu="view"]')!.fire("click");
+    }],
+  ])("open the game asked for from the overview by %s", async (_, go) => {
+    openLogPage.mockImplementationOnce(() => nav("log"));
+    go();
+    await flush();
+    expect(opened()).toHaveLength(1);
+    expect(opened()[0].textContent).toContain("隊友2");
+    expect(scrolledTo).toBe(opened()[0]);
+  });
+
+  it("open a game from beyond the first page too", async () => {
+    await records(...Array.from({ length: 30 }, (_, i) => game(i + 1, i ? { result: "notPlayed", detail: undefined } : {})));
+    openLogPage.mockImplementationOnce(() => nav("log"));
+    panel().querySelector("[data-view-match]")!.fire("click");
+    await flush();
+    expect(cards()).toHaveLength(30);
+    expect(opened()).toEqual([cards()[29]]);
+  });
 });
 
 describe("player menu", () => {
