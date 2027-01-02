@@ -10,7 +10,9 @@ describe("overview layout", () => {
   it("stacks the sections in the order OVERVIEW_BODY gives", () => {
     const html = overviewBodyHtml();
     const order = [...html.matchAll(/data-section="(\w+)"/g)].map((m) => m[1]);
-    expect(order).toEqual(["track", "readyCheck", "card", "trade", "chat", "hand", "bench", "panel", "lastLog"]);
+    expect(order).toEqual(["readyCheck", "card", "trade", "chat", "hand", "bench", "panel", "lastLog"]);
+    // The phase track shares the title's row instead of taking one of its own.
+    expect(OVERVIEW_HEAD).toEqual(["track"]);
     // 手上 and 板凳 sit side by side.
     expect(html).toMatch(/<div class="ov-cols" id="ovSelect"><div id="miniMyChamp"[^>]*><\/div><div id="miniBench"/);
   });
@@ -43,7 +45,7 @@ describe("overview layout", () => {
   });
 
   it("keeps the phase steps and the log row the other modules fill", () => {
-    const html = overviewBodyHtml();
+    const html = mounted().map(sectionHtml).join("");
     for (const phase of ["Lobby", "Matchmaking", "ReadyCheck", "ChampSelect", "InProgress"]) {
       expect(html).toContain(`id="st-${phase}"`);
     }

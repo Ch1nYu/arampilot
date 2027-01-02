@@ -473,7 +473,7 @@ a.go:hover { text-decoration: underline; }
   --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
   --r-1: 4px; --r-2: 6px; --r-3: 10px; --r-4: 16px;
   --dur-1: .12s; --dur-2: .18s; --ease: cubic-bezier(.2, .8, .2, 1);
-  --card-pad: var(--sp-4);
+  --card-pad: var(--sp-4); --ov-gap: var(--sp-4);
   /* Dark uses the three colours the 紀錄 page frames augments with. */
   --rarity-prismatic: #B98BF0; --rarity-gold: #D9B45A; --rarity-silver: #A9B1BA;
   font-variant-numeric: tabular-nums;
@@ -482,20 +482,22 @@ a.go:hover { text-decoration: underline; }
 [data-theme="light"] #p-overview { --rarity-prismatic: oklch(.50 .19 300); --rarity-gold: oklch(.51 .105 80); --rarity-silver: oklch(.48 .018 260); }
 /* One opaque color on the scroller keeps ClearType when it gets its own layer (150% DPI). */
 .content:has(> #p-overview.on) { background: var(--ground); padding-bottom: 12px; }
-#p-overview .page-head { justify-content: flex-start; margin-bottom: var(--sp-3); }
-#p-overview .phase-now { gap: var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); }
+/* Title, phase and track share one row; the track drops below only when its labels no longer fit. */
+#p-overview .page-head { justify-content: flex-start; gap: var(--sp-2) var(--sp-4); margin-bottom: var(--ov-gap); }
+#p-overview .ptrack { flex: 1 1 270px; max-width: 480px; margin-left: auto; }
+#p-overview .phase-now { white-space: nowrap; gap: var(--sp-2); font-size: var(--fs-1); line-height: var(--lh-1); }
 #p-overview .phase-now i { width: 6px; height: 6px; box-shadow: none; }
 /* The champ select countdown on the phase line, and the open-client button if the layout mounts it (clientPanel.ts). */
 .phase-now .cp-left { margin-left: -3px; font-variant-numeric: tabular-nums; }
 #p-overview .page-head .cp-open { margin-left: auto; }
 
-#p-overview .ov { display: flex; flex-direction: column; gap: var(--sp-4); }
+#p-overview .ov { display: flex; flex-direction: column; gap: var(--ov-gap); }
 #p-overview .psteps, #p-overview .plabels { display: flex; gap: var(--sp-1); }
 #p-overview .pstep { flex: 1; height: 4px; border-radius: var(--radius-pill); background: var(--line-strong); transition: background var(--dur-2) var(--ease); }
 #p-overview .pstep.done { background: var(--ok); }
 #p-overview .pstep.now { background: var(--accent); }
-#p-overview .plabels { margin-top: var(--sp-2); }
-#p-overview .plabels span { flex: 1; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--dim); text-align: center; }
+#p-overview .plabels { margin-top: var(--sp-1); }
+#p-overview .plabels span { flex: 1; white-space: nowrap; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--dim); text-align: center; }
 #p-overview .plabels span.now { color: var(--text); font-weight: 600; }
 
 /* Ready check / card / trade / chat banners, hidden when empty; 8px apart when several show. */
@@ -509,9 +511,9 @@ a.go:hover { text-decoration: underline; }
   border-radius: 0 var(--r-3) var(--r-3) 0;
   animation: alertIn var(--dur-2) var(--ease);
 }
-#p-overview .alert:not([hidden]) ~ .alert { margin-top: calc(-1 * var(--sp-2)); }
-/* Same 8px under a ready check, so the latest game still fits a 700px window. */
-#p-overview .alert:not([hidden]) ~ .ov-panel { margin-top: calc(-1 * var(--sp-2)); }
+#p-overview .alert:not([hidden]) ~ .alert { margin-top: calc(var(--sp-2) - var(--ov-gap)); }
+/* Same 8px under a ready check, so the latest game still fits a small window. */
+#p-overview .alert:not([hidden]) ~ .ov-panel { margin-top: calc(var(--sp-2) - var(--ov-gap)); }
 @keyframes alertIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 #p-overview .alert img, #p-overview .alert .ph { width: 32px; height: 32px; border-radius: var(--r-2); flex: none; }
 #p-overview .alert img { object-fit: cover; display: block; }
@@ -619,38 +621,42 @@ a.go:hover { text-decoration: underline; }
   #p-overview .ov-augs { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
 }
 
-#p-overview .ov-offline { flex-flow: row wrap; gap: var(--sp-1) var(--sp-3); padding-block: var(--sp-3); font-size: var(--fs-3); line-height: var(--lh-3); }
-#p-overview .ov-offline b { font-weight: 600; }
-#p-overview .ov-offline span { color: var(--muted); }
-
 /* The latest game: one row about me, then the team tables of the 紀錄 page's detail block (.mdetail). My full
    card stays on the 紀錄 page, so the team fits without scrolling. */
-#p-overview .ov-head { display: flex; align-items: center; gap: var(--sp-3); min-height: 32px; margin-bottom: calc(-1 * var(--sp-1)); }
+#p-overview .ov-head { display: flex; align-items: center; gap: var(--sp-3); min-height: 28px; margin-bottom: calc(-1 * var(--sp-1)); }
 #p-overview .ov-head h3 { margin-right: auto; font-size: var(--fs-3); line-height: var(--lh-3); font-weight: 600; }
 #p-overview .ov-head .sub { margin: 0 0 0 var(--sp-3); font-size: var(--fs-1); font-weight: 400; color: var(--dim); }
 #p-overview .ov-match { padding: var(--sp-3) var(--card-pad); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-3); }
 #p-overview .ov-more { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 var(--sp-1) 0 var(--sp-2); font: inherit; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); background: none; border: 0; border-radius: var(--r-2); cursor: pointer; transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease); }
 #p-overview .ov-more:hover { background: var(--hover); color: var(--text); }
 #p-overview .ov-more svg { width: 14px; height: 14px; transform: rotate(-90deg); }
-#p-overview .ov-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-5); padding: 0 6px var(--sp-3); }
+/* Two lines on both sides, as tall as the portrait: who and when | KDA and, right under it, the highlight. */
+#p-overview .ov-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-5); padding: 0 6px var(--sp-2); }
+#p-overview .ov-sum .perf { flex: 1 1 200px; min-width: 0; }
 #p-overview .ov-sum .who { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
 #p-overview .ov-sum .who :is(img, .ph) { width: 40px; height: 40px; flex: none; border-radius: var(--r-2); object-fit: cover; }
 #p-overview .ov-sum .nm { display: flex; align-items: baseline; gap: var(--sp-2); font-size: var(--fs-3); line-height: var(--lh-3); }
 #p-overview .ov-sum :is(.nm b, .res) { font-weight: 600; }
-#p-overview .ov-sum .meta { font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
+#p-overview .ov-sum .meta { white-space: nowrap; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--muted); }
 #p-overview .ov-sum .kda { display: flex; align-items: baseline; gap: var(--sp-3); white-space: nowrap; font-size: var(--fs-2); color: var(--muted); }
-#p-overview .ov-sum .kda b { font-size: var(--fs-5); line-height: var(--lh-5); font-weight: 700; color: var(--text); }
-/* Two lines of text are as tall as the portrait; with less room than this it takes a row of its own. */
-#p-overview .ov-sum .hl { flex: 1 1 180px; min-width: 0; font-size: var(--fs-2); line-height: var(--lh-2); }
+#p-overview .ov-sum .kda b { font-size: var(--fs-5); line-height: var(--lh-4); font-weight: 700; color: var(--text); }
+#p-overview .ov-sum .hl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-1); line-height: var(--lh-1); }
+#p-overview .ov-teams .team { padding-top: var(--sp-2); }
+#p-overview .ov-teams .team-hd .tt { white-space: nowrap; }
 #p-overview .ov-teams:not(.both, .no-me) .team + .team { display: none; }
 #p-overview .ov-teams .prow[data-player] { cursor: context-menu; }
 #p-overview .ov-teams .prow[data-player]:hover { background: var(--hover); }
 #p-overview .ov-teams .prow:focus-visible { outline-offset: -2px; }
 #p-overview .ov-teams .prow:is(.me, [data-player]:hover) .riot-tag { color: var(--muted); }
-/* Augments and items sit on two lines here; 40px rows keep my team and a banner inside a 960 × 620 window. */
+/* Augments and items sit on two lines here, 3px apart inside a row and between rows. */
 @container match-card (max-width: 700px) {
   #p-overview .ov-teams { --icon: 18px; }
-  #p-overview .ov-teams .prow:not(.team-hd) { padding-block: 1px; }
+  #p-overview .ov-teams .prow .build { gap: 3px; }
+}
+/* Tighter number columns leave the team totals one unbroken line beside the KDA label. */
+@container match-card (max-width: 640px) {
+  #p-overview .ov-teams { --pcols: 28px minmax(56px, 1fr) 62px 58px 42px 42px var(--build-w); }
+  #p-overview .ov-teams .prow { column-gap: 8px; }
 }
 /* Smallest windows: room for a two-digit KDA. */
 @container match-card (max-width: 560px) { #p-overview .ov-teams { --pcols: 28px minmax(56px, 1fr) 66px 62px 46px var(--build-w); } }
@@ -732,6 +738,16 @@ a.go:hover { text-decoration: underline; }
 @media (max-width: 760px) {
   #p-overview { --card-pad: var(--sp-3); }
   #p-overview .ov-cols { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+}
+/* Short windows (the 960 × 620 minimum, or the default size zoomed in): my team and the log line still fit. */
+@media (max-height: 640px) {
+  .content:has(> #p-overview.on) { padding-top: 12px; padding-bottom: 8px; }
+  #p-overview { --ov-gap: var(--sp-3); }
+  #p-overview .ov-match { padding-block: var(--sp-2); }
+  #p-overview .ov-panel { gap: var(--sp-2); }
+  #p-overview .log-line { margin-top: -4px; }
+  #p-overview .ov-ingame .card { padding-block: var(--sp-3); }
+  #p-overview .ov-ingame .hero .avatar { width: 64px; height: 64px; }
 }
 @media (prefers-contrast: more) {
   /* No var(--line-strong) / var(--dim) on the right: both are redefined here and would resolve to the new value. */

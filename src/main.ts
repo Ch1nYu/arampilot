@@ -39,7 +39,7 @@ import {
   applyAssistPayload, effectiveSecondarySpell, handleChampSelectLiveUI, initOverview, lastChampSelectData,
   overviewMyChampId, renderOverviewColumns, resetOverviewMiniCards, setChampUiState,
 } from "./overview";
-import { noteGamePhase } from "./overviewPanel";
+import { noteGamePhase, OFFLINE_LABEL } from "./overviewPanel";
 import { state } from "./state";
 import { initConfigTransfer } from "./configTransfer";
 import { currentAccent, initTheme, onThemeChange, setAccent, setThemePref, themePref, toggleTheme } from "./theme";
@@ -1097,7 +1097,7 @@ function updateConnectionUI(connected: boolean) {
   pill?.classList.toggle("connected", connected);
   pill?.classList.toggle("warn", !connected);
   if (label && label.textContent !== text) label.textContent = text;
-  if (!connected) setOverviewPhaseLabel("等待連線");
+  if (!connected) setOverviewPhaseLabel(OFFLINE_LABEL);
 }
 
 /** Title-bar account badge: `gameName#tagLine`, hidden until LCU reports the account. */

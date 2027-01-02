@@ -282,11 +282,18 @@ describe("main area per phase", () => {
     phase("ChampSelect"); // a new champ select drops the wait for the previous game
     phase("None");
     expect(panel().textContent).toContain("上一場對戰");
-    expect(panel().textContent).not.toContain("找不到 LoL 客戶端");
     expect(rowOf("隊友2#0921")).toBeTruthy(); // the newest one was dodged
     phase("", false);
-    expect(panel().textContent).toContain("找不到 LoL 客戶端");
+    // The title row says there is no client (OFFLINE_LABEL); the page below goes straight to the local game.
+    expect(panelMod.OFFLINE_LABEL).toBe("找不到 LoL 客戶端，開啟後會自動連線");
+    expect(panel().textContent).not.toContain("找不到 LoL 客戶端");
     expect(panel().textContent).toContain("本機的上一場對戰");
+  });
+
+  it("still says something offline when this computer has no games", async () => {
+    await records();
+    phase("", false);
+    expect(panel().textContent).toContain("還沒有對戰紀錄");
   });
 
   it("shows an empty state when only other accounts have games", async () => {
@@ -556,7 +563,10 @@ describe("the latest game in one row", () => {
 
   it("adds the highlight only when one holds", async () => {
     const ahead = game(4);
-    expect(row().querySelector(".hl")!.textContent).toContain("全隊");
+    const highlight = row().querySelector(".hl")!;
+    expect(highlight.textContent).toContain("全隊");
+    expect(highlight.getAttribute("title")).toBe(highlight.textContent);
+    expect(highlight.parent).toBe(row().querySelector(".kda")!.parent); // right under the KDA
     const mate = ahead.detail!.players[1];
     Object.assign(mate, { damageTaken: 9, healing: 9, assists: 9, damageToChampions: 250 });
     await records(ahead);

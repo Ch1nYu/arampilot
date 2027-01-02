@@ -70,7 +70,6 @@ export type OverviewRow = SectionName | { id?: string; cols: SectionName[] };
  * overviewPanel.ts shows either the champ select row or the panel, by game phase.
  */
 export const OVERVIEW_BODY: OverviewRow[] = [
-  "track",
   "readyCheck",
   "card",
   "trade",
@@ -80,8 +79,8 @@ export const OVERVIEW_BODY: OverviewRow[] = [
   "lastLog",
 ];
 
-/** Controls at the end of the header, after the phase line. Add "openClient" to bring that button back. */
-export const OVERVIEW_HEAD: SectionName[] = [];
+/** What shares the header row with the title and the phase line. Add "openClient" to bring that button back. */
+export const OVERVIEW_HEAD: SectionName[] = ["track"];
 
 const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 

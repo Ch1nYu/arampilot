@@ -26,8 +26,11 @@ import { state } from "./state";
 import { calculateScores } from "./tiers";
 import { showToast } from "./toast";
 
-/* What the overview shows outside champ select: the latest game, the running game or the offline note.
+/* What the overview shows outside champ select: the latest game or the running game.
    Champ select itself stays in overview.ts. */
+
+/** Stands in for the phase beside the title while there is no client; the only place the page says so. */
+export const OFFLINE_LABEL = "找不到 LoL 客戶端，開啟後會自動連線";
 
 export type OverviewView = "offline" | "select" | "ingame" | "match";
 
@@ -168,9 +171,9 @@ function myResultHtml(r: MatchRecord, detail: GameDetail, me: PlayerStats): stri
   const highlight = personalHighlight(detail);
   return `<div class="ov-sum"><div class="who">${thumb(me.championId, name)}<div><div class="nm"><b>${escapeHtml(name)}</b><span class="res ${
     me.win ? "win" : "loss"
-  }">${me.win ? "勝" : "敗"}</span></div><div class="meta">${escapeHtml(meta.join(" · "))}</div></div></div><div class="kda"><b>${me.kills} / ${me.deaths} / ${
+  }">${me.win ? "勝" : "敗"}</span></div><div class="meta">${escapeHtml(meta.join(" · "))}</div></div></div><div class="perf"><div class="kda"><b>${me.kills} / ${me.deaths} / ${
     me.assists
-  }</b><span>傷害佔 ${damageShare(me, teamOf(detail, me))}%</span></div>${highlight ? `<div class="hl">${escapeHtml(highlight)}</div>` : ""}</div>`;
+  }</b><span>傷害佔 ${damageShare(me, teamOf(detail, me))}%</span></div>${highlight ? `<div class="hl" title="${escapeHtml(highlight)}">${escapeHtml(highlight)}</div>` : ""}</div></div>`;
 }
 
 function summaryHtml(r: MatchRecord, detail: GameDetail, title: string): string {
@@ -198,7 +201,7 @@ function summaryHtml(r: MatchRecord, detail: GameDetail, title: string): string 
     .join("");
   // Without me in the game there is no "my team" to narrow to.
   const toggle = me
-    ? `<span class="seg" role="group" aria-label="顯示的隊伍"><button type="button" data-teams="mine">我方</button><button type="button" data-teams="both">雙方</button></span>`
+    ? `<span class="seg sm" role="group" aria-label="顯示的隊伍"><button type="button" data-teams="mine">我方</button><button type="button" data-teams="both">雙方</button></span>`
     : "";
   // Without me there is no row of mine to carry the time.
   const when = me ? "" : `<span class="sub">${escapeHtml(formatMatchTime(r.date, r.time))}</span>`;
@@ -270,13 +273,6 @@ function inGameHtml(): string {
   )}</div>${standing ? `<div class="meta">${escapeHtml(standing)}</div>` : ""}</div></div>${facts(record)}</div>${guide}</div>`;
 }
 
-function offlineHtml(): string {
-  const { status, records } = loadedMatches();
-  const note = `<div class="card ov-offline"><b>找不到 LoL 客戶端</b><span>開啟客戶端後會自動連線。</span></div>`;
-  const hasLocal = status === "ready" && latestMatch(records, state.activePuuid);
-  return `${note}${hasLocal ? latestMatchHtml("本機的上一場對戰") : ""}`;
-}
-
 /* ---------- rendering ---------- */
 
 let ffReminderText: () => string = () => "";
@@ -307,7 +303,7 @@ export function renderOverviewPanel() {
     panel.hidden = view === "select";
   }
   const html =
-    view === "select" ? "" : view === "ingame" ? inGameHtml() : view === "offline" ? offlineHtml() : latestMatchHtml("上一場對戰");
+    view === "select" ? "" : view === "ingame" ? inGameHtml() : latestMatchHtml(view === "offline" ? "本機的上一場對戰" : "上一場對戰");
   if (view === "ingame") void refreshLiveGame();
   if (html === shownHtml) return;
   shownHtml = html;
